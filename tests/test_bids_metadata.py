@@ -3,6 +3,8 @@
 import csv
 import json
 
+import pytest
+
 from duckbrain import __version__
 from duckbrain.core.bids_metadata import (
     generate_participants_from_sourcedata,
@@ -428,3 +430,41 @@ def test_any_of_the_three_readme_spellings_counts(tmp_path):
         (bids / name).write_text("mine")
         assert ensure_readme(bids) is None
         assert (bids / name).read_text() == "mine"
+
+
+def test_overwrite_replaces_the_rows_rather_than_repeating_them(tmp_path):
+    """append=False opened the file in "a" with no header, so every row was
+    written a second time under the old ones (audit 261202 F-27)."""
+    rows = [{"participant_id": "sub-001", "sex": "F", "age": 21}]
+    write_participants_tsv(tmp_path, rows)
+    tsv = write_participants_tsv(tmp_path, rows, append=False)
+    lines = tsv.read_text().splitlines()
+    assert lines == ["participant_id\tsex\tage", "sub-001\tF\t21"]
+
+
+@pytest.mark.parametrize(
+    "value, years",
+    [("032Y", 32), ("018M", 1.5), ("026W", 0.5), ("014D", 0.04), ("", None), ("045", 45)],
+)
+def test_dicom_age_units_convert_to_years(value, years):
+    """`018M` is 18 months. Stripping the unit letter recorded it as 18 years
+    under a sidecar that says the unit is years."""
+    from duckbrain.core.bids_metadata import _age_in_years
+
+    assert _age_in_years(value) == years
+
+
+def test_an_infants_age_in_months_is_read_as_years(tmp_path):
+    from pydicom.dataset import FileDataset, FileMetaDataset
+    from pydicom.uid import ExplicitVRLittleEndian
+
+    from duckbrain.core.bids_metadata import read_dicom_demographics
+
+    meta = FileMetaDataset()
+    meta.TransferSyntaxUID = ExplicitVRLittleEndian
+    meta.MediaStorageSOPClassUID = "1.2.840.10008.5.1.4.1.1.4"
+    meta.MediaStorageSOPInstanceUID = "1.2.3"
+    ds = FileDataset(str(tmp_path / "x.dcm"), {}, file_meta=meta, preamble=b"\0" * 128)
+    ds.PatientSex, ds.PatientAge = "F", "018M"
+    ds.save_as(tmp_path / "x.dcm", enforce_file_format=True)
+    assert read_dicom_demographics(tmp_path) == {"sex": "F", "age": 1.5}

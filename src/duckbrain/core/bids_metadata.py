@@ -29,7 +29,8 @@ def read_dicom_demographics(dicom_dir: str | Path) -> dict[str, Any]:
     Returns
     -------
     dict
-        {"sex": str, "age": int | None}. Sex is "M", "F", "O", or "".
+        {"sex": str, "age": int | float | None}. Sex is "M", "F", "O", or "".
+        Age is in years (see :func:`_age_in_years`).
     """
     dicom_dir = Path(dicom_dir)
 
@@ -44,15 +45,32 @@ def read_dicom_demographics(dicom_dir: str | Path) -> dict[str, Any]:
             ds = pydicom.dcmread(f, stop_before_pixels=True)
             sex = getattr(ds, "PatientSex", "")
             age_str = getattr(ds, "PatientAge", "")
-            age = None
-            if age_str:
-                # DICOM age format: "032Y", "045Y", etc.
-                age = int(age_str.rstrip("YyMmWwDd"))
-            return {"sex": sex, "age": age}
+            return {"sex": sex, "age": _age_in_years(str(age_str))}
         except Exception:
             continue
 
     return {"sex": "", "age": None}
+
+
+#: DICOM Age String units (PS3.5 AS: ``nnnD``, ``nnnW``, ``nnnM``, ``nnnY``) in years.
+_AGE_UNIT_YEARS = {"D": 1 / 365.25, "W": 7 / 365.25, "M": 1 / 12, "Y": 1.0}
+
+
+def _age_in_years(value: str) -> int | float | None:
+    """A DICOM ``PatientAge`` in years, the unit participants.json declares.
+
+    Whole years stay an int, as before. Days, weeks and months convert, to two
+    decimals: the unit letter used to be stripped and the number kept, so an
+    18-month-old (``018M``) was recorded as 18 years old.
+    """
+    value = value.strip().upper()
+    if not value:
+        return None
+    unit = value[-1] if value[-1] in _AGE_UNIT_YEARS else "Y"
+    number = int(value.rstrip("DWMY"))
+    if unit == "Y":
+        return number
+    return round(number * _AGE_UNIT_YEARS[unit], 2)
 
 
 def write_participants_tsv(
@@ -103,9 +121,11 @@ def write_participants_tsv(
     # the returned path is valid (an empty BIDS participants.tsv is header-only).
     # restval fills columns a new row has no value for with BIDS's missing-value
     # marker rather than an empty cell.
-    write_header = not tsv_path.exists()
+    # append=False overwrites. It used to open in "a" with no header, so every
+    # row was written a second time beneath the old ones.
+    write_header = not append or not tsv_path.exists()
     if write_header or new_participants:
-        with open(tsv_path, "a", newline="") as f:
+        with open(tsv_path, "a" if append else "w", newline="") as f:
             writer = csv.DictWriter(
                 f, fields, dialect="excel-tab", extrasaction="ignore", restval="n/a"
             )
