@@ -219,7 +219,37 @@ on `main` since 5209390).
   - **Corrected:** fsaverage4 is `den-2562`, from niworkflows'
     `FSAVERAGE_DENSITY`, not `den-3k`.
 
-**Next: F-41 onward**, then F-20 and F-21.
+**Medium findings, F-41 to F-47: fixed.**
+- F-41: fixed, with corrections.
+  - **Does not stand:** MRIQC TemplateFlow isolation. The 24.0.2 image's
+    TemplateFlow is prefetched and read-only, and isolating it would break
+    the run.
+  - The command builders it names are library-only.
+- F-42: fixed.
+- F-43: fixed.
+- F-44: all four parts. Checked on mmmdata: the consistency checks report
+  the same set before and after.
+- F-45: fixed, with corrections. Checked on mmmdata: all 166 units grade the
+  same before and after.
+  - Part 1, **does not stand for DWI-only units**: MRIQC runs on DWI by
+    default, so the unit is owed a run. The real gap is that duckbrain
+    grades only T1w, T2w and BOLD IQMs, so a DWI-only unit never reads
+    complete. **Open:** whether to grade MRIQC's DWI IQMs. This would change
+    every diffusion session's grade.
+  - Part 2, **corrected**: dcm2bids writes its scratch dir at the BIDS
+    root, never under `sourcedata/`. So the audited collision could not
+    occur, and the crash probe itself had never fired.
+  - Part 3, **partly does not stand**: an `--anat-only` run of a unit with
+    BOLDs grades PARTIAL, and is not judged. A unit with no BOLD was
+    flagged, and that is fixed.
+  - Part 4: the per-NIfTI `stat()` site **does not stand**, because
+    `nii_glob` already filters to files.
+- F-46: all five parts.
+- F-47: all three parts.
+  - Orthogonal fieldmap halves get a warning, not an error. sdcflows'
+    3dQwarp path refuses them, while TOPUP models each image's own axis.
+
+**Next: F-48 onward**, then F-20 and F-21.
 
 <a id="43"></a>
 ## #43 — Running duckbrain on mmmdata

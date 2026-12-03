@@ -187,6 +187,48 @@ actual checkout (e.g. `v0.1.0-3-gabc1234`), not the release number below — see
   jobs.** `/projects/...` and `/gpfs/projects/...` (or a trailing slash)
   used to give the project two identities, so the board hid a labmate's
   jobs and the same unit could be launched twice.
+- **fMRIPrep and MRIQC launches:** `--session-id=...` written with `=` is
+  refused like the spaced form. A sessionless unit gets its own work dir.
+  The derivatives directory is not bound twice when it is also the output.
+  MRIQC gets `--omp-nthreads`. A dry run writes no filter file.
+- **FreeSurfer recon import:** the job and the launcher read the build stamp
+  the same way, so `v8.2.0` is accepted and `8.2.0beta` is not, by both. A
+  recon with no version pin and no stamp no longer grades complete.
+- **QSIPrep `output_resolution`** must be a finite number of millimetres
+  above zero. `true`, `0`, negatives, `nan` and `inf` are refused at launch
+  rather than failing in the job. A launch override of `0` is no longer
+  replaced by the config value.
+- **Consistency checks work per session.** NORDIC-vs-fMRIPrep staleness,
+  container drift and mixed-version checks compare each (subject, session)
+  rather than each subject. Mixed versions are now reported for MRIQC and
+  QSIPrep as well as fMRIPrep. A fieldmap bound by standard `IntendedFor`
+  is not reported as unused, unless another fieldmap in the session
+  declares a `B0FieldIdentifier` (fMRIPrep then ignores `IntendedFor`).
+- **The board:** NORDIC and MRIQC read n/a for a converted unit with
+  nothing for them to process, and an n/a NORDIC no longer holds back that
+  unit's fMRIPrep. A crashed conversion's leftover scratch dir is now found
+  where dcm2bids writes it, and only for its own unit. One unreadable DICOM
+  link or a malformed dcm2bids config no longer stops the whole survey. An
+  anat-only unit is not reported as missing every requested output space.
+- **The submissions log:** an empty log file gets its header, so its first
+  row is kept, and one undecodable byte no longer stops the log being read
+  or written.
+- **BIDS validation:** a validator run that printed no report is shown as
+  not run, never as clean. A report surrounded by text containing braces is
+  still read.
+- **`extra_flags`** for fMRIPrep and QSIPrep must be one line. A line break
+  used to cut the job's command short. An unclosed quote is reported as a
+  launch error.
+- **Container provenance:** a failed `apptainer inspect` is retried later
+  instead of being remembered for the life of the GUI.
+- **`CodeURL`** is left empty for a git remote that is a local path,
+  instead of an invented `github.com` address.
+- **Conversion plan:** a plan mixing an unbound fieldmap group with named
+  ones no longer crashes the preview. Fieldmap halves acquired along
+  different axes are flagged. Hand-edited configs using a `SeriesNumber`
+  glob or `{"any": [...]}`, a list `custom_entities`, or list-valued
+  `B0Field*` keys load instead of crashing, and the table says what it
+  cannot show.
 
 - **Saving settings no longer deletes the comments in a config file.**
   Every GUI save (Setup, task and fieldmap mappings, expectations, series
