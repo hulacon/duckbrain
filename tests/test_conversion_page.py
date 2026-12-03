@@ -1377,3 +1377,73 @@ def test_a_gradient_echo_pair_is_shown_as_complete(project, monkeypatch):
     assert any("Magnitude = Series 3" in t and "Phase difference = Series 4" in t for t in text)
     assert not [t for t in text if "incomplete" in t]
     assert not [c.value for c in at.caption if "Incomplete pair" in c.value]
+
+
+# ---- audit 261202 F-52.2 ----
+
+
+def test_a_broken_dicom_link_is_reported_not_a_crash(project, tmp_path):
+    import shutil
+
+    dicom = project / "sourcedata" / "sub-001" / "ses-01" / "dicom"
+    shutil.rmtree(dicom)
+    dicom.symlink_to(tmp_path / "no-such-dicoms")
+    at = AppTest.from_file(PAGE, default_timeout=60).run()
+    assert not at.exception
+    assert any("DICOM directory not found" in e.value for e in at.error)
+
+
+def test_a_cleared_task_cell_is_not_task_none(two_pair_project):
+    at = AppTest.from_file(PAGE, default_timeout=90).run()
+    at.session_state[EDITOR_KEY] = {
+        "edited_rows": {4: {"task": None}},
+        "added_rows": [],
+        "deleted_rows": [],
+    }
+    at.run()
+    assert not at.exception
+    assert any("task** cell is empty" in e.value for e in at.error)
+    assert not any("task-None" in str(t) for t in _tables(at))
+
+
+def test_a_config_that_cannot_be_saved_says_why(project, monkeypatch):
+    from duckbrain.core import conversion
+
+    def refuse(config, path):
+        raise PermissionError("set [paths] dcm2bids_config_dir")
+
+    monkeypatch.setattr(conversion, "save_dcm2bids_config", refuse)
+    at = AppTest.from_file(PAGE, default_timeout=60).run()
+    next(b for b in at.button if b.label == "Save Config JSON").click()
+    at.run()
+    assert not at.exception
+    assert any("dcm2bids_config_dir" in e.value for e in at.error)
+
+
+def test_a_probe_timeout_is_not_remembered(tmp_path, monkeypatch):
+    """The real probe_session, its subprocess timing out once and then not."""
+    import subprocess
+    from pathlib import Path
+
+    from duckbrain.core.dcm2niix_probe import ProbeRuntime
+    from duckbrain.core.dicom_inspect import SeriesInfo
+    from duckbrain.gui import conversion_panels
+
+    series_dir = tmp_path / "Series_09_bold"
+    series_dir.mkdir()
+    (series_dir / "0001.dcm").touch()
+    calls = []
+
+    def run(cmd, **kwargs):
+        calls.append(cmd)
+        if len(calls) == 1:
+            raise subprocess.TimeoutExpired(cmd, 120)
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(dcm2niix_probe, "probe_unavailable_reason", lambda container: "")
+    monkeypatch.setattr(dcm2niix_probe.subprocess, "run", run)
+    _probe_cached.clear()
+    series = [SeriesInfo(series_number=9, description="bold", path=series_dir)]
+    runtime = ProbeRuntime(container=Path(tmp_path / "x.sif"))
+    assert "did not finish" in conversion_panels.session_probes(series, runtime).failure
+    assert conversion_panels.session_probes(series, runtime).ok

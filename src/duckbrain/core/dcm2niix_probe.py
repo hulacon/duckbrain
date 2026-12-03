@@ -152,6 +152,9 @@ class ProbeResult:
 
     probes: dict[str, SeriesProbe] = field(default_factory=dict)
     failure: str = ""
+    #: The failure says nothing about the data: a timeout or a launch error
+    #: may not recur, so a cache must not keep it as the session's answer.
+    transient: bool = False
 
     @property
     def ok(self) -> bool:
@@ -382,9 +385,11 @@ def probe_session(
                 check=False,
             )
         except subprocess.TimeoutExpired:
-            return ProbeResult(failure=f"dcm2niix did not finish within {timeout_s}s")
+            return ProbeResult(
+                failure=f"dcm2niix did not finish within {timeout_s}s", transient=True
+            )
         except (OSError, subprocess.SubprocessError) as exc:
-            return ProbeResult(failure=f"dcm2niix could not be run: {exc}")
+            return ProbeResult(failure=f"dcm2niix could not be run: {exc}", transient=True)
 
         # Map each sidecar back by longest matching staged name: dcm2niix may
         # have appended '_e2_ph' or similar, and a plain equality test would

@@ -72,6 +72,14 @@ def probe_fingerprint(series_list: list[SeriesInfo], container: Path | None) -> 
     return (series, image)
 
 
+class _TransientProbeFailure(Exception):
+    """Carries a transient probe failure out of the cache, which keeps no exception."""
+
+    def __init__(self, result: ProbeResult) -> None:
+        super().__init__(result.failure)
+        self.result = result
+
+
 @st.cache_data(show_spinner="Asking dcm2niix what these series are…")
 def _probe_cached(
     series_dirs: list[str], container: str, fingerprint: ProbeFingerprint
@@ -87,8 +95,16 @@ def _probe_cached(
     Caches the whole :class:`ProbeResult` rather than the numbered map, so a
     rerun that hits the cache re-renders the *same* honesty about what happened,
     not a clean panel over a remembered empty map.
+
+    Except a transient failure (a timeout, a launch error): the key is the
+    session's fingerprint, which a passing condition does not change, so a
+    cached timeout was the session's answer until the server restarted. It
+    is raised instead, which st.cache_data does not keep.
     """
-    return dcm2niix_probe.probe_session(series_dirs, container or None, timeout_s=_TIMEOUT_S)
+    result = dcm2niix_probe.probe_session(series_dirs, container or None, timeout_s=_TIMEOUT_S)
+    if result.transient:
+        raise _TransientProbeFailure(result)
+    return result
 
 
 def session_probes(series_list: list[SeriesInfo], runtime: ProbeRuntime) -> ProbeResult:
@@ -105,11 +121,14 @@ def session_probes(series_list: list[SeriesInfo], runtime: ProbeRuntime) -> Prob
     dirs = [str(s.path) for s in series_list if s.path]
     if not dirs:
         return ProbeResult()
-    return _probe_cached(
-        dirs,
-        str(runtime.container or ""),
-        probe_fingerprint(series_list, runtime.container),
-    )
+    try:
+        return _probe_cached(
+            dirs,
+            str(runtime.container or ""),
+            probe_fingerprint(series_list, runtime.container),
+        )
+    except _TransientProbeFailure as exc:
+        return exc.result
 
 
 def probe_note(runtime: ProbeRuntime, result: ProbeResult) -> str:

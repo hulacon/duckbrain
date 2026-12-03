@@ -176,13 +176,17 @@ if not subject:
 # ---- DICOM Inspection ----
 dicom_dir = Path(sourcedata_dir) / sub_ses_relpath(subject, session) / "dicom"
 
-if not dicom_dir.exists():
-    # Handle symlinks — resolve target
-    if dicom_dir.is_symlink():
-        dicom_dir = dicom_dir.resolve()
-    else:
-        st.error(f"DICOM directory not found: `{dicom_dir}`")
-        st.stop()
+if not dicom_dir.is_dir():
+    # A working link is a directory here already. One that is not is a link
+    # to nothing, and resolving it and reading on ended the page with
+    # FileNotFoundError from list_series.
+    broken = (
+        f" (a link to `{dicom_dir.resolve()}`, which does not exist)"
+        if (dicom_dir.is_symlink())
+        else ""
+    )
+    st.error(f"DICOM directory not found: `{dicom_dir}`{broken}")
+    st.stop()
 
 from duckbrain.core.dicom_inspect import (
     EMITTED_CLASSIFICATIONS,
@@ -857,6 +861,13 @@ def _row_run(value: Any) -> int | None:
     return int(value) if pd.notna(value) else None
 
 
+def _row_text(value: Any) -> str:
+    """A text cell; a cleared one (None, or NaN) is empty, never the text "None"."""
+    if value is None or (not isinstance(value, str) and pd.isna(value)):
+        return ""
+    return str(value)
+
+
 # ---- Series the user has told the page not to convert ----
 # Only rows duckbrain would otherwise emit for: unticking a scout is a no-op, and
 # collecting it here would put it in the skip set and have the plan announce a
@@ -893,12 +904,22 @@ edited_mapping = [
         series_number=int(row["Series #"]),
         description=row["Description"],
         role="bold" if token_datatype(row["Type"]) == "func" else "sbref",
-        task=str(row["task"]),
+        task=_row_text(row["task"]),
         run=_row_run(row["run"]),
     )
     for _, row in effective_df.iterrows()
     if token_datatype(row["Type"]) in ("func", "sbref")
 ]
+
+# A BOLD or SBRef is named by its task; with none it has no valid name. A
+# cleared cell used to arrive as the text "None" and be written as task-None.
+_untasked = [e.series_number for e in edited_mapping if not e.task.strip()]
+if _untasked:
+    st.error(
+        f"Series {', '.join(str(n) for n in _untasked)}: the **task** cell is empty. "
+        "A BOLD or SBRef needs a task label to be named; type one in the table above."
+    )
+    st.stop()
 
 # Bindings come off the bold rows, one per run — the grain the table edits at.
 # Non-func rows carry a fieldmap value too (an fmap row shows its own pair), but
@@ -915,7 +936,7 @@ for _, row in effective_df.iterrows():
     if group is None:
         continue
     session_fmap_rules.append(
-        FmapRule(task=str(row["task"]), group=group, run=_row_run(row["run"]))
+        FmapRule(task=_row_text(row["task"]), group=group, run=_row_run(row["run"]))
     )
 
 # An SBRef's cell is seeded from its BOLD and is display-only — it inherits, it
@@ -924,7 +945,7 @@ for _, row in effective_df.iterrows():
 # instead: a silently-ignored control is the thing CLAUDE.md forbids, and this one
 # would be ignored precisely where the user thought they were fixing a fieldmap.
 _bold_group = {
-    (str(r["task"]), _row_run(r["run"])): str(r["fieldmap"] or "")
+    (_row_text(r["task"]), _row_run(r["run"])): _row_text(r["fieldmap"])
     for _, r in effective_df.iterrows()
     if token_datatype(r["Type"]) == "func"
 }
@@ -932,8 +953,8 @@ _ignored_sbref = [
     int(r["Series #"])
     for _, r in effective_df.iterrows()
     if token_datatype(r["Type"]) == "sbref"
-    and (key := (str(r["task"]), _row_run(r["run"]))) in _bold_group
-    and str(r["fieldmap"] or "") != _bold_group[key]
+    and (key := (_row_text(r["task"]), _row_run(r["run"]))) in _bold_group
+    and _row_text(r["fieldmap"]) != _bold_group[key]
 ]
 if _ignored_sbref:
     st.warning(
@@ -1508,8 +1529,14 @@ config_json_path = dcm2bids_config_write_path(paths, subject, session)
 if save_config_btn and parsed_config:
     from duckbrain.core.conversion import save_dcm2bids_config
 
-    save_dcm2bids_config(parsed_config, config_json_path)
-    st.success(f"Config saved to: `{config_json_path}`")
+    # Its PermissionError names the fix ([paths] dcm2bids_config_dir); uncaught,
+    # the page showed a traceback instead of that message.
+    try:
+        save_dcm2bids_config(parsed_config, config_json_path)
+    except OSError as exc:
+        st.error(str(exc))
+    else:
+        st.success(f"Config saved to: `{config_json_path}`")
 
 # Logs + submitted scripts go to the project's shared log_dir (not node-local
 # work_dir=/tmp), so a failed job's log stays reachable from the GUI/login node.
