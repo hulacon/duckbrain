@@ -101,8 +101,13 @@ echo "Exit code: $EXIT_CODE"
 # carries the full account. Clear node-local scratch only when the run looks
 # finished, and judge that from the crash record nipype writes rather than from
 # an exit code a master-thread crash never reaches.
+# Two places: the workflow-level nodes dump into <output>/logs/, and each
+# subject's workflow into <output>/sub-<id>/log/<run_uuid>/ (crashdump_dir set
+# per subject; fMRIPrep and QSIPrep both do it), one level deeper than the
+# first find reaches.
 if [ "$EXIT_CODE" -eq 0 ] &&
-   [ -z "$(find "$OUTPUT_DIR" -maxdepth 2 -name 'crash-*' -newer "$ATTEMPT_STAMP" 2>/dev/null)" ]; then
+   [ -z "$(find "$OUTPUT_DIR" -maxdepth 2 -name 'crash-*' -newer "$ATTEMPT_STAMP" 2>/dev/null;
+           find "$OUTPUT_DIR/sub-{{ subject }}/log" -maxdepth 2 -name 'crash-*' -newer "$ATTEMPT_STAMP" 2>/dev/null)" ]; then
   rm -rf "$WORK_DIR"
 fi
 

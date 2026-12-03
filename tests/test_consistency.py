@@ -102,7 +102,7 @@ def _crash(root, stage="fmriprep", name=_REAL_CRASH, where="logs"):
     return d / name
 
 
-def _submitted(root, stage="fmriprep", when=_CRASHED_RUN):
+def _submitted(root, stage="fmriprep", when=_CRASHED_RUN, subject="010"):
     """One submissions.tsv row for *stage*, stamped *when*.
 
     Written directly rather than through ``record_submission``, which stamps the
@@ -113,7 +113,7 @@ def _submitted(root, stage="fmriprep", when=_CRASHED_RUN):
     path = log / "submissions.tsv"
     header = "" if path.exists() else "timestamp\tsubject\tsession\tstage\tjob_id\n"
     with path.open("a") as fh:
-        fh.write(header + f"{when}\t010\t\t{stage}\t45644650\n")
+        fh.write(header + f"{when}\t{subject}\t\t{stage}\t45644650\n")
     return path
 
 
@@ -952,6 +952,43 @@ def test_a_crash_stamp_that_is_not_a_real_date_is_reported(tmp_path):
     _crash(tmp_path, name="crash-20261345-996699-bhutch-node-uuid.txt")
     _submitted(tmp_path, when=_RERUN)
     assert "tool-crash" in _codes(check_consistency(_config(tmp_path)))
+
+
+#: Where fMRIPrep and QSIPrep put a *subject* workflow's crash: four levels
+#: down, as the real files in mmmdata's fMRIPrep tree are laid out.
+_SUBJECT_LOG = "sub-010/log/20260724-183300_3eb21808-1060-4b45-8914-48064c0f0509"
+
+
+def test_a_subject_level_crash_is_reported(tmp_path):
+    """The shallow globs never reached ``sub-<id>/log/<run_uuid>/``."""
+    _crash(tmp_path, where=_SUBJECT_LOG)
+    _submitted(tmp_path)
+    (issue,) = [i for i in check_consistency(_config(tmp_path)) if i.check == "tool-crash"]
+    assert "sub-010/log/" in issue.message
+
+
+def test_a_qsiprep_crash_is_reported(tmp_path):
+    _crash(tmp_path, stage="qsiprep", where=_SUBJECT_LOG)
+    _submitted(tmp_path, stage="qsiprep")
+    (issue,) = [i for i in check_consistency(_config(tmp_path)) if i.check == "tool-crash"]
+    assert issue.stage == "qsiprep" and "QSIPrep" in issue.message
+
+
+def test_another_subjects_later_launch_does_not_hide_a_subject_crash(tmp_path):
+    """sub-010 crashed and was never re-run; sub-011 was launched three days
+    later. Judged against the project-wide latest submission, sub-010's crash
+    read as superseded."""
+    _crash(tmp_path, where=_SUBJECT_LOG)
+    _submitted(tmp_path, when=_CRASHED_RUN, subject="010")
+    _submitted(tmp_path, when=_RERUN, subject="011")
+    assert "tool-crash" in _codes(check_consistency(_config(tmp_path)))
+
+
+def test_the_subjects_own_rerun_supersedes_its_crash(tmp_path):
+    _crash(tmp_path, where=_SUBJECT_LOG)
+    _submitted(tmp_path, when=_CRASHED_RUN, subject="010")
+    _submitted(tmp_path, when=_RERUN, subject="010")
+    assert "tool-crash" not in _codes(check_consistency(_config(tmp_path)))
 
 
 def test_an_unparsable_submission_timestamp_is_no_cutoff(tmp_path):

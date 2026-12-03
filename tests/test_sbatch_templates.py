@@ -844,6 +844,18 @@ def test_a_crash_record_keeps_the_scratch_even_though_the_job_exited_zero(tmp_pa
     assert Path(work).is_dir()
 
 
+@pytest.mark.parametrize("stage", ["fmriprep", "qsiprep"])
+def test_a_subject_level_crash_record_keeps_the_scratch(tmp_path, stage):
+    """Both tools dump a subject workflow's crashes into
+    ``<output>/sub-<id>/log/<run_uuid>/``, four levels down: the
+    ``-maxdepth 2`` search of the output dir never reached them, so a crashed
+    subject node still had its work dir deleted on exit 0."""
+    script, out = _stage_script(tmp_path, stage)
+    crash = f"{out}/sub-04/log/20261202-120000_0a1b2c3d/crash-x.txt"
+    work = _run_rendered(script, tmp_path, exit_code=0, crash=crash)
+    assert Path(work).is_dir()
+
+
 @pytest.mark.parametrize("stage", NIPYPE_STAGES)
 def test_a_superseded_crash_record_does_not_block_cleanup(tmp_path, stage):
     """A crash file outlives the attempt that wrote it — it lives in the

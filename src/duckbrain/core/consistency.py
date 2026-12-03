@@ -1171,13 +1171,22 @@ def _check_fmap_intent(config: Config) -> list[ConsistencyIssue]:
 #: MRIQC is inferred from the same ``<output>/logs`` convention its ``config-*.toml``
 #: and ``mriqc-*.log`` already follow; no MRIQC crash file exists on this
 #: filesystem to confirm it, which is what the second glob below hedges.
-_CRASHDUMP_STAGES = {"fmriprep": "fMRIPrep", "mriqc": "MRIQC"}
+_CRASHDUMP_STAGES = {"fmriprep": "fMRIPrep", "mriqc": "MRIQC", "qsiprep": "QSIPrep"}
 
-#: Where to look, shallowly. The first is what fMRIPrep and MRIQC configure; the
-#: second is nipype's own default (the working directory), kept as a cheap second
-#: guess. Two directory reads, never a recursive walk — this runs on the cockpit's
-#: 30 s render path over derivative trees that reach 147 GB.
+#: Where to look, shallowly. The first is what fMRIPrep and MRIQC configure for
+#: workflow-level nodes; the second is nipype's own default (the working
+#: directory), kept as a cheap second guess. Directory reads, never a recursive
+#: walk — this runs on the cockpit's 30 s render path over derivative trees that
+#: reach 147 GB.
 _CRASH_GLOBS = ("logs/crash-*", "crash-*")
+
+#: Where each *subject's* workflow dumps: fMRIPrep and QSIPrep both set the
+#: subject workflow's ``crashdump_dir`` to ``<output>/sub-<id>/log/<run_uuid>``
+#: (QSIPrep: ``workflows/base.py``, read in ``patches/qsiprep/26.0.0``). Two
+#: levels below what ``_CRASH_GLOBS`` reach, so every subject-level crash went
+#: unseen; mmmdata's fMRIPrep tree held such files from August 2026. One
+#: directory read per subject and per run_uuid, still not a walk.
+_SUBJECT_CRASH_GLOB = "sub-*/log/*/crash-*"
 
 #: ``crash-20260724-183435-bhutch-<node>-<uuid>.txt``. Nipype stamps the wall
 #: clock of the machine that crashed into the *filename*, which is why staleness
@@ -1197,15 +1206,25 @@ _CRASH_STAMP = re.compile(r"^crash-(\d{8}-\d{6})-")
 _CRASH_CLOCK_GRACE = timedelta(minutes=2)
 
 
-def _crash_files(root: Path) -> list[Path]:
-    """Nipype crash dumps directly under *root*, newest-named first."""
-    found: set[Path] = set()
+def _crash_files(root: Path) -> list[tuple[Path, str | None]]:
+    """Nipype crash dumps under *root*, newest-named first, each with its subject.
+
+    The subject (bare label) is known only for a dump in a subject's own
+    ``sub-<id>/log/``; a workflow-level dump carries ``None``.
+    """
+    found: dict[Path, str | None] = {}
     for pattern in _CRASH_GLOBS:
         try:
-            found.update(p for p in root.glob(pattern) if p.is_file())
+            found.update((p, None) for p in root.glob(pattern) if p.is_file())
         except (OSError, ValueError):
             continue
-    return sorted(found, key=lambda p: p.name, reverse=True)
+    try:
+        for p in root.glob(_SUBJECT_CRASH_GLOB):
+            if p.is_file():
+                found[p] = p.relative_to(root).parts[0].removeprefix("sub-")
+    except (OSError, ValueError):
+        pass
+    return sorted(found.items(), key=lambda kv: kv[0].name, reverse=True)
 
 
 def _crash_stamp(name: str) -> datetime | None:
@@ -1219,8 +1238,13 @@ def _crash_stamp(name: str) -> datetime | None:
         return None
 
 
-def _last_launched(config: Config, stage: str) -> datetime | None:
+def _last_launched(config: Config, stage: str, subject: str | None = None) -> datetime | None:
     """When duckbrain last submitted *stage* for this project, or None.
+
+    With *subject*, the latest submission of *stage* for that subject only. A
+    subject's own crash dump is superseded only by a re-run *of that subject*:
+    judged against the project-wide latest, one subject's unresolved crash was
+    hidden the moment any other subject was launched after it.
 
     Read from the raw submission log, **not** through ``_latest_per_subject``.
     That view drops rows whose subject has no output on disk, and a run that
@@ -1235,8 +1259,11 @@ def _last_launched(config: Config, stage: str) -> datetime | None:
     subs = read_submissions(config)
     if subs.empty or "stage" not in subs.columns:
         return None
+    rows = subs[subs["stage"] == stage]
+    if subject is not None and "subject" in rows.columns:
+        rows = rows[rows["subject"].astype(str).str.removeprefix("sub-") == subject]
     stamps = []
-    for value in subs[subs["stage"] == stage].get("timestamp", []):
+    for value in rows.get("timestamp", []):
         try:
             stamps.append(datetime.fromisoformat(str(value).strip()))
         except ValueError:
@@ -1306,8 +1333,14 @@ def _check_tool_crashes(config: Config) -> list[ConsistencyIssue]:
     issues: list[ConsistencyIssue] = []
     for stage, tool in _CRASHDUMP_STAGES.items():
         launched = _last_launched(config, stage)
-        cutoff = launched - _CRASH_CLOCK_GRACE if launched is not None else None
-        current = [p for p in _crash_files(root / stage) if _is_current_crash(p, cutoff)]
+        cutoffs: dict[str | None, datetime | None] = {}
+        current = []
+        for path, subject in _crash_files(root / stage):
+            if subject not in cutoffs:
+                when = _last_launched(config, stage, subject) if subject else launched
+                cutoffs[subject] = when - _CRASH_CLOCK_GRACE if when is not None else None
+            if _is_current_crash(path, cutoffs[subject]):
+                current.append(path)
         if not current:
             continue
         provenance = (
@@ -1325,8 +1358,8 @@ def _check_tool_crashes(config: Config) -> list[ConsistencyIssue]:
                 stage=stage,
                 message=(
                     f"{tool} recorded {len(current)} crashed node(s) inside its own "
-                    f"derivative, under `{root.name}/{stage}/logs/`: "
-                    f"{_examples([p.name for p in current], limit=2)}. "
+                    f"derivative, under `{root.name}/{stage}/`: "
+                    f"{_examples([str(p.relative_to(root / stage)) for p in current], limit=2)}. "
                     f"**The job's exit code does not carry this.** A node {tool} runs on "
                     "the master thread can raise, have everything downstream of it "
                     "pruned, and still leave the workflow reporting success and exiting "

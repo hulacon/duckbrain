@@ -119,8 +119,13 @@ echo "Exit code: $EXIT_CODE"
 # the tool writes is the artifact that disagrees; deleting the work dir on exit 0
 # would be trusting exactly the signal that lies. -newer the attempt stamp
 # because a crash record outlives the attempt that wrote it.
+# Two places: the workflow-level nodes dump into <output>/logs/, and each
+# subject's workflow into <output>/sub-<id>/log/<run_uuid>/ (crashdump_dir set
+# per subject; fMRIPrep and QSIPrep both do it), one level deeper than the
+# first find reaches.
 if [ "$EXIT_CODE" -eq 0 ] &&
-   [ -z "$(find "$OUTPUT_DIR" -maxdepth 2 -name 'crash-*' -newer "$ATTEMPT_STAMP" 2>/dev/null)" ]; then
+   [ -z "$(find "$OUTPUT_DIR" -maxdepth 2 -name 'crash-*' -newer "$ATTEMPT_STAMP" 2>/dev/null;
+           find "$OUTPUT_DIR/sub-{{ subject }}/log" -maxdepth 2 -name 'crash-*' -newer "$ATTEMPT_STAMP" 2>/dev/null)" ]; then
   rm -rf "$WORK_DIR"
 fi
 
