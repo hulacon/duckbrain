@@ -298,6 +298,46 @@ actual checkout (e.g. `v0.1.0-3-gabc1234`), not the release number below — see
 - **Project Setup:**
   - Containers named `name_version.sif` are found.
   - A project override is reported even when the shared setting is unset.
+- **OnDemand launch:** the duckbrain and project directories typed into
+  the form are no longer run through `eval`. Spaces and quotes survive,
+  and a `$(...)` is not executed. `~`, `$USER`, `$HOME` and the legacy
+  `%{ENV:USER}` still expand.
+- **Job scripts:** the `recon-all` path and the QSIPrep patch binds are
+  quoted. Each submission is staged under its own name, so two
+  submissions of one unit can no longer swap scripts, and no `.sbatch`
+  is left in `/tmp`.
+- **Several browser tabs:** switching project in one tab no longer
+  switches the project other tabs load.
+- **Saving:** a save into a read-only project (Setup, Project,
+  Conversion defaults, the dcm2bids config) says why instead of crashing.
+  Convert stops rather than submitting from a config it could not write.
+- **QC sign-off** works without a passwd entry for your uid, recording
+  `uid-<n>`.
+- **Outcome checks:**
+  - The SDC check reads the input its fMRIPrep tree records, and handles
+    uncompressed `.nii` trees.
+  - The NORDIC check compares against a `.nii` raw input, and treats
+    identical NaN voxels as identical.
+  - `checks.json` is written atomically.
+- **Expectations:** a 0-byte image is not counted. `[""]` fieldmap
+  identifiers no longer merge groups, and a bare `sub-` is not a
+  participant.
+- **QC outliers:** an infinite IQM no longer widens (or disables) its
+  column's fence. A non-object MRIQC JSON is skipped.
+- **Catalog:** a tier that fails releases its lock on the database, and
+  only a leading `ses-`/`sub-` is stripped.
+- **DICOM and ingestion:**
+  - An `ND_` prefix finds its corrected twin.
+  - A `_bold_SBRef` reference gets its BOLD's task.
+  - Same-day sessions are numbered by scan time.
+  - Labels must be ASCII.
+  - An unreadable series folder is reported, not a crash.
+- **Conversion plan:** an SBRef whose entities are in another order is not
+  an orphan, and the "uncorrected" note names `B0FieldSource`.
+- **Bug report:** credentials inside arrays of tables are redacted, and a
+  log that vanishes mid-listing is skipped.
+- **Update check:** only a `github.com` origin is checked, and an HTTP
+  protocol error no longer blanks the page.
 
 - **Saving settings no longer deletes the comments in a config file.**
   Every GUI save (Setup, task and fieldmap mappings, expectations, series

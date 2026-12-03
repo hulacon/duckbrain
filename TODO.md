@@ -276,7 +276,21 @@ done.**
   test pins. A failure is now a warning rather than the eager mkdir being
   removed.
 
-**Next: the Low findings, F-53 onward**, then F-20 and F-21.
+**Low findings F-53 to F-59, and F-20 and F-21: fixed. All 59 findings
+are addressed.**
+- F-55: the GUI never writes `$DUCKBRAIN_PROJECT_DIR` now. Pages read the
+  session's project, with the variable only as the launch-time default.
+- F-56, F-57 (`_error_section` with a `None` trace) and F-58 (catalog
+  locks): real in the code but latent. Nothing ships a wheel, the one
+  writer of `last_error` always stores a string, and only the CLI runs the
+  tiers.
+- F-58: one `inf` IQM does not disable a column as stated. It widens the
+  fence, and only disables the column once infs reach a quartile.
+- F-59: "`_recover_func_from_sbref` omits the `_SBRef` check" **does not
+  stand**. An `sbref` series either ends `_SBRef`, or was declared by its
+  exact description, which every same-named series then shares.
+- F-53: `nordic_bids_input.sbatch.j2` is rendered by no stage builder
+  today, so its fix is reachable from tests only.
 
 <a id="43"></a>
 ## #43 — Running duckbrain on mmmdata
