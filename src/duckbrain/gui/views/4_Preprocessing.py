@@ -12,7 +12,7 @@ try:
     # get_slurm_resources is imported here, not in the fMRIPrep tab: all three
     # tabs read it, and a tab body that returns early would leave the others
     # with a NameError.
-    from duckbrain.config import MEM_HEADROOM_GB, get_slurm_resources, load_config, parse_mem_gb
+    from duckbrain.config import MEM_HEADROOM_GB, get_slurm_resources, load_config
     from duckbrain.core.pipeline import DEFAULT_OUTPUT_SPACES
     from duckbrain.gui import preproc_panels
 
@@ -29,7 +29,12 @@ work_dir = paths.get("work_dir", "")
 # a filter file passed to a compute-node job must be visible there.
 log_dir = paths.get("log_dir", "") or f"{work_dir}/logs"
 
-from duckbrain.gui.components import SETUP_PAGE, not_ready, require_project
+from duckbrain.gui.components import (
+    SETUP_PAGE,
+    memory_box_default,
+    not_ready,
+    require_project,
+)
 
 require_project(config)
 if not Path(bids_dir).is_dir():
@@ -40,7 +45,17 @@ if not Path(bids_dir).is_dir():
         "Go to Project Setup",
     )
 
-Path(log_dir).mkdir(parents=True, exist_ok=True)
+# Made on load so it exists before any job writes into it. A project whose
+# log_dir cannot be created (opened read-only, say) is still viewable: the
+# error is named here, and submission raises it again if nothing changes.
+try:
+    Path(log_dir).mkdir(parents=True, exist_ok=True)
+except OSError as exc:
+    st.warning(
+        f"The log directory `{log_dir}` cannot be created ({exc.strerror or exc}), so "
+        "jobs cannot be submitted from this project until it can. Set "
+        "`[paths] log_dir` to a directory you can write."
+    )
 
 # ---- Discover subjects/sessions ----
 bids_path = Path(bids_dir)
@@ -118,7 +133,7 @@ with tab_fmriprep:
         # small is caught once, at submission, where the message names the key.
         fp_mem = st.number_input(
             "Memory (GB)",
-            value=parse_mem_gb(fp_slurm["memory"]),
+            value=memory_box_default(fp_slurm["memory"], "fMRIPrep"),
             min_value=1,
             key="fp_mem",
             help="The SLURM allocation for each job. fMRIPrep's own --mem-mb is "
@@ -263,7 +278,7 @@ with tab_mriqc:
     with col2:
         mq_mem = st.number_input(
             "Memory (GB)",
-            value=parse_mem_gb(mq_slurm["memory"]),
+            value=memory_box_default(mq_slurm["memory"], "MRIQC"),
             min_value=1,
             key="mq_mem",
             help="The SLURM allocation for each job. MRIQC's own --mem-gb is derived "
@@ -349,7 +364,7 @@ with tab_qsiprep:
     with col2:
         qp_mem = st.number_input(
             "Memory (GB)",
-            value=parse_mem_gb(qp_slurm["memory"]),
+            value=memory_box_default(qp_slurm["memory"], "QSIPrep"),
             min_value=1,
             key="qp_mem",
             help="The SLURM allocation for each job. QSIPrep's own --mem-mb is "

@@ -121,6 +121,29 @@ def require_project(config: Config) -> None:
         )
 
 
+def memory_box_default(memory: str | int | float, step: str) -> int:
+    """Starting value of a "Memory (GB)" box: *step*'s configured allocation.
+
+    Never below 1, and never a crash. A value that does not parse made
+    parse_mem_gb raise, and one under 1 GB rounds to 0, below the box's
+    min_value, which st.number_input raises on. Either ended the page. The box
+    starts at 1 GB instead and says why; submission still checks the
+    allocation against the tool's headroom.
+    """
+    from duckbrain.config import parse_mem_gb
+
+    where = f"The {step} memory setting ({memory!r})"
+    try:
+        gb = parse_mem_gb(memory)
+    except ValueError:
+        st.warning(f"{where} is not a SLURM memory value, so the box starts at 1 GB.")
+        return 1
+    if gb < 1:
+        st.warning(f"{where} is under 1 GB, so the box starts at 1 GB.")
+        return 1
+    return gb
+
+
 def show_error(prefix: str, exc: Exception) -> None:
     """Render *exc* as an ``st.error``, plus the traceback when it would help.
 

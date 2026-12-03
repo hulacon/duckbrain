@@ -551,3 +551,39 @@ def test_mriqc_submit_renders_a_real_sbatch(project, tmp_path, monkeypatch):
     log = project / "code" / "logs" / "submissions.tsv"
     assert log.exists(), "a submission must leave a durable record"
     assert "55123" in log.read_text()
+
+
+# ---- audit 261202 F-52.4 ----
+
+
+def test_a_log_dir_that_cannot_be_made_is_a_warning(project, tmp_path):
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    locked.chmod(0o500)
+    try:
+        save_project_config(
+            str(project),
+            {
+                "project": {"name": "test", "use_sessions": "yes"},
+                "paths": {"log_dir": str(locked / "logs")},
+            },
+        )
+        at = AppTest.from_file(PAGE, default_timeout=60).run()
+        assert not at.exception
+        assert any("cannot be created" in w.value for w in at.warning)
+    finally:
+        locked.chmod(0o700)
+
+
+@pytest.mark.parametrize("memory", ["lots", "512M"])
+def test_a_memory_setting_the_box_cannot_show_is_a_warning(project, memory):
+    save_project_config(
+        str(project),
+        {
+            "project": {"name": "test", "use_sessions": "yes"},
+            "slurm": {"overrides": {"fmriprep": {"memory": memory}}},
+        },
+    )
+    at = AppTest.from_file(PAGE, default_timeout=60).run()
+    assert not at.exception
+    assert any("box starts at 1 GB" in w.value for w in at.warning)

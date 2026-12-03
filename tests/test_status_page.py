@@ -862,3 +862,26 @@ def test_labmates_jobs_do_not_use_up_the_users_headroom(project, monkeypatch):
     _open_bulk(at, "converted")
     assert not at.exception
     assert not any("at most" in e.value for e in at.error)
+
+
+def test_a_memory_setting_the_box_cannot_show_does_not_end_the_board(project):
+    save_project_config(
+        str(project),
+        {"project": {"name": "test"}, "slurm": {"overrides": {"fmriprep": {"memory": "512M"}}}},
+    )
+    at = AppTest.from_file(PAGE, default_timeout=60).run()
+    _open_cell(at, "fmriprep", "01")
+    assert not at.exception
+    assert any("box starts at 1 GB" in w.value for w in at.warning)
+
+
+def test_a_resolution_that_is_not_a_number_does_not_end_the_board(project):
+    for name in ("sub-01_dwi.nii.gz", "sub-01_dwi.bval", "sub-01_dwi.bvec", "sub-01_dwi.json"):
+        _touch(project / "sub-01" / "dwi" / name)
+    save_project_config(
+        str(project), {"project": {"name": "test"}, "qsiprep": {"output_resolution": "two"}}
+    )
+    at = AppTest.from_file(PAGE, default_timeout=60).run()
+    _open_cell(at, "qsiprep", "01")
+    assert not at.exception
+    assert any("output_resolution" in e.value for e in at.error)

@@ -213,7 +213,8 @@ def _stage_params(
         # Both knobs name the SLURM allocation, not the fMRIPrep flags: --nprocs is
         # the allocation's CPUs outright and --mem-mb is derived from its memory
         # (config.tool_mem_gb), so raising either moves both of its numbers.
-        from duckbrain.config import MEM_HEADROOM_GB, get_slurm_resources, parse_mem_gb
+        from duckbrain.config import MEM_HEADROOM_GB, get_slurm_resources
+        from duckbrain.gui.components import memory_box_default
 
         fp_slurm = get_slurm_resources(config, "fmriprep")
         params["nprocs"] = st.number_input(
@@ -226,7 +227,7 @@ def _stage_params(
         )
         params["mem_gb"] = st.number_input(
             "Memory (GB)",
-            value=parse_mem_gb(fp_slurm["memory"]),
+            value=memory_box_default(fp_slurm["memory"], "fMRIPrep"),
             min_value=1,
             key=f"{key_prefix}_mem",
             help="The SLURM allocation. fMRIPrep is told "
@@ -260,15 +261,22 @@ def _stage_params(
             "Custom fMRIPrep flags", value=fp.get("extra_flags", ""), key=f"{key_prefix}_flags"
         )
     elif stage == "qsiprep":
-        from duckbrain.config import MEM_HEADROOM_GB, get_slurm_resources, parse_mem_gb
-        from duckbrain.core.qsiprep import output_resolution
+        from duckbrain.config import MEM_HEADROOM_GB, get_slurm_resources
+        from duckbrain.core.qsiprep import QsiprepConfigError, output_resolution
+        from duckbrain.gui.components import memory_box_default
 
         qp = config.get("qsiprep", {})
         # No default, on purpose: --output-resolution is a single interpolation
         # and a study-level scientific choice, so an unset project gets an empty
         # box and a submission that refuses rather than a number nobody chose.
         # See config/base.toml's [qsiprep].
-        resolution = output_resolution(config)
+        # A set value that is not a number raises; shown, not a crash of the
+        # board. The box starts empty, which submission refuses with its fix.
+        try:
+            resolution = output_resolution(config)
+        except QsiprepConfigError as exc:
+            st.error(str(exc))
+            resolution = None
         params["output_resolution"] = st.text_input(
             "Output resolution (mm)",
             value="" if resolution is None else str(resolution),
@@ -288,7 +296,7 @@ def _stage_params(
         )
         params["mem_gb"] = st.number_input(
             "Memory (GB)",
-            value=parse_mem_gb(qp_slurm["memory"]),
+            value=memory_box_default(qp_slurm["memory"], "QSIPrep"),
             min_value=1,
             key=f"{key_prefix}_mem",
             help=f"The SLURM allocation. QSIPrep is told {MEM_HEADROOM_GB} GB less.",
