@@ -756,3 +756,47 @@ def test_a_flair_named_t2_is_written_as_flair(description, suffix):
     series = SeriesInfo(5, description, Path("/x"), 176)
     series.classification = "anat"
     assert anat_suffix_for(series) == suffix
+
+
+def _func_session(*pairs):
+    series = []
+    for number, description in pairs:
+        s = SeriesInfo(number, description, Path("/x"), 1 if "SBRef" in description else 200)
+        s.classification = "sbref" if description.endswith("_SBRef") else "func"
+        series.append(s)
+    return series
+
+
+def test_each_sbref_pairs_with_its_own_run_when_runs_share_a_name():
+    """Keyed on the description, every SBRef bound to the last `rest` run and
+    all three collided on run-3's filename (audit 261202 F-25)."""
+    series = _func_session(
+        (10, "rest_SBRef"), (11, "rest"), (13, "rest_SBRef"), (14, "rest"),
+        (16, "rest_SBRef"), (17, "rest"),
+    )  # fmt: skip
+    runs = {(e.role, e.series_number): e.run for e in build_task_run_mapping(series)}
+    assert [runs[("bold", n)] for n in (11, 14, 17)] == [1, 2, 3]
+    assert [runs[("sbref", n)] for n in (10, 13, 16)] == [1, 2, 3]
+
+
+def test_references_written_after_their_runs_pair_the_same_way():
+    """Some exports number the SBRef just after its run (the GAME archive)."""
+    series = _func_session(
+        (11, "rest"), (12, "rest_SBRef"), (14, "rest"), (15, "rest_SBRef"),
+        (17, "rest"), (18, "rest_SBRef"),
+    )  # fmt: skip
+    runs = {(e.role, e.series_number): e.run for e in build_task_run_mapping(series)}
+    assert [runs[("sbref", n)] for n in (12, 15, 18)] == [1, 2, 3]
+
+
+def test_an_aborted_runs_reference_does_not_take_the_next_runs_bold():
+    """Series 13 is a reference whose run was aborted before its BOLD. Pairing
+    each SBRef with the next free BOLD gave it run 2's BOLD and left run 2's
+    own reference (15) unpaired."""
+    series = _func_session(
+        (10, "rest_SBRef"), (11, "rest"), (13, "rest_SBRef"), (15, "rest_SBRef"), (16, "rest"),
+    )  # fmt: skip
+    entries = build_task_run_mapping(series)
+    runs = {(e.role, e.series_number): e.run for e in entries}
+    assert runs[("sbref", 10)] == 1 and runs[("sbref", 15)] == 2
+    assert runs[("sbref", 13)] != 2  # unpaired: it must not claim run 2's name

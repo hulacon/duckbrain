@@ -292,7 +292,10 @@ def build_task_run_mapping(
     passed to :func:`generate_config`.
     """
     entries: list[TaskRunEntry] = []
-    by_base: dict[str, tuple[str, int | None]] = {}
+    # Every BOLD per description, not the last one: a task acquired three times
+    # under one name is three runs, and keyed on the name alone every SBRef bound
+    # to the last of them and collided on its filename.
+    by_base: dict[str, list[tuple[int, str, int | None]]] = {}
     counters: dict[str, int] = {}
     lookup = _rule_lookup(rules)
 
@@ -324,16 +327,17 @@ def build_task_run_mapping(
             run = counters[task]
         else:
             run = run_token
-        by_base[s.description.lower()] = (task, run)
+        by_base.setdefault(s.description.lower(), []).append((s.series_number, task, run))
         entries.append(TaskRunEntry(s.series_number, s.description, "bold", task, run))
 
     sbref = sorted(
         (s for s in series_list if s.classification == "sbref"),
         key=lambda s: s.series_number,
     )
+    partners = _sbref_partners(sbref, by_base)
     for s in sbref:
         base = _SBREF_SUFFIX.sub("", s.description)
-        pair = by_base.get(base.lower())
+        pair = partners.get(s.series_number)
         # Its own name, not the BOLD loop's `run`: a BOLD always ends up with a
         # run index (counted if the name carries no token), whereas an SBRef with
         # no paired BOLD and no token keeps `None` and emits no `run-` entity.
@@ -346,6 +350,42 @@ def build_task_run_mapping(
         entries.append(TaskRunEntry(s.series_number, s.description, "sbref", task, sbref_run))
 
     return entries
+
+
+def _sbref_partners(
+    sbrefs: list[SeriesInfo], by_base: dict[str, list[tuple[int, str, int | None]]]
+) -> dict[int, tuple[str, int | None]]:
+    """``(task, run)`` per SBRef series number, one BOLD per SBRef.
+
+    A run's single-band reference sits next to it, but on which side varies by
+    export: LCNI's XA30 sessions number it just before the run, the GAME archive
+    just after. So the side is read off the session: per description, the side
+    on which an SBRef's immediate neighbour is a BOLD of that name in more
+    cases wins. Each BOLD then takes the nearest unclaimed reference on that
+    side. Whatever is left pairs by nearest series number, one to one.
+
+    Pairing from the BOLD side is what keeps an aborted run's reference (an
+    SBRef with no BOLD of its own) from taking the next run's BOLD away from
+    that run's own reference: it is left unpaired.
+    """
+    out: dict[int, tuple[str, int | None]] = {}
+    for key, bolds in by_base.items():
+        refs = sorted(
+            s.series_number for s in sbrefs if _SBREF_SUFFIX.sub("", s.description).lower() == key
+        )
+        numbers = {b[0] for b in bolds}
+        after = sum(r - 1 in numbers for r in refs) > sum(r + 1 in numbers for r in refs)
+        paired: set[int] = set()
+        for number, task, run in sorted(bolds, reverse=after):
+            side = [r for r in refs if (r > number if after else r < number) and r not in out]
+            if side:
+                out[min(side) if after else max(side)] = (task, run)
+                paired.add(number)
+        for number, task, run in sorted(bolds):
+            free = [r for r in refs if r not in out]
+            if number not in paired and free:
+                out[min(free, key=lambda r: abs(r - number))] = (task, run)
+    return out
 
 
 def task_rules_from_mapping(entries: list[TaskRunEntry]) -> list[TaskRule]:
