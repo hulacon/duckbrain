@@ -1040,7 +1040,7 @@ def _check_pe_direction(config: Config) -> list[ConsistencyIssue]:
 
 
 def _b0_values(sidecar: dict[str, Any], key: str) -> list[str]:
-    """The ``B0Field*`` values on *sidecar*, which BIDS allows to be str or list."""
+    """The ``B0Field*`` (or ``IntendedFor``) values on *sidecar*: BIDS allows str or list."""
     raw = sidecar.get(key)
     if isinstance(raw, str):
         return [raw] if raw else []
@@ -1089,7 +1089,7 @@ def _check_fmap_intent_at(root: Path, where: str) -> list[ConsistencyIssue]:
             continue
 
         declared: set[str] = set()
-        bad_fmaps, mute_fmaps = [], []
+        bad_fmaps, untagged = [], []
         for f in fmaps:
             data = _read_json(f)
             ids = _b0_values(data, "B0FieldIdentifier")
@@ -1097,7 +1097,13 @@ def _check_fmap_intent_at(root: Path, where: str) -> list[ConsistencyIssue]:
             if _b0_values(data, "B0FieldSource"):
                 bad_fmaps.append(f.name)
             elif not ids:
-                mute_fmaps.append(f.name)
+                untagged.append((f.name, bool(_b0_values(data, "IntendedFor"))))
+        # Standard BIDS IntendedFor binds a fieldmap too, but sdcflows (fMRIPrep
+        # 25.2.5, find_estimators) falls back to it only when no fieldmap
+        # declares a B0FieldIdentifier. Without that fallback, fieldmaps on an
+        # external dataset that uses IntendedFor all read as mute.
+        mute_fmaps = [name for name, intended in untagged if declared or not intended]
+        overridden = [name for name, intended in untagged if declared and intended]
 
         bad_funcs, dangling, unbound = [], [], []
         for f in funcs:
@@ -1160,6 +1166,13 @@ def _check_fmap_intent_at(root: Path, where: str) -> list[ConsistencyIssue]:
             add(
                 f"{where}: {_examples(mute_fmaps)} carry no `B0FieldIdentifier`, so "
                 "nothing can reference them and the field is never estimated."
+                + (
+                    f" {_examples(overridden)} do carry `IntendedFor`, but another "
+                    "fieldmap here declares a `B0FieldIdentifier`, and fMRIPrep then "
+                    "ignores `IntendedFor`."
+                    if overridden
+                    else ""
+                )
             )
     return issues
 

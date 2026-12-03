@@ -209,3 +209,36 @@ def test_findings_render_as_warnings_not_notes(tmp_path):
     _unit(tmp_path, fmap_key="B0FieldSource", func_key="B0FieldIdentifier")
     issues = _check_fmap_intent(_config(tmp_path))
     assert all(i.severity != "note" for i in issues)
+
+
+# ---- audit 261202 F-44.4: standard IntendedFor ----
+
+
+def _intended_for_unit(root):
+    """An external dataset's shape: fieldmaps bound by IntendedFor alone."""
+    bold = "func/sub-001_task-rest_bold.nii.gz"
+    for d in ("AP", "PA"):
+        _write(root / "sub-001" / "fmap" / f"sub-001_dir-{d}_epi.json", {"IntendedFor": [bold]})
+    for suffix in ("bold", "sbref"):
+        _write(root / "sub-001" / "func" / f"sub-001_task-rest_{suffix}.json", {})
+
+
+def test_fieldmaps_bound_by_intended_for_alone_are_not_mute(tmp_path):
+    """sdcflows falls back to IntendedFor when no fieldmap declares a
+    B0FieldIdentifier, so these fieldmaps are used."""
+    _intended_for_unit(tmp_path)
+    assert _check_fmap_intent(_config(tmp_path)) == []
+
+
+def test_intended_for_is_still_mute_beside_a_declared_identifier(tmp_path):
+    """Once any fieldmap declares a B0FieldIdentifier, sdcflows ignores
+    IntendedFor (find_estimators, fMRIPrep 25.2.5), so the fieldmap is unused."""
+    _unit(tmp_path)
+    _write(
+        tmp_path / "sub-001" / "fmap" / "sub-001_acq-extra_epi.json",
+        {"IntendedFor": ["func/sub-001_task-rest_bold.nii.gz"]},
+    )
+    issues = _check_fmap_intent(_config(tmp_path))
+    assert len(issues) == 1
+    assert "no `B0FieldIdentifier`" in issues[0].message
+    assert "ignores `IntendedFor`" in issues[0].message
