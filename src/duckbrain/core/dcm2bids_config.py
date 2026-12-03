@@ -1347,11 +1347,25 @@ def _assign_fmap_group(
     # "<name>-2", "<name>-3", … so match on the base name. A name match is the
     # console operator saying outright which pair goes with which task, so it
     # still outranks the timing below, which only infers it.
-    for g in groups:
-        base = re.sub(r"-\d+$", "", g)
-        if base and task.lower().startswith(base.lower()):
-            assignments[cache_key] = g
-            return g
+    #
+    # Compared with case and punctuation dropped on both sides: the task arrives
+    # sanitised (``free_recall`` ships as ``freeRecall``), the group keeps the
+    # console's underscores, and compared as typed a multi-word name never
+    # matched. When the name matches several reacquisitions (``encoding``,
+    # ``encoding-2``), timing picks among them; the first used to win whatever
+    # the run's position in the session.
+    def _plain(text: str) -> str:
+        return re.sub(r"[^a-z0-9]", "", text.lower())
+
+    named = [
+        g
+        for g in groups
+        if (base := _plain(re.sub(r"-\d+$", "", g))) and _plain(task).startswith(base)
+    ]
+    if named:
+        g = _nearest_group_in_time(named, fieldmaps.group_times, series_time) or named[0]
+        assignments[cache_key] = g
+        return g
 
     # Nearest in acquisition time. A fieldmap is re-shot when the prescription
     # or the shim changes, so the pair a run belongs to is the one it was

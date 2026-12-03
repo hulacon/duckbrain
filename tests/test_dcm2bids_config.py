@@ -800,3 +800,32 @@ def test_an_aborted_runs_reference_does_not_take_the_next_runs_bold():
     runs = {(e.role, e.series_number): e.run for e in entries}
     assert runs[("sbref", 10)] == 1 and runs[("sbref", 15)] == 2
     assert runs[("sbref", 13)] != 2  # unpaired: it must not claim run 2's name
+
+
+def test_a_multi_word_group_name_matches_its_sanitised_task():
+    """The task ships camelCased (`freeRecall`), the group keeps the console's
+    underscores (`free_recall`): compared as typed they never matched, and the
+    run fell through to timing or the first pair (audit 261202 F-25)."""
+    from duckbrain.core.dcm2bids_config import _assign_fmap_group
+
+    fmaps = FieldmapDetection(
+        strategy="series_description",
+        groups={"encoding": {"ap": 9, "pa": 11}, "free_recall": {"ap": 48, "pa": 50}},
+    )
+    assert _assign_fmap_group("freeRecall", 1, fmaps, {}) == "free_recall"
+
+
+def test_a_name_that_matches_several_reacquisitions_takes_the_nearest():
+    """`encoding` was re-shot between blocks. Every encoding run took the first
+    pair; the name says which family, timing says which member."""
+    from duckbrain.core.dcm2bids_config import _assign_fmap_group
+
+    fmaps = FieldmapDetection(
+        strategy="series_description",
+        groups={"encoding": {"ap": 9, "pa": 11}, "encoding-2": {"ap": 48, "pa": 50}},
+        group_times={"encoding": 36000.0, "encoding-2": 39600.0},
+    )
+    assert _assign_fmap_group("encoding", 1, fmaps, {}, series_time=36600.0) == "encoding"
+    assert _assign_fmap_group("encoding", 3, fmaps, {}, series_time=40000.0) == "encoding-2"
+    # No time on the run: the first match, as before.
+    assert _assign_fmap_group("encoding", 4, fmaps, {}) == "encoding"
