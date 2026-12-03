@@ -875,13 +875,14 @@ def _describe_groups(groups: dict[str, list[str]]) -> str:
 def _check_staleness(config: Config) -> list[ConsistencyIssue]:
     """Heuristic: NORDIC re-run after fMRIPrep leaves fMRIPrep stale (mtime).
 
-    Compared per subject, never project-wide. The check's first live firing
-    (2026-08-18) was a NORDIC run for a subject fMRIPrep had never touched, and
-    the project-wide newest-vs-newest comparison smeared "stale" over five
-    finished subjects whose inputs never changed — a warning that overreaches
-    gets ignored, which is how a true staleness later walks past it. A subject
-    with NORDIC output and no fMRIPrep is not stale, just not run yet: the
-    cockpit board already shows that, and `_check_presence` guards the inverse.
+    Compared per unit (subject, or subject and session), never project-wide.
+    The check's first live firing (2026-08-18) was a NORDIC run for a subject
+    fMRIPrep had never touched, and the project-wide newest-vs-newest
+    comparison smeared "stale" over five finished subjects whose inputs never
+    changed. A warning that overreaches gets ignored, which is how a true
+    staleness later walks past it. A unit with NORDIC output and no fMRIPrep
+    is not stale, just not run yet: the cockpit board already shows that, and
+    `_check_presence` guards the inverse.
     """
     if not _use_nordic(config):
         return []
@@ -892,20 +893,30 @@ def _check_staleness(config: Config) -> list[ConsistencyIssue]:
         return []
     issues: list[ConsistencyIssue] = []
     for sub_dir in nordic_subjects:
-        nordic_new = _newest_mtime(sub_dir, "**/func/*_bold.nii.gz")
-        fmriprep_old = _newest_mtime(
-            deriv / "fmriprep" / sub_dir.name, "**/func/*_desc-preproc_bold.nii.gz"
-        )
-        if nordic_new is not None and fmriprep_old is not None and nordic_new > fmriprep_old:
+        # Per unit, not per subject: NORDIC and fMRIPrep both run one session
+        # per job. Per subject, ses-02's fresh NORDIC run made ses-01's finished
+        # fMRIPrep read stale, and a stale ses-01 hid behind ses-02's newer
+        # fMRIPrep output.
+        units = [sub_dir] if (sub_dir / "func").is_dir() else []
+        units += sorted(d for d in sub_dir.glob("ses-*") if (d / "func").is_dir())
+        for unit in units:
+            rel = unit.relative_to(deriv / "nordic")
+            nordic_new = _newest_mtime(unit, "func/*_bold.nii.gz")
+            fmriprep_old = _newest_mtime(
+                deriv / "fmriprep" / rel, "func/*_desc-preproc_bold.nii.gz"
+            )
+            if nordic_new is None or fmriprep_old is None or nordic_new <= fmriprep_old:
+                continue
+            label = " ".join(rel.parts)
             issues.append(
                 ConsistencyIssue(
                     "staleness",
                     subject=sub_dir.name.removeprefix("sub-"),
                     stage="fmriprep",
                     message=(
-                        f"{sub_dir.name}: NORDIC output is newer than the fMRIPrep "
+                        f"{label}: NORDIC output is newer than the fMRIPrep "
                         "derivative that should consume it — NORDIC was likely re-run "
-                        "after fMRIPrep. This subject's fMRIPrep is stale; re-run it "
+                        "after fMRIPrep. This unit's fMRIPrep is stale; re-run it "
                         "on the updated NORDIC data."
                     ),
                 )

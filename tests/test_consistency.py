@@ -1179,3 +1179,41 @@ def test_fs8_pairing_never_fires_without_use_external(tmp_path):
 def test_fs8_pairing_unparseable_version_is_unknowable_not_wrong(tmp_path):
     assert _pairing(tmp_path, "latest") == []
     assert _pairing(tmp_path, "") == []
+
+
+# ---- audit 261202 F-44.1: staleness is per (subject, session) ---------------
+
+
+def _session_bold_pair(tmp_path, subject, session, fmriprep_mtime, nordic_mtime):
+    import os
+
+    deriv = tmp_path / "derivatives"
+    for tool, name, mtime in (
+        (
+            "fmriprep",
+            f"sub-{subject}_ses-{session}_task-x_desc-preproc_bold.nii.gz",
+            fmriprep_mtime,
+        ),
+        ("nordic", f"sub-{subject}_ses-{session}_task-x_bold.nii.gz", nordic_mtime),
+    ):
+        if mtime is None:
+            continue
+        func = deriv / tool / f"sub-{subject}" / f"ses-{session}" / "func"
+        func.mkdir(parents=True, exist_ok=True)
+        (func / name).write_text("x")
+        os.utime(func / name, (mtime, mtime))
+
+
+def test_a_later_sessions_nordic_run_does_not_make_a_finished_session_stale(tmp_path):
+    cfg = _config(tmp_path, use_nordic=True)
+    _session_bold_pair(tmp_path, "01", "01", fmriprep_mtime=2000, nordic_mtime=1000)
+    _session_bold_pair(tmp_path, "01", "02", fmriprep_mtime=None, nordic_mtime=3000)
+    assert "staleness" not in _codes(check_consistency(cfg))
+
+
+def test_a_stale_session_is_not_hidden_by_another_sessions_newer_fmriprep(tmp_path):
+    cfg = _config(tmp_path, use_nordic=True)
+    _session_bold_pair(tmp_path, "01", "01", fmriprep_mtime=1000, nordic_mtime=2000)
+    _session_bold_pair(tmp_path, "01", "02", fmriprep_mtime=4000, nordic_mtime=3000)
+    issues = [i for i in check_consistency(cfg) if i.check == "staleness"]
+    assert len(issues) == 1 and "sub-01 ses-01" in issues[0].message
