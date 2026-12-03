@@ -19,7 +19,7 @@ one thing the log-overlay checks catch.
 related but distinct things: the log records *submissions* — including in-flight,
 cancelled, and since-deleted runs — while the filesystem records what was actually
 produced. For provenance the files arbitrate, so every log-overlay check reads the
-log through ``_latest_per_subject``, which drops rows with no output on disk.
+log through ``_latest_per_unit``, which drops rows with no output on disk.
 
 **Which source serves which stage.** It follows from what duckbrain authors:
 
@@ -417,10 +417,10 @@ def _recorded_container(config: Config, stage: str, tool: str, survey: SurveyFn)
     if on_disk_name:
         return on_disk_name, _uri_to_build_tag(prov.tool_container_uri(tool))
 
-    latest = _latest_per_subject(config, stage, survey)
+    latest = _latest_per_unit(config, stage, survey)
 
     def _single(column: str) -> str:
-        # Mixing across subjects is _check_mixed_provenance's business, not ours.
+        # Mixing across units is _check_mixed_provenance's business, not ours.
         values = {
             str(row.get(column, "")).strip()
             for row in latest.values()
@@ -485,13 +485,28 @@ def _check_container_drift(config: Config, *, survey: SurveyFn) -> list[Consiste
     return issues
 
 
-def _subjects_with_output(survey: SurveyFn, stage: str) -> set[str]:
-    """Subjects that actually have *stage* output on disk (complete or partial)."""
+def _cell(value: Any) -> str:
+    """A survey or log cell as a plain label; NaN and None read as ``""``."""
+    return "" if value is None or pd.isna(value) else str(value).strip()
+
+
+#: One unit of work: (subject, session), session ``""`` when there is none.
+Unit = tuple[str, str]
+
+
+def _units_with_output(survey: SurveyFn, stage: str) -> set[Unit]:
+    """Units that actually have *stage* output on disk (complete or partial)."""
     matrix = survey()
     if matrix.empty or stage not in matrix.columns:
         return set()
     done = matrix[matrix[stage].isin(("complete", "partial"))]
-    return {str(s) for s in done["subject"]}
+    sessions = done["session"] if "session" in done.columns else [""] * len(done)
+    return {(_cell(sub), _cell(ses)) for sub, ses in zip(done["subject"], sessions, strict=True)}
+
+
+def _unit_label(unit: Unit) -> str:
+    subject, session = unit
+    return f"{subject} ses-{session}" if session else subject
 
 
 def _check_toolbox_drift(config: Config) -> list[ConsistencyIssue]:
@@ -757,31 +772,37 @@ def _recorded_toolbox(config: Config) -> str:
     return read_derivative_provenance(config, "nordic").tool_version("nordic")
 
 
-def _latest_per_subject(config: Config, stage: str, survey: SurveyFn) -> dict[str, dict[str, Any]]:
-    """Latest submission-log row per subject for *stage*, reconciled against disk.
+def _latest_per_unit(config: Config, stage: str, survey: SurveyFn) -> dict[Unit, dict[str, Any]]:
+    """Latest submission-log row per (subject, session) for *stage*, reconciled against disk.
 
     The log and the filesystem track two related but distinct things: the log
     records *submissions* (job tracking, including in-flight work), while the
     files record what was actually *produced*. For provenance — a claim about
     what a derivative is made of — the files are the arbiter. So rows whose
     output isn't on disk are dropped: a cancelled or deleted run, or one still
-    in flight, must not contribute provenance for a subject the derivative
+    in flight, must not contribute provenance for a unit the derivative
     doesn't contain.
 
+    Per unit, not per subject: fMRIPrep, MRIQC and QSIPrep run one session per
+    job. Keyed by subject, a subject's sessions collapsed to whichever row was
+    logged last, which hid two sessions run under different versions, and let
+    an in-flight ses-02 row (the subject having output from ses-01) stand in
+    for ses-01's provenance.
+
     Within what survives, the log is still the overlay that on-disk can't
-    replace: it alone says *how* each subject was produced. A re-run supersedes
+    replace: it alone says *how* each unit was produced. A re-run supersedes
     its predecessor (the log is oldest-first, so the last write wins).
     """
     subs = read_submissions(config)
     if subs.empty or "stage" not in subs.columns:
         return {}
-    on_disk = _subjects_with_output(survey, stage)
+    on_disk = _units_with_output(survey, stage)
     stage_rows = subs[subs["stage"] == stage]
-    latest: dict[str, dict[str, Any]] = {}
+    latest: dict[Unit, dict[str, Any]] = {}
     for _, row in stage_rows.iterrows():
-        subject = str(row.get("subject", ""))
-        if subject in on_disk:
-            latest[subject] = row.to_dict()
+        unit = (_cell(row.get("subject")), _cell(row.get("session")))
+        if unit in on_disk:
+            latest[unit] = row.to_dict()
     return latest
 
 
@@ -812,30 +833,22 @@ def _check_mixed_provenance(config: Config, *, survey: SurveyFn) -> list[Consist
     """
     issues: list[ConsistencyIssue] = []
 
-    # fMRIPrep — log overlay (duckbrain cannot write into fMRIPrep's outputs).
-    latest = _latest_per_subject(config, "fmriprep", survey)
-    if latest:
-        issues += _mixed_issue(
-            "mixed-provenance",
-            "fmriprep",
-            "fMRIPrep",
-            "input variants across subjects",
-            _group_subjects_by(latest, "input_variant"),
-        )
-        issues += _mixed_issue(
-            "mixed-version",
-            "fmriprep",
-            "fMRIPrep",
-            "tool versions across subjects",
-            _group_subjects_by(latest, "tool_version"),
-        )
-        issues += _mixed_issue(
-            "mixed-runtime",
-            "fmriprep",
-            "fMRIPrep",
-            "runtimes across subjects",
-            _group_subjects_by(latest, "runtime"),
-        )
+    # The tools that write their own outputs: the log overlay is the only
+    # channel. MRIQC and QSIPrep used to go unchecked here, and
+    # _recorded_container defers mixing to this check, so a derivative mixing
+    # their versions was reported by neither.
+    for stage, label in (("fmriprep", "fMRIPrep"), ("mriqc", "MRIQC"), ("qsiprep", "QSIPrep")):
+        latest = _latest_per_unit(config, stage, survey)
+        if not latest:
+            continue
+        for check, what, column in (
+            ("mixed-provenance", "input variants", "input_variant"),
+            ("mixed-version", "tool versions", "tool_version"),
+            ("mixed-runtime", "runtimes", "runtime"),
+        ):
+            issues += _mixed_issue(
+                check, stage, label, f"{what} across units", _group_units_by(latest, column)
+            )
 
     # NORDIC — its own sidecars, the only source correct per *file*. A subject
     # listed under two values means its own runs disagree (a part re-run), which
@@ -854,17 +867,17 @@ def _check_mixed_provenance(config: Config, *, survey: SurveyFn) -> list[Consist
     return issues
 
 
-def _group_subjects_by(latest: dict[str, dict[str, Any]], column: str) -> dict[str, list[str]]:
-    """Subjects grouped by their recorded *column* value, ignoring blanks.
+def _group_units_by(latest: dict[Unit, dict[str, Any]], column: str) -> dict[str, list[str]]:
+    """Units grouped by their recorded *column* value, ignoring blanks.
 
     Blanks are "unknown", not a distinct value — otherwise a derivative half of
     whose runs predate a provenance field would read as mixed.
     """
     groups: dict[str, list[str]] = {}
-    for subject, row in latest.items():
-        value = str(row.get(column, "")).strip()
+    for unit, row in latest.items():
+        value = _cell(row.get(column, ""))
         if value:
-            groups.setdefault(value, []).append(subject)
+            groups.setdefault(value, []).append(_unit_label(unit))
     return groups
 
 
@@ -1283,7 +1296,7 @@ def _last_launched(config: Config, stage: str, subject: str | None = None) -> da
     judged against the project-wide latest, one subject's unresolved crash was
     hidden the moment any other subject was launched after it.
 
-    Read from the raw submission log, **not** through ``_latest_per_subject``.
+    Read from the raw submission log, **not** through ``_latest_per_unit``.
     That view drops rows whose subject has no output on disk, and a run that
     produced nothing on disk is exactly the population this serves — the
     reconciliation that makes it right for provenance would make it blind here.

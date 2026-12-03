@@ -1217,3 +1217,62 @@ def test_a_stale_session_is_not_hidden_by_another_sessions_newer_fmriprep(tmp_pa
     _session_bold_pair(tmp_path, "01", "02", fmriprep_mtime=4000, nordic_mtime=3000)
     issues = [i for i in check_consistency(cfg) if i.check == "staleness"]
     assert len(issues) == 1 and "sub-01 ses-01" in issues[0].message
+
+
+# ---- audit 261202 F-44.2/3: provenance per unit, all three tools ------------
+
+
+def _board(*rows):
+    """A survey matrix: (subject, session, {stage: status}) per row."""
+    import pandas as pd
+
+    stages = ("fmriprep", "mriqc", "qsiprep", "nordic")
+    return pd.DataFrame(
+        [
+            {"subject": s, "session": ses, **{k: st.get(k, "missing") for k in stages}}
+            for s, ses, st in rows
+        ]
+    )
+
+
+def test_two_sessions_run_under_different_versions_read_as_mixed(tmp_path):
+    """Keyed by subject, the two sessions collapsed to whichever row was
+    logged last, and the mix was invisible."""
+    cfg = _config(tmp_path)
+    record_submission(cfg, "fmriprep", "01", "01", "J1", tool="fmriprep", tool_version="24.1.1")
+    record_submission(cfg, "fmriprep", "01", "02", "J2", tool="fmriprep", tool_version="25.0.0")
+    board = _board(("01", "01", {"fmriprep": "complete"}), ("01", "02", {"fmriprep": "complete"}))
+    issues = [i for i in check_consistency(cfg, matrix=board) if i.check == "mixed-version"]
+    assert issues and "01 ses-01" in issues[0].message and "01 ses-02" in issues[0].message
+
+
+@pytest.mark.parametrize("stage", ["mriqc", "qsiprep"])
+def test_mixed_versions_are_reported_for_mriqc_and_qsiprep_too(tmp_path, stage):
+    """Only fMRIPrep and NORDIC were checked, and container drift defers mixing
+    to this check, so these two tools' mixes were reported by neither."""
+    cfg = _config(tmp_path)
+    record_submission(cfg, stage, "01", "", "J1", tool=stage, tool_version="1.0")
+    record_submission(cfg, stage, "02", "", "J2", tool=stage, tool_version="2.0")
+    board = _board(("01", "", {stage: "complete"}), ("02", "", {stage: "complete"}))
+    issues = check_consistency(cfg, matrix=board)
+    assert any(i.check == "mixed-version" and i.stage == stage for i in issues)
+
+
+def test_an_in_flight_session_does_not_stand_in_for_a_finished_ones_container(tmp_path):
+    """sub-01 has output (ses-01), so per subject the in-flight ses-02 row,
+    already on the new pin, was taken as the derivative's container and the
+    drift of ses-01 went unreported."""
+    _fmriprep_desc(tmp_path)
+    cfg = _config(
+        tmp_path,
+        containers={"fmriprep_version": "25.0.0"},
+        containers_dir=_containers(tmp_path, "fmriprep-25.0.0.simg"),
+    )
+    record_submission(
+        cfg, "fmriprep", "01", "01", "J1", tool="fmriprep", runtime="fmriprep-24.1.1.simg"
+    )
+    record_submission(
+        cfg, "fmriprep", "01", "02", "J2", tool="fmriprep", runtime="fmriprep-25.0.0.simg"
+    )
+    board = _board(("01", "01", {"fmriprep": "complete"}), ("01", "02", {"fmriprep": "missing"}))
+    assert "container-drift" in _codes(check_consistency(cfg, matrix=board))
