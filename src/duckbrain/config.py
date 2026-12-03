@@ -430,11 +430,18 @@ def _dump_toml(path: str | Path, data: Config) -> Path:
     """
     import tomlkit
 
+    from duckbrain.core.fileio import atomic_write_text
+
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    doc = tomlkit.parse(path.read_text()) if path.exists() else tomlkit.document()
+    # UTF-8 stated, not left to the locale: under LANG=C, which batch nodes
+    # often have, the em dashes in duckbrain's own comments failed to decode.
+    doc = tomlkit.parse(path.read_text(encoding="utf-8")) if path.exists() else tomlkit.document()
     _reconcile_toml(doc, data)
-    path.write_text(tomlkit.dumps(doc))
+    # Replaced in one step, so a reader (or a second save) never meets a
+    # half-written config. Through a symlink to the file it names, so that a
+    # linked config stays linked.
+    atomic_write_text(path.resolve() if path.is_symlink() else path, tomlkit.dumps(doc))
     return path
 
 
@@ -454,10 +461,26 @@ def _reconcile_toml(target: MutableMapping[str, Any], data: Mapping[str, Any]) -
         current = target.get(key)
         if isinstance(value, Mapping) and isinstance(current, MutableMapping):
             _reconcile_toml(current, value)
-        elif key in target and _plain(current) == value:
+        elif key in target and _same(_plain(current), value):
             continue
         else:
             target[key] = value
+
+
+def _same(a: Any, b: Any) -> bool:
+    """Equal and of the same type, all the way down.
+
+    ``==`` alone treats ``True`` as ``1`` and ``False`` as ``0``, so turning a
+    setting from ``1`` to ``true`` (or back) compared equal and the file kept
+    the old type.
+    """
+    if type(a) is not type(b):
+        return False
+    if isinstance(a, list):
+        return len(a) == len(b) and all(_same(x, y) for x, y in zip(a, b, strict=True))
+    if isinstance(a, dict):
+        return a.keys() == b.keys() and all(_same(a[k], b[k]) for k in a)
+    return bool(a == b)
 
 
 def _plain(item: Any) -> Any:
@@ -787,7 +810,7 @@ def write_bidsignore(project_dir: str | Path) -> Path:
     appends the duckbrain entries that are missing.
     """
     path = Path(project_dir) / ".bidsignore"
-    existing = path.read_text().splitlines() if path.exists() else []
+    existing = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
     present = {line.strip() for line in existing}
     missing = [e for e in _BIDSIGNORE_ENTRIES if e not in present]
     if not missing:
@@ -798,7 +821,7 @@ def write_bidsignore(project_dir: str | Path) -> Path:
         lines.append("# Non-BIDS working dirs created by duckbrain (keeps the")
         lines.append("# project-dir==BIDS-root layout validator-clean).")
     lines.extend(missing)
-    path.write_text("\n".join(lines) + "\n")
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return path
 
 

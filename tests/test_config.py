@@ -929,3 +929,76 @@ def test_scratch_owner_falls_back_when_the_environment_has_no_login_name(monkeyp
 
     monkeypatch.setattr(getpass, "getuser", boom)
     assert "-user-" in unit_work_dir({"paths": {}}, "mriqc", "04")
+
+
+# ---- audit 261202 F-37 ------------------------------------------------------
+
+_LATIN9_SAVE = """
+import locale, sys
+if not locale.getpreferredencoding(False).upper().startswith("ISO-8859"):
+    sys.exit(77)  # the locale is not installed here
+from duckbrain.config import _dump_toml
+_dump_toml(sys.argv[1], {"project": {"name": "MMM \\u2014 pilot"}})
+"""
+
+
+def test_a_save_under_a_non_utf8_locale_writes_utf8_and_loses_nothing(tmp_path):
+    """Under a Latin locale the text was encoded with the locale: a value
+    outside it raised mid-write, after write_text had truncated the file, so
+    one failed save emptied the shared project config. (Under C or POSIX
+    Python runs in UTF-8 mode, so the audit's LANG=C example does not fail.)"""
+    import os
+    import subprocess
+    import sys
+
+    config = tmp_path / "duckbrain.toml"
+    original = '# setting — note\n[project]\nname = "x"\n'
+    config.write_bytes(original.encode("utf-8"))
+    env = {
+        "PATH": "/usr/bin:/bin",
+        "LC_ALL": "en_US.iso885915",
+        "PYTHONPATH": os.pathsep.join(sys.path),
+    }
+    done = subprocess.run(
+        [sys.executable, "-c", _LATIN9_SAVE, str(config)], env=env, capture_output=True
+    )
+    if done.returncode == 77:
+        pytest.skip("no ISO-8859-15 locale installed")
+    assert done.returncode == 0, done.stderr.decode(errors="replace")[-400:]
+    text = config.read_bytes().decode("utf-8")
+    assert text.startswith("# setting — note\n")
+    assert 'name = "MMM — pilot"' in text
+
+
+def test_a_failed_save_leaves_the_previous_file_as_it_was(tmp_path, monkeypatch):
+    from duckbrain.config import _dump_toml
+    from duckbrain.core import fileio
+
+    config = tmp_path / "duckbrain.toml"
+    config.write_text('[project]\nname = "kept"\n', encoding="utf-8")
+
+    def crash(fd):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(fileio.os, "fsync", crash)
+    with pytest.raises(OSError, match="disk full"):
+        _dump_toml(config, {"project": {"name": "lost"}})
+    assert config.read_text(encoding="utf-8") == '[project]\nname = "kept"\n'
+    assert [p.name for p in tmp_path.iterdir()] == ["duckbrain.toml"]
+
+
+@pytest.mark.parametrize(("before", "after"), [(1, True), (True, 1), (0, False), ([1], [True])])
+def test_a_change_between_bool_and_int_is_written(tmp_path, before, after):
+    """True == 1 in Python, so the change compared equal and the file kept
+    the old type."""
+    import tomllib
+
+    from duckbrain.config import _dump_toml
+
+    config = tmp_path / "duckbrain.toml"
+    _dump_toml(config, {"x": {"v": before}})
+    _dump_toml(config, {"x": {"v": after}})
+    got = tomllib.loads(config.read_text(encoding="utf-8"))["x"]["v"]
+    assert got == after and type(got) is type(after)
+    if isinstance(after, list):
+        assert type(got[0]) is type(after[0])
