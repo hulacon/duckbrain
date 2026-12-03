@@ -132,7 +132,10 @@ def write_participants_tsv(
             if write_header:
                 writer.writeheader()
             for p in new_participants:
-                writer.writerow(p)
+                # restval covers only a missing key. A key that is present but
+                # empty (sex "" or age None when the DICOM carries neither) was
+                # written as an empty cell, which BIDS does not allow.
+                writer.writerow({k: "n/a" if v is None or v == "" else v for k, v in p.items()})
 
     # The sidecar only when absent: it describes the two columns *this function*
     # writes, but an existing participants.json can define columns duckbrain

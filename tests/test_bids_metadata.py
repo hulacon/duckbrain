@@ -468,3 +468,12 @@ def test_an_infants_age_in_months_is_read_as_years(tmp_path):
     ds.PatientSex, ds.PatientAge = "F", "018M"
     ds.save_as(tmp_path / "x.dcm", enforce_file_format=True)
     assert read_dicom_demographics(tmp_path) == {"sex": "F", "age": 1.5}
+
+
+def test_an_empty_participant_value_is_written_as_n_a(tmp_path):
+    """audit 261202 F-49.1: restval covers only a missing key, so the sex ""
+    and age None of a DICOM without demographics became empty cells."""
+    from duckbrain.core.bids_metadata import write_participants_tsv
+
+    path = write_participants_tsv(tmp_path, [{"participant_id": "sub-01", "sex": "", "age": None}])
+    assert path.read_text().splitlines()[1] == "sub-01\tn/a\tn/a"
