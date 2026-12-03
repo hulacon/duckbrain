@@ -194,10 +194,22 @@ def run_sweep(
     db_path = out_dir / "catalog.duckdb"
     t0 = time.monotonic()
     con = duckdb.connect(str(db_path))
-    con.execute(
-        "CREATE OR REPLACE TABLE files AS SELECT * FROM read_parquet(?, union_by_name=true)",
-        [str(parquet_dir / "*.parquet")],
-    )
+    if any(parquet_dir.glob("*.parquet")):
+        con.execute(
+            "CREATE OR REPLACE TABLE files AS SELECT * FROM read_parquet(?, union_by_name=true)",
+            [str(parquet_dir / "*.parquet")],
+        )
+    else:
+        # Nothing indexed (every dataset failed or was excluded). read_parquet
+        # raises on an empty glob, which aborted the sweep before it wrote the
+        # datasets table and the report, the two places those failures are
+        # recorded. An empty table with the indexer's own schema instead.
+        empty = pa.Table.from_pylist(
+            [], schema=b2t.get_arrow_schema().append(pa.field("dataset_relpath", pa.string()))
+        )
+        con.register("empty_files", empty)
+        con.execute("CREATE OR REPLACE TABLE files AS SELECT * FROM empty_files")
+        con.unregister("empty_files")
     counted = con.execute("SELECT count(*) FROM files").fetchone()
     n_files = int(counted[0]) if counted else 0
     con.execute(

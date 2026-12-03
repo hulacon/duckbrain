@@ -37,7 +37,16 @@ def expand_units(decl: Mapping[str, Any]) -> list[dict[str, Any]]:
     """Session-type templates + per-subject overrides -> expected unit rows."""
     active: list[str] = decl["subjects"]["active"]
     session_types: Mapping[str, list[str]] = decl["session_types"]
-    rows: list[dict[str, Any]] = []
+    # Keyed on the unit's identity, so a per-subject unit *replaces* the
+    # template row it overrides. Appended, both survived, and the resolution
+    # join gave one observed unit two expected rows with different run ranges:
+    # two statuses for one thing. Templates are expanded first, whatever the
+    # declaration order. Two units of the same tier claiming one identity is a
+    # contradiction in the declaration and is refused, as a unit with no run
+    # count is.
+    rows: dict[tuple[Any, ...], dict[str, Any]] = {}
+    tier_of: dict[tuple[Any, ...], bool] = {}
+    per_subject = False
 
     def add(
         dataset: str,
@@ -51,22 +60,32 @@ def expand_units(decl: Mapping[str, Any]) -> list[dict[str, Any]]:
         hi: int,
         recording: str | None = None,
     ) -> None:
-        rows.append(
-            dict(
-                dataset_relpath=dataset,
-                sub=sub,
-                ses=ses,
-                datatype=datatype,
-                task=task,
-                suffix=suffix,
-                des=desc,
-                runs_min=lo,
-                runs_max=hi,
-                recording=recording,
+        key = (dataset, sub, ses, datatype, task, suffix, desc, recording)
+        if tier_of.get(key) == per_subject:
+            raise SystemExit(
+                f"two units declare sub-{sub} ses-{ses} {datatype}/{suffix}"
+                + (f" task-{task}" if task else "")
+                + (f" ({dataset})" if dataset != "." else "")
+                + ": the declaration contradicts itself"
             )
+        tier_of[key] = per_subject
+        rows[key] = dict(
+            dataset_relpath=dataset,
+            sub=sub,
+            ses=ses,
+            datatype=datatype,
+            task=task,
+            suffix=suffix,
+            des=desc,
+            runs_min=lo,
+            runs_max=hi,
+            recording=recording,
         )
 
-    for unit in decl["units"]:
+    ordered = [u for u in decl["units"] if "subject" not in u]
+    ordered += [u for u in decl["units"] if "subject" in u]
+    for unit in ordered:
+        per_subject = "subject" in unit
         subjects = [unit["subject"]] if "subject" in unit else active
         sessions = unit.get("sessions") or session_types[unit["session_type"]]
         lo = unit.get("runs_min", unit.get("runs"))
@@ -91,7 +110,7 @@ def expand_units(decl: Mapping[str, Any]) -> list[dict[str, Any]]:
                         add(".", sub, ses, "func", task, "physio", None, lo, hi, recording="eye")
                     for deriv in decl["derivatives"]["complete_for_bold"]:
                         add(deriv, sub, ses, "func", task, "bold", "preproc", lo, hi)
-    return rows
+    return list(rows.values())
 
 
 def expand_exceptions(decl: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -285,7 +304,9 @@ def run_expectations(
             FROM expected_units e
             FULL OUTER JOIN observed_units o
               ON e.dataset_relpath = o.dataset_relpath
-             AND e.sub = o.sub AND e.ses = o.ses
+             -- null-safe: a sessionless dataset has no ses, and NULL = NULL
+             -- is not true, so every unit read as both missing and surplus
+             AND e.sub = o.sub AND coalesce(e.ses, '') = coalesce(o.ses, '')
              AND coalesce(e.task, '') = coalesce(o.task, '')
              AND e.datatype = o.datatype AND e.suffix = o.suffix
              AND coalesce(e.des, '') = coalesce(o.des, '')
@@ -296,8 +317,9 @@ def run_expectations(
                 max(CASE WHEN x.status_eligible THEN 1 ELSE 0 END) AS has_eligible_exc,
                 max(CASE WHEN x.status_eligible AND x.disposition = 'pending'
                          THEN 1 ELSE 0 END) AS has_pending,
-                string_agg(DISTINCT x.category || ': ' || x.description,
-                           ' | ') AS exception_notes
+                -- ordered, so a rebuild lists the notes the same way each time
+                string_agg(DISTINCT x.category || ': ' || x.description, ' | '
+                           ORDER BY x.category || ': ' || x.description) AS exception_notes
             FROM joined j
             LEFT JOIN expectation_exceptions x
               -- dataset-level blanket notes (sub-* x ses-*, no unit narrowing)
@@ -305,7 +327,7 @@ def run_expectations(
               -- every unit and drown the column in noise
               ON NOT (x.sub = '*' AND x.ses = '*' AND NOT x.status_eligible)
              AND (x.sub = '*' OR x.sub = j.sub)
-             AND (x.ses = '*' OR x.ses = j.ses)
+             AND (x.ses = '*' OR coalesce(x.ses, '') = coalesce(j.ses, ''))
              AND (x.task IS NULL OR x.task = j.task)
              AND (x.datatype IS NULL OR x.datatype = j.datatype)
              AND (x.suffix IS NULL OR x.suffix = j.suffix)

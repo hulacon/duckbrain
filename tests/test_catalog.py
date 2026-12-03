@@ -704,3 +704,96 @@ def test_cli_exclude_flag_adds_to_the_declaration_list(built: Path, tmp_path: Pa
             for r in c.execute("SELECT relpath FROM datasets WHERE skipped IS NOT NULL").fetchall()
         }
     assert {"derivatives/fmriprep", "derivatives/skipme"} <= skipped
+
+
+# ---- audit 261202 F-31 ------------------------------------------------------
+
+
+def _decl(units: list[dict]) -> dict:
+    return {
+        "subjects": {"active": ["01", "02"]},
+        "session_types": {"main": ["01", "02"]},
+        "units": units,
+        "derivatives": {"complete_for_bold": []},
+    }
+
+
+_DWI = {"datatype": "dwi", "suffix": "dwi"}
+
+
+def test_a_per_subject_unit_replaces_the_template_row_it_overrides() -> None:
+    """Appended, both rows survived and one observed unit had two expected
+    rows with different run ranges. Declared before the template here, to show
+    order in the file does not decide it."""
+    units = expectations.expand_units(
+        _decl(
+            [
+                {**_DWI, "subject": "01", "sessions": ["02"], "runs": 0},
+                {**_DWI, "session_type": "main", "runs": 1},
+            ]
+        )
+    )
+    got = {(u["sub"], u["ses"]): (u["runs_min"], u["runs_max"]) for u in units}
+    assert len(units) == len(got) == 4
+    assert got[("01", "02")] == (0, 0) and got[("02", "02")] == (1, 1)
+
+
+def test_two_template_units_for_one_identity_are_refused() -> None:
+    with pytest.raises(SystemExit, match="contradicts itself"):
+        expectations.expand_units(_decl([{**_DWI, "session_type": "main", "runs": 1}] * 2))
+
+
+SESSIONLESS = """\
+[meta]
+schema_version = "1.0"
+
+[subjects]
+active = ["01"]
+
+[session_types]
+main = [""]
+
+[[units]]
+session_type = "main"
+datatype = "anat"
+suffix = "T1w"
+runs = 1
+
+[derivatives]
+complete_for_bold = []
+
+[[scope]]
+dataset = "."
+datatypes = ["anat"]
+
+[catalog]
+raw_scope = ["sub-*"]
+"""
+
+
+def test_a_sessionless_dataset_resolves_present(tmp_path: Path) -> None:
+    """NULL = NULL is not true: with no ses, every unit read as both missing
+    (declared, unjoined) and surplus (observed, unjoined)."""
+    root = tmp_path / "flat"
+    _write(root / "dataset_description.json", json.dumps({"Name": "flat", "BIDSVersion": "1.8.0"}))
+    _write(root / "sub-01" / "anat" / "sub-01_T1w.nii.gz")
+    _write(root / "expectations" / "dataset.toml", SESSIONLESS)
+    assert catalog_main.main(["rebuild", "--root", str(root)]) == 0
+    db = duckdb.connect(str(root / "inventory" / "catalog.duckdb"), read_only=True)
+    rows = db.execute("SELECT sub, suffix, status FROM resolution").fetchall()
+    assert rows == [("01", "T1w", "present")]
+
+
+def test_a_sweep_that_indexes_nothing_still_writes_its_record(tmp_path: Path) -> None:
+    """read_parquet raised on the empty glob and aborted the sweep before the
+    datasets table and the report, which is where the failures are recorded."""
+    root = tmp_path / "bare"
+    _write(root / "dataset_description.json", json.dumps({"Name": "bare", "BIDSVersion": "1.8.0"}))
+    out = tmp_path / "out"
+    out.mkdir()
+    report = sweep.run_sweep(root, out, exclude=["."])
+    assert [d.get("skipped") for d in report["datasets"]] == ["excluded"]
+    db = duckdb.connect(str(out / "catalog.duckdb"), read_only=True)
+    assert db.execute("SELECT count(*) FROM files").fetchone() == (0,)
+    assert "dataset_relpath" in [c[0] for c in db.execute("DESCRIBE files").fetchall()]
+    assert db.execute("SELECT count(*) FROM datasets").fetchone() == (1,)
