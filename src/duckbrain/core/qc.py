@@ -201,12 +201,14 @@ def cohort_position(
     Returns ``None`` when there is nothing to compare against — a single run, or
     a metric no run reported — rather than a misleading 0.0 or 0.5.
     """
-    if value is None:
+    if value is None or pd.isna(value):
         return None
     series = pd.Series(list(values), dtype="float64").dropna()
     if len(series) < 2:
         return None
-    return float((series <= value).sum() - 1) / float(len(series) - 1)
+    # A value below every member (one not drawn from *values*) counts no run
+    # under it, which the "- 1" for itself would make negative. It is lowest.
+    return max(0.0, float((series <= value).sum() - 1) / float(len(series) - 1))
 
 
 def detect_outliers(

@@ -598,3 +598,27 @@ class TestDiffusionSourceNote:
     def test_no_qsiprep_at_all_does_not_claim_every_column_is_mriqc_silently(self):
         state, sentence = qc_report.describe_motion_source("", [self._row(False)], "dwi")
         assert state == "absent" and "QSIPrep" in sentence
+
+
+# ---- audit 261202 F-50.3 ----
+
+
+def test_an_empty_session_is_left_out_of_the_run_key():
+    key = qc_report.build_run_key({"sub": "02", "ses": "", "task": "rest"}, "bold")
+    assert key == "sub-02_task-rest_bold"
+
+
+def test_a_cohort_position_is_never_negative():
+    from duckbrain.core.qc import cohort_position
+
+    assert cohort_position([1.0, 2.0, 3.0], float("nan")) is None
+    assert cohort_position([1.0, 2.0, 3.0], 0.5) == 0.0
+
+
+def test_all_n_a_motion_is_no_motion():
+    metrics = pd.DataFrame([{"sub": "01", "task": "rest", "run": "1", "tsnr": 40.0}])
+    motion = pd.DataFrame(
+        [{"sub": "01", "task": "rest", "run": "1", "mean_fd": float("nan"), "max_fd": None}]
+    )
+    rows = qc_report.build_run_rows(metrics, "bold", ["tsnr"], motion_df=motion)
+    assert not rows[0].get("motion")

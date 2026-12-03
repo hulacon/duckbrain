@@ -83,7 +83,7 @@ def build_run_key(row: pd.Series | dict[str, Any], modality: str) -> str:
     parts = [
         f"{k}-{row[k]}"
         for k in _RUN_KEY_ENTITIES
-        if k in row and row[k] is not None and pd.notna(row[k])
+        if k in row and row[k] is not None and pd.notna(row[k]) and str(row[k]) != ""
     ]
     return "_".join(parts) + f"_{modality}"
 
@@ -343,11 +343,16 @@ def build_run_rows(
     motion_by_key: dict[str, dict[str, float | None]] = {}
     if motion_df is not None and not motion_df.empty:
         for _, m in motion_df.iterrows():
-            motion_by_key[build_run_key(m, modality)] = {
+            values = {
                 "mean_fd": _num(m.get("mean_fd")),
                 "max_fd": _num(m.get("max_fd")),
                 "pct_high_motion": _num(m.get("pct_high_motion")),
             }
+            # A confounds file whose displacement is all n/a gives no motion.
+            # Kept as a dict of Nones it was truthy, so the run counted as
+            # having motion and the page said "complete" over an empty chart.
+            if any(v is not None for v in values.values()):
+                motion_by_key[build_run_key(m, modality)] = values
 
     rows: list[RunRow] = []
     for _, row in metrics_df.iterrows():
