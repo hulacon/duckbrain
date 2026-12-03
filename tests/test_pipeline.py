@@ -587,6 +587,50 @@ def test_survey_live_overlays_running_and_blocks_run(monkeypatch):
     assert stage_runnable(row, "fmriprep") is False
 
 
+_NORDIC_ROW = {
+    "subject": "04",
+    "session": "01",
+    "ingested": "complete",
+    "converted": "complete",
+    "nordic": "partial",
+    "fmriprep": "missing",
+    "mriqc": "missing",
+}
+
+
+def _patch_nordic_survey(monkeypatch, active=None, hist=None):
+    _patch_survey(monkeypatch, _NORDIC_ROW, active=active, hist=hist)
+    monkeypatch.setattr(P, "survey_project", lambda cfg: pd.DataFrame([_NORDIC_ROW]))
+
+
+def _array_task(task, state):
+    return JobInfo(
+        job_id=f"500_{task}",
+        name="nordic_04_01",
+        state=state,
+        partition="c",
+        submit_time="2026-12-02T10:00:00",
+    )
+
+
+@pytest.mark.parametrize("order", ["failed_first", "failed_last"])
+def test_one_failed_array_task_reads_failed_whatever_the_listing_order(monkeypatch, order):
+    """sacct lists every task of a NORDIC array under one name, with one submit
+    time and one base id. A COMPLETED task listed after the FAILED one hid the
+    failure."""
+    tasks = [_array_task(1, "FAILED"), _array_task(2, "COMPLETED"), _array_task(3, "COMPLETED")]
+    if order == "failed_last":
+        tasks.reverse()
+    _patch_nordic_survey(monkeypatch, hist=tasks)
+    assert survey_live({}).iloc[0]["nordic_job"] == "failed"
+
+
+def test_a_running_array_with_pending_tasks_reads_running(monkeypatch):
+    active = [_array_task(1, "RUNNING"), _array_task(2, "PENDING")]
+    _patch_nordic_survey(monkeypatch, active=active)
+    assert survey_live({}).iloc[0]["nordic_job"] == "running"
+
+
 def test_survey_live_pending_reads_queued(monkeypatch):
     _patch_survey(
         monkeypatch,

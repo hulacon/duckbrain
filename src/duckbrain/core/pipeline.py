@@ -1574,15 +1574,26 @@ def _job_state_maps(
     for j in active_jobs:
         if not belongs_to_project(j, tag, ledger, me):
             continue
-        st = _norm_state(j.state)
-        active[j.name] = "queued" if st in _QUEUED_STATES else "running"
+        # One name can be several live records: the tasks of an array (NORDIC
+        # runs one per BOLD run). Any running task makes the cell running; a
+        # task still pending behind it must not overwrite that with "queued".
+        if _norm_state(j.state) not in _QUEUED_STATES:
+            active[j.name] = "running"
+        else:
+            active.setdefault(j.name, "queued")
 
     latest: dict[str, JobInfo] = {}
     for j in hist:
         if not belongs_to_project(j, tag, ledger, me):
             continue
         prev = latest.get(j.name)
-        if prev is None or _attempt_order(j) >= _attempt_order(prev):
+        if prev is None or _attempt_order(j) > _attempt_order(prev):
+            latest[j.name] = j
+        elif _attempt_order(j) == _attempt_order(prev) and (_norm_state(j.state) in _FAILED_STATES):
+            # A tie is one attempt seen as several records: the tasks of an
+            # array share name, submit time and base id. The attempt failed if
+            # any task did, so a failed task is kept over a completed sibling
+            # listed after it (which used to hide the failure).
             latest[j.name] = j
     return active, latest, active_jobs, hist
 
