@@ -36,6 +36,7 @@ from duckbrain.core.qc import (
     LEGACY_DECISION_DIRS,
     QC_SUBDIR,
     _history_of,
+    is_automated,
     is_signed_off,
 )
 
@@ -83,13 +84,19 @@ def run_qc_decisions(root: pathlib.Path, db_path: pathlib.Path) -> dict[str, Any
                 unreadable.append(str(f.relative_to(root)))
                 continue
             run_key = str(data.get("run_key") or f.name.removesuffix("_decision.json"))
-            merged.setdefault(run_key, []).extend(_history_of(data))
+            history = _history_of(data)
+            # A file with no entries records nothing, as core.qc.load_decisions
+            # reads it; it was a row of nulls here.
+            if not history:
+                continue
+            merged.setdefault(run_key, []).extend(history)
             sources.setdefault(run_key, []).append(str(f.relative_to(root)))
 
     rows: list[list[Any]] = []
     for run_key, entries in sorted(merged.items()):
-        run_level = [e for e in entries if not e.get("domain")]
-        domain_notes = [e for e in entries if e.get("domain")]
+        # The same split as core.qc.load_decisions: a verdict has no domain key.
+        run_level = [e for e in entries if e.get("domain") is None]
+        domain_notes = [e for e in entries if e.get("domain") is not None]
         latest = run_level[-1] if run_level else None
         ents = {
             k: (m.group(1) if (m := rx.search(run_key)) else None) for k, rx in ENTITY_RE.items()
@@ -105,7 +112,7 @@ def run_qc_decisions(root: pathlib.Path, db_path: pathlib.Path) -> dict[str, Any
                 m.group(1) if m else None,
                 latest.get("decision") if latest else None,
                 latest.get("reviewer") if latest else None,
-                bool(latest.get("automated")) if latest else None,
+                is_automated(latest) if latest else None,
                 is_signed_off(latest),
                 latest.get("timestamp") if latest else None,
                 latest.get("reason") if latest else None,

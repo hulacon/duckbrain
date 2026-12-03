@@ -839,3 +839,36 @@ def test_a_leading_slash_in_a_bids_uri_stays_inside_the_link(tmp_path: Path) -> 
     meta["DatasetLinks"] = {"raw": "../.."}
     (ds / "dataset_description.json").write_text(json.dumps(meta))
     assert sweep.read_provenance(tmp_path, ds)["sources"] == "sub-01"
+
+
+# ---- audit 261202 F-51.3 ----
+
+
+def _decisions_table(root: Path, records: dict[str, list]) -> list[tuple]:
+    base = root / "derivatives" / "duckbrain" / "qc" / "decisions"
+    for key, history in records.items():
+        _write(base / f"{key}_decision.json", json.dumps({"run_key": key, "decisions": history}))
+    from duckbrain.catalog import qc_decisions
+
+    db = root / "inventory" / "catalog.duckdb"
+    db.parent.mkdir(parents=True, exist_ok=True)
+    qc_decisions.run_qc_decisions(root, db)
+    with duckdb.connect(str(db), read_only=True) as c:
+        return c.execute("SELECT run_key, automated FROM qc_decisions ORDER BY run_key").fetchall()
+
+
+def test_a_legacy_auto_stub_record_is_automated(tmp_path: Path) -> None:
+    rows = _decisions_table(
+        tmp_path, {"sub-01_task-a_bold": [{"decision": "pending", "reviewer": "auto-stub"}]}
+    )
+    assert rows == [("sub-01_task-a_bold", True)]
+
+
+def test_an_empty_history_is_no_row(tmp_path: Path) -> None:
+    assert _decisions_table(tmp_path, {"sub-01_task-a_bold": []}) == []
+
+
+def test_the_qc_verb_alone_creates_the_inventory_directory(tmp_path: Path) -> None:
+    _write(tmp_path / "dataset_description.json", json.dumps({"Name": "x", "BIDSVersion": "1.8"}))
+    assert catalog_main.main(["qc", "--root", str(tmp_path)]) == 0
+    assert (tmp_path / "inventory" / "catalog.duckdb").is_file()

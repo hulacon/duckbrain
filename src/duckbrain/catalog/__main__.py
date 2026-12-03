@@ -81,6 +81,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     root: pathlib.Path = args.root.resolve()
     out_dir: pathlib.Path = args.out_dir or root / "inventory"
     db_path = out_dir / "catalog.duckdb"
+    # Every verb opens db_path; only the sweep used to create its directory,
+    # so `qc` or `supplemental` alone on a new dataset failed to connect.
+    out_dir.mkdir(parents=True, exist_ok=True)
     decl_path: pathlib.Path = args.declaration or root / "expectations" / "dataset.toml"
 
     decl: dict[str, Any] | None = None

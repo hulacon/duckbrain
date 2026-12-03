@@ -408,6 +408,19 @@ VALID_DOMAIN_STATES = frozenset({"reviewed", "concerns", "pending"})
 SIGNED_OFF_DOMAIN_STATES = frozenset({"reviewed", "concerns"})
 
 
+def is_automated(record: DecisionEntry | None) -> bool:
+    """True when tooling wrote *record*: flagged so, or under a tool's name.
+
+    The name matters for records written before the flag existed: mmmdata's
+    ``auto-stub`` entries carry no ``automated`` key. An empty reviewer is not
+    a tool's name; it is an unattributed record.
+    """
+    if not record:
+        return False
+    reviewer = str(record.get("reviewer") or "").strip().lower()
+    return bool(record.get("automated")) or (bool(reviewer) and reviewer in AUTOMATED_REVIEWERS)
+
+
 def is_signed_off(record: DecisionEntry | None) -> bool:
     """True when *record* is a decision an identifiable person actually made.
 
@@ -784,10 +797,9 @@ def decision_counts(decisions: dict[str, DecisionRecord]) -> dict[str, int]:
     counts = {"signed_off": 0, "unattributed": 0, "automated": 0, "pending": 0}
     for record in decisions.values():
         latest = record.get("latest") or {}
-        reviewer = str(latest.get("reviewer") or "").strip().lower()
         if is_signed_off(latest):
             counts["signed_off"] += 1
-        elif latest.get("automated") or (reviewer and reviewer in AUTOMATED_REVIEWERS):
+        elif is_automated(latest):
             counts["automated"] += 1
         elif latest.get("decision") in SIGNED_OFF_DECISIONS:
             counts["unattributed"] += 1
