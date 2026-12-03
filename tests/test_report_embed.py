@@ -123,8 +123,25 @@ class TestResolveAsset:
         assert resolve_asset(report.parent, "../secret.svg") is None
         assert resolve_asset(report.parent, str(secret)) is None
 
+    @pytest.mark.parametrize("bad", ["a\x00.svg", "x" * 300 + ".svg", "loop/a.svg"])
+    def test_an_unresolvable_name_is_none_not_an_exception(self, report, bad):
+        (report.parent / "loop").symlink_to(report.parent / "loop")
+        assert resolve_asset(report.parent, bad) is None
+
 
 class TestRewriteAssetLinks:
+    def test_a_percent_encoded_or_entity_reference_names_the_file_on_disk(self, report):
+        """The markup is HTML: ``a%20b.svg`` and ``&amp;`` name ``a b.svg`` and ``&``."""
+        figures = report.parent / "sub-010" / "figures"
+        (figures / "a b&c.svg").write_text("<svg/>")
+        html, unresolved = rewrite_asset_links(
+            '<img src="./sub-010/figures/a%20b&amp;c.svg">',
+            report.parent,
+            lambda p: f"/media/{p.name}",
+        )
+        assert not unresolved
+        assert "/media/a b&c.svg" in html
+
     def test_local_figures_are_repointed(self, report):
         html, unresolved = rewrite_asset_links(
             report.read_text(), report.parent, lambda p: f"/media/{p.name}"

@@ -43,9 +43,11 @@ read arbitrary files; ``qc_report`` has no such need and no such power.
 
 from __future__ import annotations
 
+import html as html_lib
 import re
 from collections.abc import Callable
 from pathlib import Path
+from urllib.parse import unquote
 
 #: ``src=`` / ``href=`` / ``data=`` with a double-quoted value. Tool reports are
 #: generated from templates, not hand-written, so the quoting is uniform; a
@@ -85,16 +87,37 @@ def resolve_asset(report_dir: Path, url: str) -> Path | None:
 
     None means "do not serve this": the reference escapes the report's own
     directory tree, or names something that is not a readable file.
+
+    *url* is a decoded path. The full-window route gets one from Starlette,
+    which has already percent-decoded it. The embed reads one out of an HTML
+    attribute, and :func:`_attribute_path` decodes that first. Decoding again
+    here would turn a literal ``%41`` in a filename into ``A``.
     """
-    root = report_dir.resolve()
     # Query strings and fragments are addressing, not path.
     path = re.split(r"[?#]", url, maxsplit=1)[0]
-    if not path:
+    if not path or "\x00" in path:
         return None
-    candidate = (root / path).resolve()
-    if root not in candidate.parents and candidate != root:
+    # The route serves whatever a request names, so nothing a request can name
+    # may raise. A NUL byte, an over-long name or a symlink loop raised from
+    # resolve()/is_file() (ValueError, OSError, and RuntimeError for a loop on
+    # Python < 3.13), which surfaced as an HTTP 500.
+    try:
+        root = report_dir.resolve()
+        candidate = (root / path).resolve()
+        if root not in candidate.parents and candidate != root:
+            return None
+        return candidate if candidate.is_file() else None
+    except (OSError, ValueError, RuntimeError):
         return None
-    return candidate if candidate.is_file() else None
+
+
+def _attribute_path(url: str) -> str:
+    """The path an HTML ``src``/``href`` value names: entity- and percent-decoded.
+
+    ``figures/a%20b.svg`` in the markup is the file ``a b.svg`` on disk, which is
+    how the browser reads it too.
+    """
+    return unquote(html_lib.unescape(url.strip()))
 
 
 def local_asset_paths(html: str, report_dir: Path) -> list[Path]:
@@ -108,7 +131,7 @@ def local_asset_paths(html: str, report_dir: Path) -> list[Path]:
         url = match.group("url")
         if not is_local_asset(url):
             continue
-        path = resolve_asset(report_dir, url)
+        path = resolve_asset(report_dir, _attribute_path(url))
         if path is not None:
             seen.setdefault(path, None)
     return list(seen)
@@ -172,7 +195,7 @@ def rewrite_asset_links(
         url = match.group("url")
         if not is_local_asset(url):
             return match.group(0)
-        path = resolve_asset(report_dir, url)
+        path = resolve_asset(report_dir, _attribute_path(url))
         served = resolve(path) if path is not None else None
         if served is None:
             unresolved.append(url)

@@ -103,6 +103,17 @@ def test_nothing_outside_the_report_tree_is_served(report):
     assert _get(_app(), escape)[0] == 404
 
 
+@pytest.mark.parametrize("tail", ["%00", "a%00.svg", "x" * 300 + ".svg", "loop/a.svg"])
+def test_a_malformed_or_looping_path_is_a_404_not_a_500(report, tail):
+    """resolve() raised on a NUL byte, an over-long name and a symlink loop,
+    and the route surfaced that as a 500."""
+    loop = report.parent / "loop"
+    if not loop.is_symlink():
+        loop.symlink_to(loop)
+    url = "/" + report_route.register(report)
+    assert _get(_app(), url.rsplit("/", 1)[0] + "/" + tail)[0] == 404
+
+
 def test_only_report_media_types_are_served(report):
     url = "/" + report_route.register(report)
     assert _get(_app(), url.rsplit("/", 1)[0] + "/sub-01_T1w.json")[0] == 404
