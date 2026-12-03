@@ -116,6 +116,29 @@ actual checkout (e.g. `v0.1.0-3-gabc1234`), not the release number below — see
 - **A refused or exported launch writes nothing.** The duplicate-job check
   now runs before any file is written, and NORDIC's provenance sidecars are
   written only once the job is accepted.
+- **Switching projects no longer carries the last project's page state.**
+  Before, QC notes, fMRIPrep flags, the QSIPrep resolution and the planned
+  participant count followed you into the next project opened in the same
+  session.
+- **QC pages:**
+  - the Modality and Run boxes no longer snap back on every second change;
+  - a run's figure set larger than the auto-open limit stays closed,
+    whatever the previous run did.
+- **Freeze keeps a declared roster of subject labels** instead of replacing
+  it with its count.
+- **Project Status:**
+  - a multi-session FreeSurfer cell shows its job id, log and Cancel;
+  - a partly failed bulk run keeps its per-unit table on screen.
+- **Conversion page:** a gradient-echo fieldmap pair is shown as
+  magnitude/phase difference, and as complete.
+- **Catalog:**
+  - sessionless datasets resolve, instead of every unit reading as both
+    missing and surplus;
+  - a per-subject unit replaces the template row it overrides;
+  - a sweep that indexes nothing still writes its report;
+  - exception notes are listed in a stable order.
+- **Requires Streamlit 1.60 or newer.** Older versions wiped subject and
+  session mappings typed into the Ingestion table after an ingest.
 - **Conversion no longer brings back series it dropped.** A demoted `_ND`
   fieldmap pair, a fieldmap-named PhysioLog and a MoCo series each used to
   come back as an extra fieldmap group.

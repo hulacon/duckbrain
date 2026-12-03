@@ -190,8 +190,20 @@ on `main` since 5209390).
   `task-freeRecallEncoding_run-1`. Check that the plan's collision check
   reports this and does not convert silently.
 
-**Next: GUI state and catalog** (F-31, F-33, F-34, F-36 onward), then F-20,
-F-21.
+**Catalog and GUI-state tranche, closed.**
+- F-31: all three parts. Checked on a scratch copy of mmmdata's catalog:
+  the inputs are identical, the tallies are identical, and resolution rows
+  are equal once each row's notes are sorted.
+  - Also fixed, outside the audit: the order of `exception_notes` was
+    nondeterministic.
+- F-33: all three parts.
+- F-34: parts 1 to 4 fixed with tests.
+  - Part 2 (the snap-back) was reproduced before fixing.
+  - Part 5 holds only on Streamlit 1.57 to 1.59. It was fixed by raising
+    the floor to 1.60 (streamlit#15884). AppTest cannot carry
+    `data_editor` edits across reruns, so this part has no page test.
+
+**Next: the medium findings, F-36 onward**, then F-20 and F-21.
 
 <a id="43"></a>
 ## #43 — Running duckbrain on mmmdata
