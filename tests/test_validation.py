@@ -252,3 +252,36 @@ def test_the_headline_folds_the_state_into_a_phrase(issues, expected):
         issues=tuple(ValidationIssue(code="X", severity=s, reason="") for (s,) in issues),
     )
     assert result.headline().startswith(expected)
+
+
+# ---- audit 261202 F-46.2 ----
+
+
+def _run_with(monkeypatch, tmp_path, stdout, code):
+    bids = tmp_path / "b"
+    bids.mkdir()
+    (tmp_path / "dcm2bids-3.2.0.sif").write_text("")
+    cfg = {
+        "paths": {"bids_dir": str(bids), "containers_dir": str(tmp_path)},
+        "containers": {"dcm2bids_version": "3.2.0"},
+    }
+    monkeypatch.setattr("shutil.which", lambda _: "/usr/bin/singularity")
+    monkeypatch.setattr(
+        "duckbrain.core.validation._run_validator",
+        lambda cmd, timeout_s: subprocess.CompletedProcess(cmd, code, stdout, ""),
+    )
+    return validate_bids(cfg)
+
+
+def test_an_object_that_is_not_a_report_is_not_clean(tmp_path, monkeypatch):
+    result = _run_with(monkeypatch, tmp_path, '{"error": "dataset_description missing"}', 2)
+    assert result.unavailable_reason
+
+
+@pytest.mark.parametrize(
+    "noise_before,noise_after",
+    [("(node) warning: {handle} leaked\n", ""), ("", "\nDone in 3 s {ok}\n")],
+)
+def test_noise_with_braces_around_the_report_still_parses(noise_before, noise_after):
+    issues, summary = parse_validator_output(noise_before + FIXTURE.read_text() + noise_after)
+    assert issues and summary

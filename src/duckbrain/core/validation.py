@@ -203,14 +203,25 @@ def parse_validator_output(
 
 
 def _first_json_object(payload: str) -> dict[str, Any]:
+    """The validator's report: the first JSON object carrying ``issues`` or ``summary``.
+
+    Each ``{`` is tried with ``raw_decode``, which stops at the object's end, so
+    a ``{`` in leading noise or text after the closing ``}`` no longer turns a
+    real report into "no readable report". An object without either key (an
+    ``{"error": ...}`` on a failed run) is not a report: taken as one, it read
+    as a clean dataset.
+    """
+    decoder = json.JSONDecoder()
     start = payload.find("{")
-    if start < 0:
-        return {}
-    try:
-        data = json.loads(payload[start:])
-    except ValueError:
-        return {}
-    return data if isinstance(data, dict) else {}
+    while start >= 0:
+        try:
+            data, _ = decoder.raw_decode(payload, start)
+        except ValueError:
+            data = None
+        if isinstance(data, dict) and ("issues" in data or "summary" in data):
+            return data
+        start = payload.find("{", start + 1)
+    return {}
 
 
 def _issue(raw: dict[str, Any], severity: str) -> ValidationIssue:
