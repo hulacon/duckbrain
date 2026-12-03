@@ -21,7 +21,11 @@ dependencies = [
     # 1.57 is where Starlette and uvicorn became core dependencies rather than
     # the ``starlette`` extra: ``gui/serve.py`` serves through ``st.App``, so it
     # can attach the access gate as ASGI middleware, and needs both installed.
-    "streamlit>=1.57",
+    # 1.60 is where a keyed fixed-rows ``st.data_editor`` took its identity from
+    # the key and the data's schema rather than its values (streamlit#15884).
+    # Before it, the Ingestion page's badge refresh changed the table's values,
+    # remounted the editor, and wiped every subject/session typed into it.
+    "streamlit>=1.60",
     "jinja2>=3.1",
     "pandas>=2.0",
     "nibabel>=5.0",

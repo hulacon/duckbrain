@@ -685,3 +685,45 @@ class TestDiffusion:
     def test_a_session_without_qsiprep_is_called_out(self, diffusion):
         at = _run(OVERVIEW, modality="dwi")
         assert any("1 of 2 sessions" in i.value for i in at.info)
+
+
+# ---------------------------------------------------------------------------
+# audit 261202 F-34
+# ---------------------------------------------------------------------------
+
+RUN_A, RUN_B = "sub-010_task-rest_run-1_bold", "sub-011_task-rest_run-1_bold"
+
+
+class TestSelectionHolds:
+    def test_a_second_change_in_a_row_does_not_snap_back(self, full):
+        """A keyless selectbox's identity includes its index: the run that
+        stored the first change drew the box under the old identity, so a
+        second change made before any other rerun was lost."""
+        at = _run(INSPECT)
+        assert at.session_state["qc_run"] == RUN_A
+        _selectbox(at, "Run").select(RUN_B).run()
+        _selectbox(at, "Run").select(RUN_A).run()
+        assert not at.exception
+        assert at.session_state["qc_run"] == RUN_A
+
+    def test_a_run_handed_over_through_session_state_still_wins(self, full):
+        """`_open_in_inspector` moves the selection by writing qc_run; the box's
+        own key must not override it."""
+        at = _run(INSPECT)
+        at.session_state["qc_run"] = RUN_B
+        at.run()
+        assert _selectbox(at, "Run").value == RUN_B
+
+    def test_a_large_runs_figures_stay_closed_after_a_small_run(self, full, monkeypatch):
+        """The figure toggles were keyed without the run: opened on a small run,
+        the key stayed True and a run past AUTO_OPEN_MAX_BYTES loaded anyway."""
+        figures = full / "derivatives" / "fmriprep" / "sub-011" / "figures"
+        for svg in figures.glob("*.svg"):
+            svg.write_text(FIGURE_SVG.replace("</svg>", "<!--" + "x" * 5000 + "--></svg>"))
+        monkeypatch.setattr(qc_panels, "AUTO_OPEN_MAX_BYTES", 2000)
+        at = _run(INSPECT, run=RUN_A)
+        assert all(t.value for t in at.toggle if t.label.startswith("Show ")), "fixture sanity"
+        _selectbox(at, "Run").select(RUN_B).run()
+        assert not at.exception
+        shown = [t for t in at.toggle if t.label.startswith("Show ")]
+        assert shown and not any(t.value for t in shown)

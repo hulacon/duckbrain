@@ -20,13 +20,12 @@ from duckbrain.config import (
     load_config,
     project_config_path,
     recent_projects,
-    remember_project,
     save_project_config,
     save_user_config,
     scaffold_project,
     user_config_path,
 )
-from duckbrain.gui.components import directory_picker, flush_toasts, queue_toast
+from duckbrain.gui.components import directory_picker, enter_project, flush_toasts, queue_toast
 from duckbrain.slurm.monitor import known_partitions
 
 st.set_page_config(page_title="Project Setup — duckbrain", layout="wide")
@@ -129,9 +128,7 @@ def _open_project(path: str) -> bool:
             f"and `.bidsignore` there), and creating them failed: {e}. {fix}"
         )
         return False
-    st.session_state["project_dir"] = path
-    os.environ[PROJECT_ENV] = path  # visible to other pages this session
-    remember_project(path)
+    enter_project(path)  # also visible to other pages this session, via the env var
     return True
 
 

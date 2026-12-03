@@ -682,3 +682,38 @@ def test_forgetting_a_recent_project_is_a_labelled_button(tmp_path, monkeypatch)
     _button(at, "Forget").click().run()
     assert not at.exception
     assert str(proj) not in [b.label for b in at.button]
+
+
+# ---- audit 261202 F-34 ------------------------------------------------------
+
+
+def _switch_to(at, path):
+    at.button(key=f"open_recent_{path}").click().run()
+    assert not at.exception
+    return at
+
+
+def test_opening_another_project_leaves_the_last_ones_page_state_behind(project, tmp_path):
+    """Page state is keyed by widget, not by project. A QC note, fMRIPrep flags
+    or a QSIPrep resolution entered for one project reappeared, and would be
+    saved or submitted, in the next one opened in the same session."""
+    other = tmp_path / "other"
+    scaffold_project(str(other))
+    remember_project(str(other))
+    at = _open(project)
+    at.session_state["fp_extra_flags"] = "--project-A-only"
+    at.session_state["reason_sub-01_task-rest_run-1_bold"] = "a note about project A"
+    _switch_to(at, str(other))
+    assert at.session_state["project_dir"] == str(other)
+    assert "fp_extra_flags" not in at.session_state
+    assert "reason_sub-01_task-rest_run-1_bold" not in at.session_state
+
+
+def test_reopening_the_same_project_by_another_path_keeps_page_state(project, tmp_path):
+    alias = tmp_path / "alias"
+    alias.symlink_to(project)
+    remember_project(str(alias))
+    at = _open(project)
+    at.session_state["fp_extra_flags"] = "--kept"
+    _switch_to(at, str(alias))
+    assert at.session_state["fp_extra_flags"] == "--kept"

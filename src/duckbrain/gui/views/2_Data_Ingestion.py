@@ -139,7 +139,10 @@ if st.session_state.get("_ingest_folders") != folder_key:
 
 # Refresh the badges every rerun: the table rebuilds only when the discovered
 # folder set changes, and ingesting changes sourcedata without changing that
-# set — a fresh ingest must not keep reading as not-imported.
+# set — a fresh ingest must not keep reading as not-imported. Safe for the
+# typed-in mappings only because the editor below is keyed with fixed rows:
+# from Streamlit 1.60 its identity is the key plus the schema, not the values,
+# so changing a value here does not remount it (the floor in pyproject.toml).
 st.session_state["ingest_df"]["imported"] = [
     _import_badge(import_status.get(f, ImportStatus("new")))
     for f in st.session_state["ingest_df"]["folder_name"]

@@ -61,6 +61,32 @@ def flush_toasts() -> None:
 PAGE_KEY = "_duckbrain_page"
 LAST_ERROR_KEY = "_duckbrain_last_error"
 
+#: Session keys that belong to the browser session rather than to a project,
+#: and so survive :func:`enter_project`. Everything else is page state.
+_SESSION_KEYS = frozenset({"project_dir", _TOAST_QUEUE, PAGE_KEY, LAST_ERROR_KEY, "_report_text"})
+
+
+def enter_project(project_dir: str) -> None:
+    """Make *project_dir* this session's project, leaving the last one's page state behind.
+
+    Page state is keyed by widget, not by project: a QC note under
+    ``reason_<run>``, the QSIPrep resolution, fMRIPrep flags, a planned
+    participant count. Switching kept all of it, so project B's pages opened
+    showing, and would save or submit, what had been entered for project A.
+    Clearing on a real switch is the whole fix; reopening the same project
+    (by another spelling of its path, too) keeps everything.
+    """
+    from duckbrain.config import PROJECT_ENV, remember_project
+
+    previous = st.session_state.get("project_dir") or os.environ.get(PROJECT_ENV, "")
+    if previous and os.path.realpath(previous) != os.path.realpath(project_dir):
+        for key in list(st.session_state.keys()):
+            if key not in _SESSION_KEYS:
+                del st.session_state[key]
+    st.session_state["project_dir"] = project_dir
+    os.environ[PROJECT_ENV] = project_dir
+    remember_project(project_dir)
+
 
 # ---- "Not ready yet" --------------------------------------------------------
 #

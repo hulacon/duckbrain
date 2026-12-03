@@ -241,3 +241,18 @@ def test_a_result_carries_the_time_it_was_measured(validator_ready, monkeypatch)
     # And the findings themselves reach the panel.
     assert any("DATASET_DESCRIPTION_JSON_MISSING" in e.value for e in at.error)
     assert any("README_FILE_MISSING" in w.value for w in at.warning)
+
+
+def test_freezing_keeps_a_declared_roster_of_labels(project):
+    """Freeze wrote int(n_participants) over `[expected] participants`, so a
+    hand-written list of subject labels became its length (audit 261202 F-34)."""
+    from duckbrain.config import load_config
+    from duckbrain.core.expectations import declared
+
+    save_project_config(str(project), {"expected": {"participants": ["01", "02", "03"]}})
+    at = AppTest.from_file(PAGE, default_timeout=60).run()
+    next(b for b in at.button if "Freeze" in b.label).click().run()
+    assert not at.exception
+    current = declared(load_config(project_dir=str(project))) or {}
+    assert current.get("participants") == ["01", "02", "03"]
+    assert current.get("session", {}).get("anat", {}).get("T1w") == 1

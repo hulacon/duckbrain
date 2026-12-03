@@ -29,10 +29,10 @@ from streamlit.navigation.page import StreamlitPage
 # no parent package and ``from ..config`` raises ImportError. The previous version
 # hid exactly that behind a bare ``except Exception``, which is why the sidebar's
 # project indicator always read "Config not found" under `streamlit run`.
-from duckbrain.config import PROJECT_ENV, load_config, recent_projects, remember_project
+from duckbrain.config import PROJECT_ENV, load_config, recent_projects
 from duckbrain.core.bids_metadata import duckbrain_version
 from duckbrain.core.updates import update_available
-from duckbrain.gui.components import LAST_ERROR_KEY, PAGE_KEY
+from duckbrain.gui.components import LAST_ERROR_KEY, PAGE_KEY, enter_project
 
 # resolve(): st.Page validates the path, and __file__ is only relative-safe while
 # the cwd happens to be the repo root. An absolute path makes nav independent of
@@ -108,9 +108,7 @@ def activate_project(project_dir: str) -> None:
     Sets both the session key the GUI reads and the env var the config layer
     reads, so a switch is visible to pages that go through either.
     """
-    st.session_state["project_dir"] = project_dir
-    os.environ[PROJECT_ENV] = project_dir
-    remember_project(project_dir)
+    enter_project(project_dir)
 
 
 def _shorten(path: str, keep: int = 2) -> str:

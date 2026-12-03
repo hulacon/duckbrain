@@ -170,7 +170,10 @@ def evidence_viewer(
     shown = 0
     for hit in hits:
         fig = hit.figure
-        widget_key = f"{key_prefix}fig_{domain.key}_{fig.key}"
+        # Per run: without run_key, opening a small run's figure left its key
+        # True, and a run whose figures pass AUTO_OPEN_MAX_BYTES then loaded
+        # them on arrival anyway, since a widget's stored value beats `value=`.
+        widget_key = f"{key_prefix}fig_{run_key}_{domain.key}_{fig.key}"
 
         if not hit.found:
             st.caption(f"**{fig.label}** — not on disk. {hit.explain_absence()}")
@@ -307,13 +310,26 @@ def _pick(label: str, options: list[str], session_key: str, **kwargs: Any) -> st
     Empty options give ``""``, not ``None``: every option here is a modality or
     a run key, so the empty string cannot collide with a real selection, and
     both callers already treated the no-selection case as the empty string.
+
+    Keyed, and seeded through session state rather than ``index``. A keyless
+    widget's identity includes ``index``, so the run that stored a new choice
+    drew the box under the old identity, and a second change made before any
+    other rerun landed on a box that no longer existed: it snapped back.
+    The widget's own key is dropped by Streamlit on a page that does not draw
+    it, which is why the choice is also kept under *session_key*. That key is
+    also how other code moves the selection (``_open_in_inspector``, the URL),
+    so a value there that this function did not write wins over the box.
     """
     if not options:
         return ""
-    remembered = st.session_state.get(session_key)
-    index = options.index(remembered) if remembered in options else 0
-    chosen = st.selectbox(label, options, index=index, **kwargs)
-    st.session_state[session_key] = chosen
+    state = st.session_state
+    widget_key, written_key = f"{session_key}__select", f"{session_key}__written"
+    remembered = state.get(session_key)
+    moved_elsewhere = remembered in options and remembered != state.get(written_key)
+    if moved_elsewhere or state.get(widget_key) not in options:
+        state[widget_key] = remembered if remembered in options else options[0]
+    chosen = st.selectbox(label, options, key=widget_key, **kwargs)
+    state[session_key] = state[written_key] = chosen
     return str(chosen)
 
 

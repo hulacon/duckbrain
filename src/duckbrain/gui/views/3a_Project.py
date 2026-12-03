@@ -306,15 +306,26 @@ def _expectations_section() -> None:
         # background, 2.88:1, under WCAG's 4.5:1 (usability F43).
         st.code(str(draft or "{}"), language="text")
 
-        n_participants = st.number_input(
-            "Participants this study plans to scan (0 = don't declare)",
-            min_value=0,
-            value=expected_participants(config)[1],
-            key="expect_participants",
-            help="The one thing the filesystem genuinely can't know — reading it "
-            "back off disk would reproduce the circularity this exists to break. "
-            "It's what catches a subject scanned but never ingested.",
-        )
+        roster, roster_count = expected_participants(config)
+        if roster:
+            # A list of subject labels checks more than a count does (which
+            # subject is missing, not only that one is), and a number box
+            # cannot hold it. Freeze used to overwrite it with its length.
+            st.caption(
+                f"Participants: a roster of {roster_count} subject label(s) is declared in "
+                "`code/duckbrain.toml`. Freezing keeps it as written; edit the file to change it."
+            )
+            n_participants = roster_count
+        else:
+            n_participants = st.number_input(
+                "Participants this study plans to scan (0 = don't declare)",
+                min_value=0,
+                value=roster_count,
+                key="expect_participants",
+                help="The one thing the filesystem genuinely can't know — reading it "
+                "back off disk would reproduce the circularity this exists to break. "
+                "It's what catches a subject scanned but never ingested.",
+            )
 
         c_save, c_clear = st.columns(2)
         project_dir = resolve_project_dir() or bids_dir
@@ -330,7 +341,9 @@ def _expectations_section() -> None:
                     section = dict(current)
                     if draft:
                         section["session"] = draft
-                    if n_participants:
+                    if roster:
+                        pass  # the declared list stays as written
+                    elif n_participants:
                         section["participants"] = int(n_participants)
                     else:
                         section.pop("participants", None)
