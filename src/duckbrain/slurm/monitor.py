@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -39,6 +40,17 @@ def current_user() -> str:
         return os.environ.get("USER") or getpass.getuser()
     except Exception:  # no passwd entry and no LOGNAME/USER/USERNAME set
         return ""
+
+
+def own_jobs(jobs: Iterable[JobInfo], user: str | None = None) -> list[JobInfo]:
+    """The jobs *user* (default: :func:`current_user`) submitted.
+
+    For a per-user count, such as against :func:`submit_limit`: a project with
+    a Slurm account lists every labmate's jobs on it. A job whose source named
+    no submitter came from a query of the user's own jobs, so it is counted.
+    """
+    me = current_user() if user is None else user
+    return [j for j in jobs if not j.user or j.user == me]
 
 
 def _comment(raw: str) -> str:

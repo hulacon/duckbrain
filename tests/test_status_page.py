@@ -829,3 +829,36 @@ def test_a_partial_bulk_run_keeps_its_failures_on_screen(project, monkeypatch):
     tables = [df.value for df in at.dataframe if "result" in getattr(df.value, "columns", [])]
     assert tables, "the per-unit result table was lost to the rerun"
     assert any("no dcm2bids config for sub-03" in r for r in tables[0]["result"])
+
+
+# ---- audit 261202 F-52.4 ----
+
+
+def test_labmates_jobs_do_not_use_up_the_users_headroom(project, monkeypatch):
+    """The submit limit is per user; with a project account the active list
+    holds every labmate's jobs on it, which refused a bulk run with room."""
+    import duckbrain.slurm.monitor as M
+    from duckbrain.config import load_config, project_job_comment
+
+    save_project_config(str(project), {"project": {"name": "test"}, "slurm": {"account": "lab"}})
+    tag = project_job_comment(load_config(project_dir=str(project)))
+    labmates = [
+        JobInfo(
+            job_id=str(i),
+            name=f"other_{i}",
+            state="RUNNING",
+            partition="compute",
+            user="labmate",
+            comment=tag,
+        )
+        for i in range(5)
+    ]
+    monkeypatch.setattr(P, "list_jobs", lambda **kw: labmates)
+    monkeypatch.setattr(P, "job_history", lambda **kw: [])
+    monkeypatch.setattr(M, "current_user", lambda: "me")
+    monkeypatch.setattr(M, "submit_limit", lambda **kw: 3)
+
+    at = AppTest.from_file(PAGE, default_timeout=60).run()
+    _open_bulk(at, "converted")
+    assert not at.exception
+    assert not any("at most" in e.value for e in at.error)

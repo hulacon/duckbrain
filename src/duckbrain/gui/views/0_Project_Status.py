@@ -1130,7 +1130,12 @@ def dashboard() -> None:
                 )
                 if pop.open:
                     with pop:
-                        _bulk_popover(stage, units, config, len(jobs["active"]))
+                        # The user's own jobs: the limit is per user, and with a
+                        # project account the active list holds labmates' too,
+                        # which refused a bulk run there was room for.
+                        from duckbrain.slurm.monitor import own_jobs
+
+                        _bulk_popover(stage, units, config, len(own_jobs(jobs["active"])))
             else:
                 hc.markdown(f"**{_stage_title(stage)}**")
 
