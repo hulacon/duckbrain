@@ -216,16 +216,39 @@ def test_json_override_is_off_by_default_and_must_be_opted_into(project):
     at = AppTest.from_file(PAGE, default_timeout=60).run()
     assert not at.exception
 
-    override = next(c for c in at.checkbox if c.key == "dcm2bids_json_override")
+    override = next(c for c in at.checkbox if c.key == OVERRIDE_KEY)
     assert override.value is False
     # Off: no editable text area, so the tables cannot be silently overridden.
-    assert not [t for t in at.text_area if t.key == "dcm2bids_config_editor"]
+    assert not [t for t in at.text_area if t.key == OVERRIDE_TEXT_KEY]
 
     override.set_value(True).run()
     assert not at.exception
-    assert [t for t in at.text_area if t.key == "dcm2bids_config_editor"]
+    assert [t for t in at.text_area if t.key == OVERRIDE_TEXT_KEY]
     # And the takeover is stated rather than left to be discovered.
     assert any("no longer drive" in w.value for w in at.warning)
+
+
+def test_json_override_does_not_follow_the_user_to_another_session(project):
+    """The override and its text were global session-state keys, so switching
+    session kept the first one's JSON as the config the second one saved and
+    submitted."""
+    import shutil
+
+    dicom = project / "sourcedata" / "sub-001"
+    shutil.copytree(dicom / "ses-01", dicom / "ses-02")
+    at = AppTest.from_file(PAGE, default_timeout=60).run()
+
+    # Found by label, not key: the key is what changed.
+    def override():
+        return next(c for c in at.checkbox if c.label.startswith("Edit the JSON directly"))
+
+    override().set_value(True).run()
+    assert any("no longer drive" in w.value for w in at.warning)
+
+    next(s for s in at.selectbox if s.label == "Session").set_value("02").run()
+    assert not at.exception
+    assert override().value is False
+    assert not any("no longer drive" in w.value for w in at.warning)
 
 
 # ---- the unified table (TODO #13 phase 6) ----
@@ -241,6 +264,8 @@ TWO_PAIR_SERIES = [
     ("32", "se_epi_pa"),
 ]
 EDITOR_KEY = "conversion_editor_001_01"
+OVERRIDE_KEY = "dcm2bids_json_override_001_01"
+OVERRIDE_TEXT_KEY = "dcm2bids_config_editor_001_01"
 
 
 @pytest.fixture
@@ -360,8 +385,8 @@ def _override_with(at, config_dict):
     """Turn the hand-edit override on and put *config_dict* in the text area."""
     import json
 
-    at.session_state["dcm2bids_json_override"] = True
-    at.session_state["dcm2bids_config_editor"] = json.dumps(config_dict)
+    at.session_state[OVERRIDE_KEY] = True
+    at.session_state[OVERRIDE_TEXT_KEY] = json.dumps(config_dict)
     return at.run()
 
 

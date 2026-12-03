@@ -253,6 +253,12 @@ IMPORT_KEY = f"conversion_import_{subject}_{session}"
 # The durable record of what the user has changed. EDITOR_KEY is *not* that
 # record, however much it looks like one — see `_accumulate_edits`.
 EDITS_KEY = f"conversion_edits_{subject}_{session}"
+# The hand-edited JSON override (Advanced expander) and its text, keyed the same
+# way. They were global once: an override switched on for one session stayed on
+# for the next, and that session saved and submitted the first one's
+# SeriesNumbers and B0FieldIdentifiers as its own config.
+OVERRIDE_KEY = f"dcm2bids_json_override_{subject}_{session}"
+OVERRIDE_TEXT_KEY = f"dcm2bids_config_editor_{subject}_{session}"
 
 
 def _accumulate_edits(delta_key: str, store_key: str) -> dict[int, dict[str, Any]]:
@@ -538,7 +544,7 @@ st.header("Conversion Plan")
 # The "source of truth" claim is only true while the hand-edited JSON is off, and
 # stating it unconditionally was half of what made the override confusing — the
 # page asserted the table drove the conversion at the exact moment it didn't.
-if st.session_state.get("dcm2bids_json_override"):
+if st.session_state.get(OVERRIDE_KEY):
     st.markdown(
         "One row per DICOM series. **The hand-edited JSON below is the source of "
         "truth right now**, so these rows show what it says. `becomes` is the "
@@ -634,8 +640,8 @@ if _pending_import is not None:
         st.session_state.pop(EDITOR_KEY, None)
         row_edits = {}
         st.session_state[EDITS_KEY] = row_edits
-        st.session_state.pop("dcm2bids_config_editor", None)
-        st.session_state["dcm2bids_json_override"] = False
+        st.session_state.pop(OVERRIDE_TEXT_KEY, None)
+        st.session_state[OVERRIDE_KEY] = False
 
 imported = st.session_state.get(IMPORT_KEY)
 if imported is not None:
@@ -774,8 +780,8 @@ effective_df = _apply_pending_edits(seed_df, row_edits)
 # everything downstream is derived from `effective_df`. `read_config_into_table`
 # is the same reader the explicit import uses; the difference is that this is a
 # *display* reconciliation, and the JSON stays the thing that ships.
-_override_on = bool(st.session_state.get("dcm2bids_json_override"))
-_override_text = st.session_state.get("dcm2bids_config_editor") or ""
+_override_on = bool(st.session_state.get(OVERRIDE_KEY))
+_override_text = st.session_state.get(OVERRIDE_TEXT_KEY) or ""
 _override_error = None
 _override_config = None
 if _override_on and _override_text.strip():
@@ -1411,7 +1417,7 @@ with st.expander(":material/settings: Advanced — edit the dcm2bids config JSON
     override_json = st.checkbox(
         "Edit the JSON directly instead of using the table above",
         value=False,
-        key="dcm2bids_json_override",
+        key=OVERRIDE_KEY,
         help="While this is off, the config is regenerated from the Conversion "
         "Plan table on every change. Turn it on to hand-edit; the table then "
         "stops driving the config until you turn it back off or revert.",
@@ -1425,7 +1431,7 @@ with st.expander(":material/settings: Advanced — edit the dcm2bids config JSON
             "dcm2bids config JSON",
             value=auto_json,
             height=400,
-            key="dcm2bids_config_editor",
+            key=OVERRIDE_TEXT_KEY,
         )
         if edited_json.strip() != auto_json.strip():
             st.caption(":material/edit: Edited — this differs from what the table would generate.")
@@ -1436,7 +1442,7 @@ with st.expander(":material/settings: Advanced — edit the dcm2bids config JSON
                     key="revert_json",
                     width="stretch",
                 ):
-                    st.session_state.pop("dcm2bids_config_editor", None)
+                    st.session_state.pop(OVERRIDE_TEXT_KEY, None)
                     st.rerun()
             with c_import:
                 if st.button(
