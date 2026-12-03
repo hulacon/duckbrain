@@ -617,8 +617,13 @@ def _converted_status(config: Config, subject: str, session: str) -> Status:
         return Status.COMPLETE
 
     # A leftover tmp_dcm2bids scratch dir with no NIfTIs means a crashed run.
-    tmp = root / "sourcedata" / "tmp_dcm2bids"
-    if _has_match(root, subtree) or _has_match(tmp, f"sub-{subject}*"):
+    # dcm2bids (2.x and 3.2.0 alike) writes it under its -o dir, the BIDS root,
+    # named exactly by its participant prefix: sub-X, or sub-X_ses-Y. This
+    # looked under sourcedata/, where dcm2bids never writes, so it never fired;
+    # and its `sub-X*` glob would have let sub-X_ses-01's or sub-X0's crash
+    # mark this unit too.
+    scratch = f"sub-{subject}" + (f"_ses-{session}" if session else "")
+    if _has_match(root, subtree) or _has_match(root / "tmp_dcm2bids", scratch):
         return Status.PARTIAL
     return Status.MISSING
 

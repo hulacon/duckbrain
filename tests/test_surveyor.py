@@ -87,9 +87,21 @@ def test_converted_complete_with_nifti(tmp_path):
 
 def test_converted_partial_when_tmp_scratch_but_no_nifti(tmp_path):
     _touch(tmp_path / "sourcedata" / "sub-01" / "dicom" / "0001.dcm")
-    _touch(tmp_path / "sourcedata" / "tmp_dcm2bids" / "sub-01" / "junk.json")
+    _touch(tmp_path / "tmp_dcm2bids" / "sub-01" / "junk.json")
     df = survey_project(_config(tmp_path))
     assert df.loc[0, "converted"] == Status.PARTIAL
+
+
+def test_another_units_scratch_does_not_mark_this_one(tmp_path):
+    """audit 261202 F-45.2: `sub-01*` matched sub-010 and sub-01_ses-01."""
+    for ses in ("01", "02"):
+        _touch(tmp_path / "sourcedata" / "sub-01" / f"ses-{ses}" / "dicom" / "0001.dcm")
+    _touch(tmp_path / "sourcedata" / "sub-010" / "ses-01" / "dicom" / "0001.dcm")
+    _touch(tmp_path / "tmp_dcm2bids" / "sub-01_ses-01" / "junk.json")
+    df = survey_project(_config(tmp_path)).set_index(["subject", "session"])["converted"]
+    assert df[("01", "01")] == Status.PARTIAL
+    assert df[("01", "02")] == Status.MISSING
+    assert df[("010", "01")] == Status.MISSING
 
 
 # ---- fmriprep: the core presence-vs-completion case -------------------------
