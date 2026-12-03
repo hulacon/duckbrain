@@ -260,7 +260,13 @@ on `main` since 5209390).
     changes nothing. `generate_session_config` acts only on error findings,
     and none of those reads `fieldmaps`. Left as is.
 
-**Next: F-50 onward**, then F-20 and F-21.
+**Medium finding F-50: fixed**, with two sub-claims not standing or latent.
+- Part 4: "a stale `is_outlier` is never cleared" **does not stand**.
+  `qc.detect_outliers` rewrites it on every call first.
+- Part 6: all five shapes are real in the code but **absent** from a sample
+  of mmmdata's MRIQC, fMRIPrep and QSIPrep reports. Fixed anyway.
+
+**Next: F-51 onward**, then F-20 and F-21.
 
 <a id="43"></a>
 ## #43 — Running duckbrain on mmmdata

@@ -255,6 +255,20 @@ actual checkout (e.g. `v0.1.0-3-gabc1234`), not the release number below — see
   already converted.
 - **Physio QA:** `n/a` dropouts no longer shorten a trigger channel's
   measured onset period.
+- **QC decisions:** an empty review domain is refused. One already on disk
+  is no longer read as the run's verdict.
+- **QC evidence:** with no MRIQC, T1w and T2w are listed from fMRIPrep's
+  anatomical figures. QSIPrep figures are found in a subject-level tree.
+  Figures in two template spaces are labelled apart.
+- **QC report:** a run with all-`n/a` framewise displacement shows no motion
+  rather than an empty "complete" chart. An empty session no longer writes
+  `ses-` into a run key, and a cohort position is never negative.
+- **DWI QC:** a session with unknown phase-encoding directions no longer
+  crashes outlier flagging. The exported report credits QSIPrep with its
+  columns and states the rules it flagged by.
+- **Report embed:** single-quoted references are served. JavaScript strings
+  are left alone, `HTTPS://` counts as remote, and queries and fragments
+  are kept.
 
 - **Saving settings no longer deletes the comments in a config file.**
   Every GUI save (Setup, task and fieldmap mappings, expectations, series
