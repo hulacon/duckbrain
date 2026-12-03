@@ -66,6 +66,27 @@ actual checkout (e.g. `v0.1.0-3-gabc1234`), not the release number below — see
   expectations build. Empty lists in a `[[scope]]` are accepted too.
 - **`scripts/setup_env.sh` builds a fresh environment again.** It still
   imported `tomli_w` after the switch to `tomlkit`.
+- **A finished FreeSurfer recon is never deleted by a failed import.** If
+  moving the recon into the shared import directory failed, the job used to
+  delete the staged copy anyway and report success, losing 12–36 hours of
+  recon-all. It now keeps the staged copy and fails, and the next launch
+  imports it without re-running.
+- **QC verdicts cannot overwrite each other or erase a record's history.**
+  Two reviewers saving at once could lose one entry. A record file that
+  could not be read used to be replaced by a fresh one holding only the new
+  entry. Saves are now locked and atomic, and an unreadable record is left
+  alone and reported on the Inspect page.
+- **QC figures can no longer run script.** A hover-animated SVG figure is
+  now shown in a frame where its scripts cannot run, so an SVG planted in a
+  derivatives folder cannot act as whoever opens the Inspect page. The
+  hover animation still works.
+- **The full-window report link answers 404, not a server error,** for a
+  malformed or looping path. A figure whose name is percent-encoded in the
+  report (`a%20b.svg`) now resolves.
+- **Hand-edited dcm2bids JSON that is valid JSON but not a config** is
+  reported in the preflight instead of crashing the Conversion page. A DICOM
+  sort that refuses (input and output overlap) shows its reason instead of a
+  traceback.
 
 - **Saving settings no longer deletes the comments in a config file.**
   Every GUI save (Setup, task and fieldmap mappings, expectations, series

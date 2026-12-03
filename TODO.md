@@ -15,7 +15,7 @@ row: a comment citing `#17.4` is answered by the `#17` ledger line, which covers
 `#17.1`–`#17.10`. `★` is the provenance/consistency item, closed 2026-07-16.
 
 **Open items, in priority order:**
-[`#49`](#49) — the 2026-12-02 code audit (59 findings); critical five fixed, the rest in the audit's order ·
+[`#49`](#49) — the 2026-12-02 code audit (59 findings); the audit's "immediate" tranche is fixed (10 findings), and the cluster/pipeline tranche is next ·
 [`#43`](#43) — running duckbrain on mmmdata; an ordering over five
 existing capability items, not new work of its own. **Adopted for production
 conversion 2026-10-07**; `#43.4` is bridged, `#7.9` and `#10` are next ·
@@ -100,9 +100,36 @@ correctness, then conversion accuracy, then GUI state and catalog edges.
   `string_agg(DISTINCT …)` and no `ORDER BY`. The note order therefore varies
   between rebuilds of identical inputs, and so does any hash of that column.
 
-**Next:** the remaining "immediate" set: F-06 (FreeSurfer `mv` then `rm -rf`),
-F-12 (QC decision writes), F-13 (SVG/HTML injection), F-14 (`%00` in report
-asset paths) and F-32. After those, the cluster/pipeline tranche.
+**Immediate tranche, the rest: all five are fixed, and three of the audit's
+claims did not stand.**
+- F-06 FreeSurfer import: `mv -T`, and staging is removed only after the
+  rename. The test runs the rendered script with bash.
+- F-12 QC decisions: `run_key` must be a bare name. Writes are locked and
+  atomic, and an unreadable record is refused, not reset. The lock and the
+  writer are now shared in `core/fileio.py`, which adds a thread lock: two
+  Streamlit sessions are threads in one process, and `lockf` alone lets both
+  in.
+- F-13 SVG figures: the SVG goes into a nested iframe sandboxed with no
+  permissions. Checked in headless Chromium: the old document ran a hostile
+  SVG's script and `onload` in the parent. A CSP was rejected because it also
+  blocks Streamlit's own size-measuring script.
+  - *Did not stand:* the `_render_motion_status` injection. The sentence is
+    built internally and already escaped. The literal-tags display bug in
+    `st.info` was real and is fixed.
+- F-14 report route: unresolvable paths return 404.
+  - *Did not stand:* `%00` through the route already returned 404.
+  - *Did not stand:* `unquote` inside `resolve_asset` would double-decode the
+    route's paths. It moved to the embed call sites, which read URLs out of
+    HTML attributes.
+- F-32: an override that is valid JSON but not a config is reported, not
+  fatal, and a refused DICOM sort is shown as an error.
+  - *Did not stand:* a nested `st.expander` does not raise on Streamlit
+    1.61.1.
+
+**Next: the cluster/pipeline tranche, in the audit's order.**
+- F-07 `--bids-filter-file` bind.
+- F-09, F-10, F-11: the rest of NORDIC.
+- F-08, F-15 to F-19, F-35.
 
 <a id="43"></a>
 ## #43 — Running duckbrain on mmmdata
