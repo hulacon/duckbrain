@@ -126,7 +126,8 @@ claims did not stand.**
   - *Did not stand:* a nested `st.expander` does not raise on Streamlit
     1.61.1.
 
-**Cluster/pipeline tranche, started.**
+**Cluster/pipeline tranche, closed** (branch `audit-261202`; F-07 and F-09
+on `main` since 5209390).
 - F-07: the filter file is bound read-only at its own path, in both
   templates and in `build_fmriprep_command`. The test's first version passed
   against the old code, because the shared test defaults bind `/` as the
@@ -135,10 +136,25 @@ claims did not stand.**
   bash `ls`. The tests run the script with a stub `matlab`. On Talapas they
   must also clear Lmod's `BASH_ENV`, or the script's `module load` brings
   back the real MATLAB.
+- F-10, F-11: refused at launch. Complex NORDIC is not built, so
+  `magnitude_only = false` is an error, not an option.
+- F-08: real crash files on mmmdata sit at `sub-XX/log/<run_uuid>/crash-*`,
+  four levels down. Subject crashes are now judged against that subject's
+  own latest submission.
+- F-15: matched on the link's tail. mmmdata's own NORDIC input
+  (`derivatives/nordic/bids_input`) is one of the accepted shapes.
+- F-16: first half fixed. **Did not stand:** the BOLD-less-session half.
+  That is the documented subject-scoped anat rule, and requiring a
+  per-session subtree would pin such a session at MISSING.
+- F-17, F-18: as the audit proposed.
+- F-19: the NORDIC stamp moved to a `StageSpec.after_submit` hook. An
+  exported NORDIC script therefore writes no sidecars when run by hand.
+  That is deliberate, but the job could write them itself one day.
+- F-35: a `/projects/...` project gets a new key (and scratch name). Jobs
+  under the old tag stay visible through the submission log.
 
-**Next:**
-- F-10 and F-11: `magnitude_only` and `part-phase`; partial NORDIC output.
-- F-08, F-15 to F-19, F-35.
+**Next: the conversion tranche (F-22 to F-30)**, then GUI state and catalog
+(F-31, F-33, F-34, F-36 onward), then F-20, F-21.
 
 <a id="43"></a>
 ## #43 — Running duckbrain on mmmdata

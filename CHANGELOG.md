@@ -87,6 +87,39 @@ actual checkout (e.g. `v0.1.0-3-gabc1234`), not the release number below — see
   reported in the preflight instead of crashing the Conversion page. A DICOM
   sort that refuses (input and output overlap) shows its reason instead of a
   traceback.
+- **fMRIPrep and QSIPrep can read the BIDS filter file.** The file lives in
+  the project's log directory, which was not bound into the container, so
+  any session filter or T1w `rec-` selection failed at startup.
+- **Each NORDIC array task denoises the run it was counted for.** The job
+  rebuilt its run list with `ls`, which split paths containing a space and
+  listed both halves of a `.nii`/`.nii.gz` pair. The list is now written
+  into the script from the same discovery that sizes the array.
+- **NORDIC refuses what it cannot do.** `magnitude_only = false` and
+  `part-phase` BOLD runs are refused at launch (complex NORDIC is not
+  supported). fMRIPrep with `use_nordic` is refused until every BOLD run
+  has its denoised output, rather than launching on a partly raw tree.
+- **Crash records inside a subject's own log folder are seen.** fMRIPrep
+  and QSIPrep write most crash files to `sub-<id>/log/<run>/`, which
+  neither the job's work-dir cleanup nor the board's crash check reached.
+  QSIPrep crashes are now reported too, and a subject's crash is cleared
+  only by a re-run of that subject.
+- **A project under a folder named `nordic` reads as raw.** Any ancestor
+  called `nordic` made a raw fMRIPrep tree read as NORDIC-fed: raw launches
+  were refused, grading used the wrong inputs, and QC said "nordic".
+- **A session fMRIPrep never started reads missing, not partial,** once
+  another session of the same subject has finished.
+- **A NORDIC array with one failed task reads failed,** and an array with
+  tasks running and pending reads running.
+- **QSIPrep sessions with several acquisitions grade complete when they
+  are.** An unqualified pair beside an `acq-` pair used to read partial for
+  good.
+- **A refused or exported launch writes nothing.** The duplicate-job check
+  now runs before any file is written, and NORDIC's provenance sidecars are
+  written only once the job is accepted.
+- **Two people opening one project by different paths see each other's
+  jobs.** `/projects/...` and `/gpfs/projects/...` (or a trailing slash)
+  used to give the project two identities, so the board hid a labmate's
+  jobs and the same unit could be launched twice.
 
 - **Saving settings no longer deletes the comments in a config file.**
   Every GUI save (Setup, task and fieldmap mappings, expectations, series
