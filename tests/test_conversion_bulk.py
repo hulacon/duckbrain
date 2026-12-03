@@ -327,3 +327,11 @@ def test_a_probe_that_ran_and_failed_warns_the_same_way(tmp_path, monkeypatch):
             tmp_path / "dicom", "01", "", series_list=series, container=sif
         )
     assert config["descriptions"]
+
+
+def test_session_bids_exists_counts_an_uncompressed_tree(tmp_path):
+    """audit 261202 F-49.4: only .nii.gz counted, so an adopted .nii session
+    read as not converted."""
+    (tmp_path / "sub-01" / "ses-01" / "anat").mkdir(parents=True)
+    (tmp_path / "sub-01" / "ses-01" / "anat" / "sub-01_ses-01_T1w.nii").write_text("x")
+    assert session_bids_exists(tmp_path, "01", "01") is True

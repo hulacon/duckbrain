@@ -256,7 +256,11 @@ def session_bids_exists(bids_dir: str | Path, subject: str, session: str) -> boo
     from .ingestion import sub_ses_relpath
 
     sub_dir = Path(bids_dir) / sub_ses_relpath(subject, session)
-    return sub_dir.is_dir() and any(sub_dir.rglob("*.nii.gz"))
+    # Both spellings BIDS allows: an uncompressed (.nii) tree read as having no
+    # output, so a bulk convert treated an adopted session as not converted.
+    return sub_dir.is_dir() and any(
+        next(sub_dir.rglob(pattern), None) is not None for pattern in ("*.nii.gz", "*.nii")
+    )
 
 
 def generate_session_config(
