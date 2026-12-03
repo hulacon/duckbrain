@@ -742,11 +742,36 @@ def auto_assign_subjects(
     for members in kept.values():
         known = [imported[s.folder_name][0] for s in members if s.folder_name in imported]
         subject = known[0] if known else next_free()
-        for i, s in enumerate(members, start=1):
+        # Every session this subject already holds in sourcedata, not only the
+        # ones in this export. Numbering new folders by their position here
+        # collided with an imported session that was later in date or
+        # numbered by hand.
+        used = {ses for sub, ses in imported.values() if sub == subject}
+        used_numbers = {int(ses) for ses in used if ses.isdigit()}
+        sessionless = "" in used
+        # A subject that already has sessions must get another one, whatever
+        # use_sessions says: sub-X/ses-01/ beside sub-X/anat/ is invalid BIDS.
+        sessioned = include or any(used)
+        n = 0
+        for s in members:
             if s.folder_name in imported:
                 sub, ses = imported[s.folder_name]
+            elif sessionless:
+                held[s.folder_name] = (
+                    f"sub-{subject} was ingested without sessions, so a second "
+                    "folder cannot join it: as ses-NN it would sit beside the "
+                    "sessionless tree (invalid BIDS), and without a session it "
+                    "would land on the same paths. Re-ingest the subject with "
+                    "sessions, or give this folder another subject."
+                )
+                continue
+            elif sessioned:
+                n += 1
+                while n in used_numbers:
+                    n += 1
+                sub, ses = subject, f"{n:02d}"
             else:
-                sub, ses = subject, (f"{i:02d}" if include else "")
+                sub, ses = subject, ""
             mappings.append(BidsMapping(s.folder_name, sub, ses))
     return AutoAssignment(mappings, held)
 

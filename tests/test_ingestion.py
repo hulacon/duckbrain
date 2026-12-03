@@ -861,3 +861,46 @@ def test_a_read_only_source_copies_and_is_marked(mock_dcm_source, mock_sourcedat
     finally:
         for d in [session.path, *Path(session.path).iterdir()]:
             d.chmod(0o755)
+
+
+# ---- audit 261202 F-48.1 ----
+
+
+def test_a_new_folder_skips_a_session_number_its_subject_already_holds():
+    """Numbered by position, a new folder earlier in date than the imported
+    one took its "01"."""
+    from duckbrain.core.ingestion import auto_assign_subjects
+
+    sessions = [_info("m_003_new", "003", "20240101"), _info("m_003_old", "003", "20240201")]
+    proposal = auto_assign_subjects(sessions, imported={"m_003_old": ("03", "01")})
+    labels = _labels(proposal)
+    assert labels["m_003_old"] == ("03", "01")
+    assert labels["m_003_new"] == ("03", "02")
+
+
+def test_a_hand_numbered_import_is_not_reused():
+    from duckbrain.core.ingestion import auto_assign_subjects
+
+    sessions = [_info("m_003_a", "003", "20240101"), _info("m_003_b", "003", "20240201")]
+    proposal = auto_assign_subjects(sessions, imported={"m_003_a": ("03", "02")})
+    assert _labels(proposal)["m_003_b"] == ("03", "01")
+
+
+def test_a_folder_for_a_sessionless_subject_is_held_not_mixed_in():
+    """A second folder would become ses-02 beside sub-03/anat (invalid BIDS)."""
+    from duckbrain.core.ingestion import auto_assign_subjects
+
+    sessions = [_info("m_003_a", "003", "20240101"), _info("m_003_b", "003", "20240201")]
+    proposal = auto_assign_subjects(sessions, imported={"m_003_a": ("03", "")})
+    assert _labels(proposal) == {"m_003_a": ("03", "")}
+    assert "without sessions" in proposal.held["m_003_b"]
+
+
+def test_a_sessioned_subject_stays_sessioned_when_sessions_are_switched_off():
+    from duckbrain.core.ingestion import auto_assign_subjects
+
+    sessions = [_info("m_003_a", "003", "20240101"), _info("m_003_b", "003", "20240201")]
+    proposal = auto_assign_subjects(
+        sessions, use_sessions=False, imported={"m_003_a": ("03", "01")}
+    )
+    assert _labels(proposal)["m_003_b"] == ("03", "02")
