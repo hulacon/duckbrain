@@ -1447,3 +1447,18 @@ def test_a_probe_timeout_is_not_remembered(tmp_path, monkeypatch):
     runtime = ProbeRuntime(container=Path(tmp_path / "x.sif"))
     assert "did not finish" in conversion_panels.session_probes(series, runtime).failure
     assert conversion_panels.session_probes(series, runtime).ok
+
+
+# ---- audit 261202 F-59 ----
+
+
+def test_an_unreadable_series_folder_is_reported_not_a_crash(project):
+    dicom = project / "sourcedata" / "sub-001" / "ses-01" / "dicom"
+    locked = next(d for d in sorted(dicom.iterdir()) if d.is_dir())
+    locked.chmod(0o000)
+    try:
+        at = AppTest.from_file(PAGE, default_timeout=60).run()
+    finally:
+        locked.chmod(0o755)
+    assert not at.exception
+    assert any("Cannot read" in e.value and locked.name in e.value for e in at.error)

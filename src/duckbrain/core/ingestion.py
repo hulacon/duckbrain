@@ -35,6 +35,14 @@ class SessionInfo:
     # Empty for the flat LCNI layout. A label only — the subject/session identity
     # comes from the leaf folder name in both layouts.
     source_group: str = ""
+    # HHMMSS from the folder's trailing time stamp, "" when it has none. Two
+    # sessions of one subject on one day were otherwise ordered by folder name
+    # (or, in a grouped source, by grouping folder), not by when they ran.
+    time: str = ""
+
+
+def _chronological(s: SessionInfo) -> tuple[str, str]:
+    return (s.date, s.time)
 
 
 def discover_sessions(
@@ -84,7 +92,7 @@ def discover_sessions(
                 sessions.append(info)
 
     _flag_duplicate_labels(sessions)
-    return sorted(sessions, key=lambda s: s.date)
+    return sorted(sessions, key=_chronological)
 
 
 def _flag_duplicate_labels(sessions: list[SessionInfo]) -> None:
@@ -227,6 +235,7 @@ def _parse_session_folder(folder: Path) -> SessionInfo | None:
     name = folder.name
 
     m = _DATE_TIME_RE.search(name)
+    time = ""
     if m is None:
         # Fallback: any 8-digit date anywhere in the name.
         dm = re.search(r"(\d{8})", name)
@@ -235,7 +244,7 @@ def _parse_session_folder(folder: Path) -> SessionInfo | None:
         date = dm.group(1)
         head = name[: dm.start()].rstrip("_")
     else:
-        date = m.group(1)
+        date, time = m.group(1), m.group(2)
         head = name[: m.start()]
 
     tokens = [t for t in head.split("_") if t]
@@ -268,6 +277,7 @@ def _parse_session_folder(folder: Path) -> SessionInfo | None:
         date=date,
         path=folder,
         notes=notes,
+        time=time,
     )
 
 
@@ -318,6 +328,9 @@ class InvalidLabel(ValueError):
     """
 
 
+_BIDS_LABEL = re.compile(r"[0-9A-Za-z]+")
+
+
 def validate_label(raw: str, what: str) -> str:
     """Return *raw* if it is a legal BIDS entity label, else raise.
 
@@ -325,7 +338,9 @@ def validate_label(raw: str, what: str) -> str:
     which rules out traversal (``..``) and absolute paths as a side effect rather
     than by blocklisting them.
     """
-    if not raw or not raw.isalnum():
+    # ASCII only: str.isalnum() also passes 'é' or '٣', which BIDS
+    # ([0-9a-zA-Z]+) and its validator refuse.
+    if not raw or not _BIDS_LABEL.fullmatch(raw):
         raise InvalidLabel(
             f"{what} label {raw!r} is not a valid BIDS entity: labels must be "
             "alphanumeric (letters and digits only, no /, .., spaces or dashes)."
@@ -630,7 +645,7 @@ def auto_number_sessions(
     mappings = []
     for subject, sess_list in by_subject.items():
         # Sort by date within each subject
-        sess_list.sort(key=lambda s: s.date)
+        sess_list.sort(key=_chronological)
         for i, s in enumerate(sess_list, start=1):
             mappings.append(
                 BidsMapping(
@@ -700,7 +715,7 @@ def auto_assign_subjects(
 
     imported = dict(imported or {})
     groups: dict[str, list[SessionInfo]] = defaultdict(list)
-    for s in sorted(sessions, key=lambda s: s.date):
+    for s in sorted(sessions, key=_chronological):
         groups[s.parsed_subject].append(s)
 
     fullest = max((s.series_count for s in sessions), default=0)

@@ -201,7 +201,16 @@ from duckbrain.core.dicom_inspect import (
     nd_twin_bases,
 )
 
-series_list = list_series(dicom_dir)
+try:
+    series_list = list_series(dicom_dir)
+except OSError as exc:
+    # A series folder (or the session) you cannot read: converting without it
+    # would be wrong, so this stops rather than skipping the folder.
+    st.error(
+        f"Cannot read `{exc.filename or dicom_dir}`: {exc.strerror or exc}. "
+        "Ask whoever owns the DICOMs to give your group read access, then reload."
+    )
+    st.stop()
 if not series_list:
     st.warning(
         "No series directories found. Check that DICOMs are organized as Series_NN_description/"

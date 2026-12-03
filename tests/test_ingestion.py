@@ -904,3 +904,32 @@ def test_a_sessioned_subject_stays_sessioned_when_sessions_are_switched_off():
         sessions, use_sessions=False, imported={"m_003_a": ("03", "01")}
     )
     assert _labels(proposal)["m_003_b"] == ("03", "02")
+
+
+# ---- audit 261202 F-59 ----
+
+
+def test_same_day_sessions_are_numbered_by_scan_time(tmp_path):
+    """Only the date was kept: same-day sessions came out in grouping-folder
+    order, so the afternoon scan became ses-01."""
+    dcm_dir = tmp_path / "dcm"
+    for group, name in [
+        ("a_func", "MMM_004_20250301_150000"),
+        ("b_anat", "MMM_004_20250301_090000"),
+    ]:
+        (dcm_dir / group / name).mkdir(parents=True)
+    sessions = discover_sessions(dcm_dir)
+    assert [s.folder_name for s in sessions] == [
+        "MMM_004_20250301_090000",
+        "MMM_004_20250301_150000",
+    ]
+    numbered = {m.folder_name: m.bids_session for m in auto_number_sessions(sessions)}
+    assert numbered["MMM_004_20250301_090000"] == "01"
+
+
+@pytest.mark.parametrize("label", ["café", "٣", "01²"])
+def test_a_non_ascii_alphanumeric_label_is_refused(label):
+    from duckbrain.core.ingestion import InvalidLabel, validate_label
+
+    with pytest.raises(InvalidLabel):
+        validate_label(label, "subject")
