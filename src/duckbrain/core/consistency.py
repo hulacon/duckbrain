@@ -670,7 +670,9 @@ def read_nordic_sidecars(config: Config) -> list[dict[str, Any]]:
 
     Each entry is the sidecar's ``Duckbrain`` object plus a ``subject`` key.
     Sidecars without one (produced before duckbrain wrote them, or by other
-    means) are skipped — unknowable, not evidence.
+    means) are skipped — unknowable, not evidence. So is a sidecar with no
+    non-empty denoised image beside it: it describes a run that was launched,
+    not one that produced anything.
     """
     root = Path(config["paths"]["derivatives_dir"]) / "nordic"
     found: list[dict[str, Any]] = []
@@ -679,6 +681,12 @@ def read_nordic_sidecars(config: Config) -> list[dict[str, Any]]:
     except (OSError, ValueError):
         return []
     for path in paths:
+        image = path.with_name(path.name.removesuffix(".json") + ".nii.gz")
+        try:
+            if image.stat().st_size == 0:
+                continue
+        except OSError:
+            continue
         prov = _read_json(path).get("Duckbrain")
         if not isinstance(prov, dict) or not prov:
             continue

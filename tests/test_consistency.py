@@ -406,6 +406,20 @@ def _nordic_sidecar(root, sub, run, **prov):
     return d / f"{name}.json"
 
 
+def test_a_sidecar_without_its_denoised_image_is_not_evidence(tmp_path):
+    """A sidecar is written at launch. Without the image beside it, it describes
+    a run that was launched, not one that produced anything."""
+    from duckbrain.core.consistency import read_nordic_sidecars
+
+    kept = _nordic_sidecar(tmp_path, "01", 1, Tool="nordic")
+    orphan = _nordic_sidecar(tmp_path, "02", 1, Tool="nordic")
+    orphan.with_name(orphan.name.removesuffix(".json") + ".nii.gz").unlink()
+    empty = _nordic_sidecar(tmp_path, "03", 1, Tool="nordic")
+    empty.with_name(empty.name.removesuffix(".json") + ".nii.gz").write_text("")
+    assert kept.exists()
+    assert [r["subject"] for r in read_nordic_sidecars(_config(tmp_path))] == ["01"]
+
+
 def _nordic_unit(root, sub):
     """Make sub-*sub* read as having real NORDIC output on disk."""
     nd = root / "derivatives" / "nordic" / f"sub-{sub}" / "func"

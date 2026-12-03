@@ -274,6 +274,67 @@ def test_nordic_launch_stamps_derivative_provenance(monkeypatch, tmp_path):
     assert desc["DatasetLinks"]["raw"] == cfg["paths"]["bids_dir"]
 
 
+def _nordic_launch_stubs(monkeypatch, tmp_path):
+    import duckbrain.core.nordic as N
+
+    bids = tmp_path / "sub-008" / "func"
+    bids.mkdir(parents=True, exist_ok=True)
+    bold = bids / "sub-008_task-x_bold.nii.gz"
+    bold.write_text("x")
+    monkeypatch.setattr(N, "get_bold_runs", lambda b, sub, ses: [bold])
+    monkeypatch.setattr(P, "build_context", lambda *a, **k: {})
+    monkeypatch.setattr(P, "render_sbatch", lambda template, ctx: "#script")
+    return _with_toolbox(_config(tmp_path), tmp_path)
+
+
+def _nordic_written(tmp_path):
+    root = tmp_path / "derivatives" / "nordic"
+    return sorted(str(p.relative_to(root)) for p in root.rglob("*")) if root.exists() else []
+
+
+def test_a_nordic_export_writes_no_provenance(monkeypatch, tmp_path):
+    """An exported script may never be run. Its sidecars made the surveyor read
+    the unit PARTIAL and claimed a run that had not happened."""
+    cfg = _nordic_launch_stubs(monkeypatch, tmp_path)
+    monkeypatch.setattr(P, "export_script", lambda script, path: path)
+    advance_one(cfg, "nordic", "008", "", export_only=True)
+    assert _nordic_written(tmp_path) == []
+
+
+def test_a_failed_nordic_submit_writes_no_provenance(monkeypatch, tmp_path):
+    cfg = _nordic_launch_stubs(monkeypatch, tmp_path)
+
+    def refuse(*a, **k):
+        raise RuntimeError("sbatch: error: invalid account")
+
+    monkeypatch.setattr(P, "submit_job", refuse)
+    with pytest.raises(RuntimeError):
+        advance_one(cfg, "nordic", "008", "")
+    assert _nordic_written(tmp_path) == []
+
+
+def test_a_submitted_nordic_job_writes_its_sidecars(monkeypatch, tmp_path):
+    cfg = _nordic_launch_stubs(monkeypatch, tmp_path)
+    monkeypatch.setattr(P, "submit_job", lambda script, job_name, scripts_dir=None: "J")
+    advance_one(cfg, "nordic", "008", "")
+    written = _nordic_written(tmp_path)
+    assert "dataset_description.json" in written
+    assert any(w.endswith("_bold.json") for w in written)
+
+
+def test_a_refused_duplicate_launch_writes_nothing(monkeypatch, tmp_path):
+    """The duplicate check ran after the build, so a refused launch had already
+    rewritten files the live job was reading."""
+    cfg = _nordic_launch_stubs(monkeypatch, tmp_path)
+    live = JobInfo(job_id="77", name="nordic_008", state="RUNNING", partition="c")
+    monkeypatch.setattr(P, "list_jobs", lambda **k: [live])
+    monkeypatch.setattr(P, "current_user", lambda: "")
+    monkeypatch.setattr(P, "submit_job", lambda *a, **k: pytest.fail("submitted"))
+    with pytest.raises(PipelineError, match="already running"):
+        advance_one(cfg, "nordic", "008", "")
+    assert _nordic_written(tmp_path) == []
+
+
 # ---- anat-derivatives reuse gating ------------------------------------------
 #
 # fMRIPrep accepts --derivatives pointing at a tree holding no anat for the

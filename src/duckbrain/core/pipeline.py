@@ -413,10 +413,6 @@ def _build_nordic(
     bolds = get_bold_runs(paths["bids_dir"], subject, session)
     if not bolds:
         raise PipelineError("No BOLD runs found for this subject/session.")
-    # The job addpath()s this directory and calls NIFTI_NORDIC from it. Unset, or
-    # pointing anywhere without that function, the job fails inside MATLAB, so
-    # refuse here, before the queue wait and before the provenance stamp below
-    # describes a run that cannot happen.
     # nordic_denoise.m runs magnitude-only NORDIC and nothing else. The setting
     # used to be read by nothing, so `false` silently ran magnitude-only, and a
     # part-phase BOLD was "denoised" as if it were a magnitude image.
@@ -432,6 +428,10 @@ def _build_nordic(
             f"denoise as magnitude: {', '.join(phase)}. Complex NORDIC is not "
             "supported; exclude them from this session's NORDIC run."
         )
+    # The job addpath()s this directory and calls NIFTI_NORDIC from it. Unset, or
+    # pointing anywhere without that function, the job fails inside MATLAB, so
+    # refuse here, before the queue wait and before anything is
+    # written for a run that cannot happen.
     toolbox = nordic_toolbox_dir(config)
     if not toolbox:
         raise PipelineError(
@@ -443,10 +443,33 @@ def _build_nordic(
             f"paths.nordic_toolbox_dir ({toolbox}) has no NIFTI_NORDIC.m; "
             "it must be the NORDIC_Raw toolbox directory."
         )
-    # NORDIC is a MATLAB job that writes no provenance of its own — stamp the
-    # derivative root so it carries on-disk provenance in the same format the
-    # consistency checker reads from tool-written derivatives. Guarded: a
-    # provenance write must never block the launch.
+    # NORDIC's sbatch shells out to a duckbrain script in the repo's scripts/ dir.
+    scripts_dir = Path(__file__).resolve().parents[3] / "scripts"
+    ctx = build_context(
+        config,
+        "nordic",
+        subject=subject,
+        session=session,
+        bold_files=[str(b) for b in bolds],
+        scripts_dir=str(scripts_dir),
+        python_cmd=sys.executable,
+    )
+    return "nordic_denoise", ctx
+
+
+def _stamp_nordic_provenance(config: Config, subject: str, session: str) -> None:
+    """Write NORDIC's dataset description and per-run sidecars.
+
+    NORDIC is a MATLAB job that writes no provenance of its own, so duckbrain
+    stamps the derivative in the format the consistency checker reads from
+    tool-written derivatives. Called by :func:`advance_one` only once the job
+    is submitted. The builder used to write these before submitting, so an
+    export, a refused duplicate or a failed sbatch still created
+    ``derivatives/nordic/sub-*/…/*_bold.json``. That subtree made the surveyor
+    read the unit PARTIAL, and the sidecars claimed a run that never happened.
+    Guarded: a provenance write never undoes a submission.
+    """
+    paths = config["paths"]
     try:
         from .bids_metadata import duckbrain_version, write_derivative_description
         from .containers import container_uri
@@ -485,18 +508,6 @@ def _build_nordic(
         )
     except Exception:
         pass
-    # NORDIC's sbatch shells out to a duckbrain script in the repo's scripts/ dir.
-    scripts_dir = Path(__file__).resolve().parents[3] / "scripts"
-    ctx = build_context(
-        config,
-        "nordic",
-        subject=subject,
-        session=session,
-        bold_files=[str(b) for b in bolds],
-        scripts_dir=str(scripts_dir),
-        python_cmd=sys.executable,
-    )
-    return "nordic_denoise", ctx
 
 
 def _build_freesurfer(
@@ -770,6 +781,9 @@ class StageSpec:
     build: StageBuilder | None = None
     is_slurm: bool = True
     unit: str = "session"
+    #: Writes that describe a submitted job, run only after ``sbatch`` accepted
+    #: it: never for an export, a refused duplicate or a failed submission.
+    after_submit: Callable[[Config, str, str], None] | None = None
 
     def job_tag(self, subject: str, session: str) -> str:
         """The unit tag for job/script names — session dropped for subject-level
@@ -781,7 +795,9 @@ STAGE_SPECS: dict[str, StageSpec] = {
     "ingested": StageSpec("ingested", "ingest", None, build=None, is_slurm=False),
     "converted": StageSpec("converted", "dcm2bids", "ingested", build=_build_dcm2bids),
     "fmriprep": StageSpec("fmriprep", "fmriprep", "converted", build=_build_fmriprep),
-    "nordic": StageSpec("nordic", "nordic", "converted", build=_build_nordic),
+    "nordic": StageSpec(
+        "nordic", "nordic", "converted", build=_build_nordic, after_submit=_stamp_nordic_provenance
+    ),
     "freesurfer": StageSpec(
         "freesurfer", "freesurfer", "converted", build=_build_freesurfer, unit="subject"
     ),
@@ -969,6 +985,13 @@ def advance_one(
     if spec.unit == "subject":
         session = ""
 
+    job_name = f"{spec.job_prefix}_{spec.job_tag(subject, session)}"
+    # Before the build: builders write (a BIDS filter file, the NORDIC input
+    # tree), and a duplicate launch refused after them had already rewritten
+    # files the live job is reading.
+    if not export_only:
+        _refuse_if_already_active(config, job_name)
+
     log_dir = _resolve_log_dir(config)
     Path(log_dir).mkdir(parents=True, exist_ok=True)
 
@@ -981,13 +1004,13 @@ def advance_one(
     _fsaverage_preflight(config, stage, params)
 
     script = render_sbatch(template, ctx)
-    job_name = f"{spec.job_prefix}_{spec.job_tag(subject, session)}"
 
     if export_only:
         return str(export_script(script, Path(log_dir) / f"{job_name}.sbatch"))
 
-    _refuse_if_already_active(config, job_name)
     job_id = submit_job(script, job_name, scripts_dir=log_dir)
+    if spec.after_submit is not None:
+        spec.after_submit(config, subject, session)
     # Durable record of what we launched — survives past sacct's ~7-day window
     # and is independent of the ephemeral Job Monitor. Never let logging failure
     # sink an otherwise-successful submission. The request record gets its own
