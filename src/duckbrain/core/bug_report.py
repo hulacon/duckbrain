@@ -77,6 +77,10 @@ def _redacted(value: Any, key: str = "") -> Any:
         return "<redacted>"
     if isinstance(value, dict):
         return {k: _redacted(v, str(k)) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        # An array of tables ([[...]] in TOML) is a list of dicts: its keys
+        # are redacted like any other table's.
+        return [_redacted(v, key) for v in value]
     return value
 
 
@@ -102,10 +106,10 @@ def _error_section(last_error: dict[str, str] | None) -> str:
     if not last_error:
         return _section("Last error shown", "none shown in this browser session")
     body = (
-        f"page: {last_error.get('page', 'unknown')}\n"
-        f"at: {last_error.get('at', 'unknown')}\n"
-        f"message: {last_error.get('message', '')}\n\n"
-        f"{last_error.get('trace', '').rstrip()}"
+        f"page: {last_error.get('page') or 'unknown'}\n"
+        f"at: {last_error.get('at') or 'unknown'}\n"
+        f"message: {last_error.get('message') or ''}\n\n"
+        f"{str(last_error.get('trace') or '').rstrip()}"
     )
     return _section("Last error shown", body)
 
@@ -132,10 +136,21 @@ def newest_logs(log_dir: str | Path, n: int) -> list[Path]:
     """The *n* most recently modified log files in *log_dir*, newest first."""
     root = Path(log_dir)
     try:
-        files = [p for p in root.iterdir() if p.is_file() and p.suffix in _LOG_SUFFIXES]
+        entries = list(root.iterdir())
     except OSError:
         return []
-    return sorted(files, key=lambda p: p.stat().st_mtime, reverse=True)[:n]
+    # A log can vanish (or turn unreadable) between listing and stat; it is
+    # skipped, not allowed to fail the whole section.
+    stamped: list[tuple[float, Path]] = []
+    for p in entries:
+        if p.suffix not in _LOG_SUFFIXES:
+            continue
+        try:
+            if p.is_file():
+                stamped.append((p.stat().st_mtime, p))
+        except OSError:
+            continue
+    return [p for _, p in sorted(stamped, key=lambda t: t[0], reverse=True)[:n]]
 
 
 def _logs_section(config: Config | None, n: int, max_bytes: int) -> str:
@@ -150,7 +165,10 @@ def _logs_section(config: Config | None, n: int, max_bytes: int) -> str:
         return _section("Newest logs", f"no .out/.err/.log files in {log_dir}")
     parts = []
     for path in logs:
-        stamp = datetime.fromtimestamp(path.stat().st_mtime).strftime("%Y-%m-%d %H:%M")
+        try:
+            stamp = datetime.fromtimestamp(path.stat().st_mtime).strftime("%Y-%m-%d %H:%M")
+        except OSError:
+            continue  # gone since it was listed
         parts.append(f"--- {path} (modified {stamp}) ---\n{tail_text(path, max_bytes).rstrip()}")
     return _section(f"Newest logs (tails, from {log_dir})", "\n\n".join(parts))
 

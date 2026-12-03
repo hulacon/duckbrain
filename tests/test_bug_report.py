@@ -90,3 +90,42 @@ def test_a_failing_section_degrades_instead_of_raising(tmp_path, monkeypatch):
 def test_report_filename_is_dated():
     assert report_filename().startswith("duckbrain-report-")
     assert report_filename().endswith(".txt")
+
+
+# ---- audit 261202 F-57 ----
+
+
+def test_a_credential_inside_an_array_of_tables_is_redacted(tmp_path):
+    config = _config(tmp_path)
+    config["remotes"] = [{"name": "archive", "password": "hunter2"}]
+    text = build_bug_report(config, what_happened="x")
+    assert "hunter2" not in text
+
+
+def test_a_log_that_vanishes_after_its_existence_check_is_skipped(tmp_path, monkeypatch):
+    """It passed is_file(), then was gone by the stat that dates it (a job's
+    log cleaned up mid-listing): the stat raised and the section failed."""
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    _touch(logs / "kept.out", "kept tail", 10)
+    _touch(logs / "gone.out", "gone", 5)
+    path_type = type(logs)
+    real_stat = path_type.stat
+    calls = {"n": 0}
+
+    def stat(self, *a, **kw):
+        if self.name == "gone.out":
+            calls["n"] += 1
+            if calls["n"] > 1:
+                raise FileNotFoundError(2, "No such file or directory", str(self))
+        return real_stat(self, *a, **kw)
+
+    monkeypatch.setattr(path_type, "stat", stat)
+    assert [p.name for p in newest_logs(logs, 5)] == ["kept.out"]
+
+
+def test_an_error_without_a_trace_does_not_sink_the_report(tmp_path):
+    text = build_bug_report(
+        _config(tmp_path), what_happened="x", last_error={"message": "boom", "trace": None}
+    )
+    assert "message: boom" in text
