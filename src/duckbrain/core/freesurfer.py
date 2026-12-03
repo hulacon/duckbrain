@@ -199,7 +199,10 @@ def recon_complete(config: Config, subject_dir: str | Path) -> bool:
         return False
     if recon_error_file(subject_dir).exists():
         return False
-    if stamp_version(build_stamp(subject_dir)) != fs_version(config):
+    want = fs_version(config)
+    # No pin is no answer. With none, a missing stamp also read as "", the two
+    # compared equal, and a recon of unknown version graded complete.
+    if not want or stamp_version(build_stamp(subject_dir)) != want:
         return False
     return all((subject_dir / rel).is_file() for rel in _REQUIRED_ARTIFACTS)
 

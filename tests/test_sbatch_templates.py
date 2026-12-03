@@ -912,7 +912,7 @@ def test_recon_verifies_before_importing_and_never_imports_unverified():
     assert 'recon_ok "$FINAL"' in script
     assert 'grep -q "^END_TIME" "$1/scripts/recon-all.done"' in script
     assert '[ ! -e "$1/scripts/recon-all.error" ]' in script
-    assert 'grep -qF -- "-8.2.0"' in script
+    assert "grep -qE -- '-v?8\\.2\\.0([-[:space:]]|$)'" in script
     assert '[ -f "$1/surf/lh.white" ]' in script
     assert '[ -f "$1/mri/aparc+aseg.mgz" ]' in script
     # mv appears once, after the verification gates.
@@ -1115,3 +1115,51 @@ def test_nordic_zero_exit_without_output_fails(tmp_path):
     assert handled == [str(run)]
     assert done.returncode == 1
     assert "wrote no" in done.stderr
+
+
+# ---- audit 261202 F-42 ------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "stamp",
+    [
+        "freesurfer-linux-rocky8_x86_64-8.2.0-20260314-d932c45",  # the real FS8 shape
+        "freesurfer-linux-rocky8_x86_64-v8.2.0-20260314-d932c45",
+        "freesurfer-linux-rocky8_x86_64-8.2.0beta-20260314-d932c45",
+        "freesurfer-linux-centos7_x86_64-7.4.1-20230614-7eb8460",
+        "freesurfer-linux-rocky8_x86_64-8.2.0",
+    ],
+)
+def test_the_jobs_stamp_check_agrees_with_recon_complete(tmp_path, stamp):
+    """`grep -F -- -8.2.0` accepted 8.2.0beta and refused v8.2.0; recon_complete
+    (through stamp_version) does the reverse. The two gates must give one
+    answer, or a recon the job imports is one the launcher refuses."""
+    import re
+    import subprocess
+
+    from duckbrain.core.freesurfer import recon_complete
+
+    recon = tmp_path / "sub-04"
+    recon.mkdir()
+    _staged_complete_recon(recon)
+    (recon / "scripts" / "recon-all.done").write_text("END_TIME x\n")
+    (recon / "scripts" / "build-stamp.txt").write_text(stamp + "\n")
+    func = re.search(r"^recon_ok\(\) \{.*?^\}", _recon_script(), re.S | re.M).group(0)
+    job = subprocess.run(
+        ["bash", "-c", f'{func}\nrecon_ok "$1"', "-", str(recon)],
+        env={"PATH": "/usr/bin:/bin"},
+    )
+    python = recon_complete({"freesurfer": {"version": "8.2.0"}}, recon)
+    assert (job.returncode == 0) == python
+
+
+def test_no_version_pin_and_no_stamp_is_not_complete(tmp_path):
+    """With no pin and no build stamp, both sides read as "" and compared
+    equal, so a recon of unknown version graded complete."""
+    from duckbrain.core.freesurfer import recon_complete
+
+    recon = tmp_path / "sub-04"
+    recon.mkdir()
+    _staged_complete_recon(recon)
+    (recon / "scripts" / "build-stamp.txt").unlink()
+    assert not recon_complete({"freesurfer": {"version": ""}}, recon)
