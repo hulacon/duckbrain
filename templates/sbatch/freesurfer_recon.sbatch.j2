@@ -112,7 +112,14 @@ fi
 
 # One rename on one filesystem: the shared import dir — which concurrent
 # fMRIPrep jobs read, and core/fsaverage.py seeds — never sees a partial tree.
-mv "$STAGED" "$FINAL"
+# -T, and staging is removed only once the rename has happened. The recon took
+# 12-36 h: a failed mv followed by the rm destroyed it while reporting success,
+# and a $FINAL created meanwhile by another job made a bare mv nest the recon
+# inside it as $FINAL/sub-XX.
+if ! mv -T "$STAGED" "$FINAL"; then
+    echo "ERROR: could not move $STAGED to $FINAL; the finished recon is kept in staging." >&2
+    exit 1
+fi
 rm -rf "${SUBJECTS_DIR_STAGING:?}"
 
 echo "Imported: $FINAL"

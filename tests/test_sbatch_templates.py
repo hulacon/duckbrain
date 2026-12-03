@@ -848,8 +848,60 @@ def test_recon_verifies_before_importing_and_never_imports_unverified():
     assert '[ -f "$1/surf/lh.white" ]' in script
     assert '[ -f "$1/mri/aparc+aseg.mgz" ]' in script
     # mv appears once, after the verification gates.
-    assert script.count('mv "$STAGED" "$FINAL"') == 1
-    assert script.index("recon_ok()") < script.index('mv "$STAGED" "$FINAL"')
+    assert script.count('mv -T "$STAGED" "$FINAL"') == 1
+    assert script.index("recon_ok()") < script.index('mv -T "$STAGED" "$FINAL"')
+
+
+def _staged_complete_recon(staged):
+    """A tree recon_ok accepts, so the script takes the import-only branch."""
+    for rel in ("surf/lh.white", "surf/rh.white", "surf/lh.pial", "surf/rh.pial"):
+        (staged / rel).parent.mkdir(parents=True, exist_ok=True)
+        (staged / rel).write_text("x")
+    (staged / "mri").mkdir()
+    (staged / "mri" / "aparc+aseg.mgz").write_text("x")
+    (staged / "scripts").mkdir()
+    (staged / "scripts" / "recon-all.done").write_text("END_TIME now\n")
+    (staged / "scripts" / "build-stamp.txt").write_text("freesurfer-linux-x86_64-8.2.0\n")
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores the read-only import dir")
+def test_recon_keeps_the_finished_recon_when_the_import_rename_fails(tmp_path):
+    """Run for real: the import dir refuses the rename. The script used to
+    rm -rf staging anyway and exit 0, destroying a 12-36 h recon."""
+    staging, import_dir = tmp_path / "staging", tmp_path / "import"
+    staged = staging / "sub-04"
+    _staged_complete_recon(staged)
+    import_dir.mkdir()
+    script = tmp_path / "recon.sbatch"
+    script.write_text(
+        _recon_script(
+            subjects_dir=str(staging), import_dir=str(import_dir), fs_bin_dir="/nonexistent"
+        )
+    )
+    import_dir.chmod(0o555)
+    try:
+        done = subprocess.run(["bash", str(script)], capture_output=True, text=True, timeout=60)
+    finally:
+        import_dir.chmod(0o755)
+    assert done.returncode != 0, done.stdout
+    assert (staged / "mri" / "aparc+aseg.mgz").is_file()
+    assert not (import_dir / "sub-04").exists()
+
+
+def test_recon_imports_by_renaming_and_clears_staging(tmp_path):
+    """The happy path of the same run, so the test above is not vacuous."""
+    staging, import_dir = tmp_path / "staging", tmp_path / "import"
+    _staged_complete_recon(staging / "sub-04")
+    script = tmp_path / "recon.sbatch"
+    script.write_text(
+        _recon_script(
+            subjects_dir=str(staging), import_dir=str(import_dir), fs_bin_dir="/nonexistent"
+        )
+    )
+    done = subprocess.run(["bash", str(script)], capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert (import_dir / "sub-04" / "mri" / "aparc+aseg.mgz").is_file()
+    assert not staging.exists()
 
 
 def test_recon_runs_under_staging_never_the_import_dir():
