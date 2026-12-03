@@ -25,6 +25,8 @@ rewritten to match so a link to one run's inspection can be sent to someone.
 
 from __future__ import annotations
 
+import html
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -53,6 +55,48 @@ def _size_note(nbytes: int, n_files: int) -> str:
 #: ``height="content"`` then measures the result.
 _SVG_FIGURE_STYLE = "<style>body{margin:0}svg{display:block;width:100%;height:auto}</style>"
 
+_VIEWBOX = re.compile(
+    r"<svg\b[^>]*?\bviewBox\s*=\s*[\"']\s*[-\d.eE+]+[\s,]+[-\d.eE+]+[\s,]+"
+    r"([\d.eE+]+)[\s,]+([\d.eE+]+)",
+    re.IGNORECASE,
+)
+
+
+def _figure_document(svg: str) -> str:
+    """The ``st.iframe`` document for a hover-gated SVG figure.
+
+    The SVG is read from a derivatives tree that any project member, or an
+    adopted external dataset, may have written. Streamlit sandboxes
+    ``st.iframe`` with both ``allow-scripts`` and ``allow-same-origin``, so a
+    ``<script>`` or ``onload=`` in the SVG would run as the viewer, with the
+    GUI's origin. So the SVG goes one frame deeper, into an iframe sandboxed
+    with no permissions at all: the browser never runs its scripts, while CSS
+    (and so the ``:hover`` flicker) still applies. A sandbox rather than a
+    sanitizer, because the browser enforces it and there is no parser of ours
+    to get wrong. A Content-Security-Policy on this document would not do:
+    Streamlit appends its own size-measuring ``<script>`` after the content,
+    and that policy would block it too.
+
+    The inner frame takes its height from the SVG's ``viewBox`` aspect ratio,
+    so the outer document has a real height for Streamlit to measure.
+    """
+    inner = _SVG_FIGURE_STYLE + svg
+    m = _VIEWBOX.search(svg)
+    ratio = ""
+    if m:
+        try:
+            w, h = float(m.group(1)), float(m.group(2))
+            if w > 0 and h > 0:
+                ratio = f"aspect-ratio:{w:g}/{h:g};"
+        except ValueError:
+            pass
+    sizing = ratio or "height:480px;"
+    return (
+        "<style>body{margin:0}iframe{display:block;border:0;width:100%;"
+        f"{sizing}}}</style>"
+        f'<iframe sandbox="" srcdoc="{html.escape(inner, quote=True)}"></iframe>'
+    )
+
 
 def _show_figure(path: Path, label: str) -> None:
     """Render one figure the way its own stylesheet demands.
@@ -77,7 +121,7 @@ def _show_figure(path: Path, label: str) -> None:
     if path.suffix.lower() == ".svg":
         svg = path.read_text(encoding="utf-8", errors="replace")
         if ":hover" in svg:
-            st.iframe(_SVG_FIGURE_STYLE + svg)
+            st.iframe(_figure_document(svg))
             if label:
                 st.caption(label)
             return
@@ -1144,7 +1188,9 @@ def render_overview() -> None:
 
     state, sentence = scope.motion_status
     if sentence and state != "complete":
-        st.info(sentence)
+        # The sentence is written for the HTML report (<code> tags, escaped
+        # names); st.info renders Markdown and printed the tags literally.
+        st.info(html.unescape(sentence.replace("<code>", "`").replace("</code>", "`")))
 
     st.header("Runs")
     st.caption(

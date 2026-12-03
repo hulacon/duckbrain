@@ -232,6 +232,30 @@ class TestEvidenceViewer:
             "form that cannot animate"
         )
 
+    def test_a_hover_gated_figure_cannot_run_its_own_scripts(self):
+        """The SVG comes from a tree others may write, and st.iframe grants
+        allow-scripts + allow-same-origin. Its markup must reach the browser
+        only inside a frame sandboxed with no permissions."""
+        from html.parser import HTMLParser
+
+        hostile = (
+            '<svg viewBox="0 0 800 200" onload="parent.document.title=1">'
+            "<style>svg:hover{x:1}</style><script>parent.document.title=2</script></svg>"
+        )
+        tags: list[tuple[str, dict[str, str | None]]] = []
+
+        class Outer(HTMLParser):
+            def handle_starttag(self, tag, attrs):
+                tags.append((tag, dict(attrs)))
+
+        doc = qc_panels._figure_document(hostile)
+        Outer().feed(doc)
+        assert [t for t, _ in tags] == ["style", "iframe"]  # no svg, no script out here
+        frame = tags[1][1]
+        assert frame["sandbox"] == ""  # no allow-scripts, no allow-same-origin
+        assert frame["srcdoc"] is not None and hostile in frame["srcdoc"]
+        assert "aspect-ratio:800/200" in doc  # height from the viewBox
+
     def test_a_static_figure_stays_a_self_contained_image(self, fmriprep):
         """A figure with no hover gate keeps the data-URI ``<img>`` path.
 

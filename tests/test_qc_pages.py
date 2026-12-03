@@ -529,6 +529,14 @@ class TestTooFewRunsToFlag:
         assert any("too few to flag" in i.value for i in at.info)
         assert list(at.dataframe[0].value["Flags"]) == [0, 0, 0, 0]
 
+    def test_the_motion_source_note_is_markdown_not_html(self, project):
+        """describe_motion_source writes for the HTML report; on the page its
+        <code> tags printed literally."""
+        _write_bold_cohort(project / "derivatives", 4)
+        at = _run(OVERVIEW)
+        (note,) = [i.value for i in at.info if "has not run" in i.value]
+        assert "<code>" not in note and "`fmriprep`" in note
+
     def test_a_cohort_at_the_floor_still_flags_an_outlier(self, project):
         _write_bold_cohort(project / "derivatives", 10, outlier_tsnr=400.0)
         at = _run(OVERVIEW)
