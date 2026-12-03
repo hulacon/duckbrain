@@ -221,6 +221,23 @@ def unit_work_dir(config: Config, step: str, subject: str = "", session: str = "
     return f"{base}/duckbrain-{_scratch_owner()}-{project_key(config)}/{step}_{unit}"
 
 
+def _canonical_dir(path: str) -> str:
+    """*path* with symlinks resolved and trailing slashes dropped; ``""`` stays ``""``.
+
+    One project reached by two spellings must key the same. On Talapas
+    ``/projects`` is a symlink to ``/gpfs/projects`` and both are in use (the
+    OnDemand form defaults to one, the docs to the other). Hashed as typed, the
+    two spellings gave two keys, so two people on one project could not see each
+    other's jobs, and the duplicate-launch guard let both launch the same unit.
+    """
+    if not path:
+        return ""
+    try:
+        return str(Path(path).resolve())
+    except (OSError, RuntimeError):
+        return os.path.normpath(path)
+
+
 def project_key(config: Config) -> str:
     """A short, stable name for the project: ``<basename>-<8 hex digits>``.
 
@@ -233,7 +250,7 @@ def project_key(config: Config) -> str:
     among other projects': node-local scratch (:func:`unit_work_dir`) and the
     tag on every job it submits (:func:`project_job_comment`).
     """
-    project_dir = str(config.get("paths", {}).get("bids_dir") or "")
+    project_dir = _canonical_dir(str(config.get("paths", {}).get("bids_dir") or ""))
     slug = _SCRATCH_UNSAFE.sub("-", Path(project_dir).name)[:32].strip("-.") or "project"
     digest = hashlib.blake2b(project_dir.encode("utf-8"), digest_size=4).hexdigest()
     return f"{slug}-{digest}"

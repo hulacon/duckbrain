@@ -1526,19 +1526,22 @@ def _base_job_id(job_id: str) -> str:
 def belongs_to_project(job: JobInfo, tag: str, ledger_ids: set[str], me: str) -> bool:
     """Whether *job* is one of this project's, whoever submitted it.
 
-    A tagged job (any ``duckbrain:`` comment) belongs exactly when its tag is
-    this project's: that is what keeps another project's identically named
-    ``fmriprep_04_01`` off this board. Untagged jobs predate the tag. They
-    belong if this project's submission log recorded their id, or if they are
-    the viewer's own, which is what the board showed before it could see
-    anyone else's, so nothing it used to show disappears.
+    A tagged job (any ``duckbrain:`` comment) belongs when its tag is this
+    project's, or when this project's submission log recorded its id: that is
+    what keeps another project's identically named ``fmriprep_04_01`` off this
+    board. The log matters for a tag computed from another spelling of the same
+    project directory, as every tag was before ``project_key`` resolved
+    symlinks. Untagged jobs predate the tag. They belong if this project's
+    submission log recorded their id, or if they are the viewer's own, which is
+    what the board showed before it could see anyone else's, so nothing it used
+    to show disappears.
     """
     from ..config import JOB_COMMENT_PREFIX
 
-    if job.comment.startswith(JOB_COMMENT_PREFIX):
-        return job.comment == tag
     if _base_job_id(job.job_id) in ledger_ids:
         return True
+    if job.comment.startswith(JOB_COMMENT_PREFIX):
+        return job.comment == tag
     return not job.user or job.user == me
 
 

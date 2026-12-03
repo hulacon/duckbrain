@@ -53,6 +53,31 @@ def test_project_key_is_stable_and_tells_projects_apart(tmp_path):
     assert project_key(a).startswith("study-")
 
 
+@pytest.mark.parametrize("spelling", ["symlink", "trailing_slash", "dot_segment"])
+def test_one_project_dir_spelled_two_ways_keys_the_same(tmp_path, spelling):
+    """On Talapas /projects is a symlink to /gpfs/projects, and both spellings
+    are in use. Hashed as typed, two people on one project got two keys: neither
+    saw the other's jobs, and both could launch the same unit."""
+    real = tmp_path / "gpfs" / "study"
+    real.mkdir(parents=True)
+    if spelling == "symlink":
+        (tmp_path / "projects").symlink_to(tmp_path / "gpfs")
+        other = f"{tmp_path}/projects/study"
+    elif spelling == "trailing_slash":
+        other = f"{real}/"
+    else:
+        other = f"{tmp_path}/gpfs/./study"
+    cfg = _config(real)
+    cfg2 = _config(real)
+    cfg2["paths"]["bids_dir"] = other
+    assert project_key(cfg2) == project_key(cfg)
+    assert project_job_comment(cfg2) == project_job_comment(cfg)
+
+
+def test_a_project_with_no_dir_keys_without_resolving_the_cwd():
+    assert project_key({"paths": {"bids_dir": ""}}) == project_key({})
+
+
 def test_scratch_still_uses_the_same_qualifier(tmp_path):
     """Refactored out of unit_work_dir; a changed qualifier would orphan caches."""
     cfg = _config(tmp_path / "study")
@@ -125,6 +150,9 @@ def test_belongs_to_project():
     assert not belongs_to_project(_job("5", "n", "alice"), tag, set(), "me")
     # A non-duckbrain comment is not a tag: judged as untagged.
     assert belongs_to_project(_job("6", "n", "me", "my note"), tag, set(), "me")
+    # A job tagged under another spelling of this project's dir (every tag made
+    # before the key resolved symlinks) is still this project's if the log has it.
+    assert belongs_to_project(_job("7_1", "n", "alice", "duckbrain:study-99"), tag, {"7"}, "me")
 
 
 _COLS = ["subject", "session", "ingested", "converted", "fmriprep", "mriqc"]
