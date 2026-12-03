@@ -254,3 +254,25 @@ def test_non_dicom_files_are_skipped_not_failed(tmp_path):
     assert result.sorted_files == 1
     assert result.skipped_files == 1
     assert result.failed_files == 0
+
+
+def test_an_empty_series_number_sorts_as_zero(tmp_path):
+    """An empty (0020,0011) reads as "" and the :02d format raised TypeError
+    outside any guard, stopping the sort (audit 261202 F-28)."""
+    src = tmp_path / "in"
+    _write_dicom(src / "a.dcm", series_num="")
+    out = tmp_path / "out"
+    result = sort_dicoms(src, out, copy=True)
+    assert result.sorted_files == 1
+    assert list(out.glob("*/Series_00_mprage/a.dcm"))
+
+
+def test_a_move_leaves_the_input_directory_in_place(tmp_path):
+    """os.renames pruned every directory it emptied, input_dir and its empty
+    parents included."""
+    src = tmp_path / "incoming" / "scanner"
+    _write_dicom(src / "a.dcm")
+    out = tmp_path / "out"
+    result = sort_dicoms(src, out, copy=False)
+    assert result.sorted_files == 1
+    assert src.is_dir() and not any(src.iterdir())

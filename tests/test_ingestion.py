@@ -825,3 +825,39 @@ def test_imported_labels_reads_the_import_badges():
         "d": ImportStatus("new"),
     }
     assert imported_labels(status) == {"a": ("03", "02"), "b": ("04", "")}
+
+
+def _first(mock_dcm_source):
+    sessions = discover_sessions(mock_dcm_source)
+    return sessions[0], BidsMapping(sessions[0].folder_name, "03", "05")
+
+
+def test_a_link_whose_source_moved_is_a_collision_not_a_crash(
+    mock_dcm_source, mock_sourcedata, tmp_path
+):
+    """A dangling link does not `exists()`, so ingest went on to os.symlink and
+    failed with a bare FileExistsError (audit 261202 F-28)."""
+    from duckbrain.core.ingestion import IngestCollision
+
+    session, mapping = _first(mock_dcm_source)
+    target = mock_sourcedata / "sub-03" / "ses-05" / "dicom"
+    target.parent.mkdir(parents=True)
+    target.symlink_to(tmp_path / "moved_away")
+    with pytest.raises(IngestCollision):
+        ingest_session(session, mapping, mock_sourcedata)
+
+
+def test_a_read_only_source_copies_and_is_marked(mock_dcm_source, mock_sourcedata):
+    """LCNI exports are 0555. copytree kept that, the marker could not be
+    written, and an unmarked copy stayed on disk."""
+    session, mapping = _first(mock_dcm_source)
+    for d in [session.path, *Path(session.path).iterdir()]:
+        d.chmod(0o555)
+    try:
+        target = ingest_session(session, mapping, mock_sourcedata, method="copy")
+        assert (target / ".duckbrain-source").is_file()
+        assert ingest_session(session, mapping, mock_sourcedata, method="copy") == target
+        assert [p.name for p in target.parent.iterdir()] == ["dicom"]  # no staging left
+    finally:
+        for d in [session.path, *Path(session.path).iterdir()]:
+            d.chmod(0o755)

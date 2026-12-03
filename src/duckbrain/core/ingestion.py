@@ -499,7 +499,9 @@ def ingest_session(
             f"outside {sourcedata_dir}."
         )
 
-    if target.exists():
+    # is_symlink too: a link whose source folder has since moved does not
+    # `exists()`, and os.symlink then failed on it with a bare FileExistsError.
+    if target.exists() or target.is_symlink():
         # Ingestion is idempotent, and re-ingesting the same folder is a genuine
         # no-op. But an existing target pointing at a *different* source is the
         # duplicate-label collision `_flag_duplicate_labels` warns about, and
@@ -528,9 +530,21 @@ def ingest_session(
     elif method == "copy":
         import shutil
 
-        shutil.copytree(session.path, target)
-        # The copy's only record of where it came from; see `_same_source`.
-        (target / _SOURCE_MARKER).write_text(f"{Path(session.path).resolve()}\n")
+        # Copied beside the target and renamed in once marked, so a failure
+        # leaves no unmarked copy that a re-ingest would then accept silently.
+        # copytree keeps the source's modes, and LCNI exports are read-only
+        # (0555): the marker could not be written into the copy, which was left
+        # on disk unrecorded. The copy's own top directory is made owner-writable.
+        staging = target.with_name(f".{target.name}.ingesting-{os.getpid()}")
+        try:
+            shutil.copytree(session.path, staging)
+            staging.chmod(staging.stat().st_mode | 0o700)
+            # The copy's only record of where it came from; see `_same_source`.
+            (staging / _SOURCE_MARKER).write_text(f"{Path(session.path).resolve()}\n")
+            staging.rename(target)
+        except BaseException:
+            shutil.rmtree(staging, ignore_errors=True)
+            raise
     else:
         raise ValueError(f"Unknown ingestion method: {method}")
 

@@ -133,7 +133,12 @@ def sort_dicoms(
             patient_name = str(getattr(ds, "PatientName", "Unknown"))
             date = getattr(ds, "StudyDate", "00000000")
             time = getattr(ds, "StudyTime", "000000").split(".")[0]
-            series_num = getattr(ds, "SeriesNumber", 0)
+            # An empty (0020,0011) reads as "" or None, and the :02d below
+            # raised TypeError outside any guard, stopping the whole sort.
+            try:
+                series_num = int(getattr(ds, "SeriesNumber", 0) or 0)
+            except (TypeError, ValueError):
+                series_num = 0
             series_desc = getattr(ds, "SeriesDescription", "unknown")
             study_desc = getattr(ds, "StudyDescription", "")
         except Exception as e:
@@ -180,12 +185,15 @@ def sort_dicoms(
             continue
 
         dest.parent.mkdir(parents=True, exist_ok=True)
-        if copy:
-            import shutil
+        import shutil
 
+        if copy:
             shutil.copy2(filepath, dest)
         else:
-            os.renames(filepath, dest)
+            # shutil.move, not os.renames: renames prunes every source directory
+            # it empties, up through input_dir and its parents, and it cannot
+            # cross filesystems at all (EXDEV), where move copies then unlinks.
+            shutil.move(filepath, dest)
         result.sorted_files += 1
 
     return result
