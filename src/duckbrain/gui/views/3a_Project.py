@@ -32,8 +32,9 @@ st.caption(
 # ---- Load config ----
 try:
     from duckbrain.config import load_config
+    from duckbrain.gui.components import session_project
 
-    config = load_config()
+    config = load_config(project_dir=session_project() or None)
 except FileNotFoundError:
     st.error("Configuration not found. Please complete **Project Setup** first.")
     st.stop()
@@ -328,7 +329,7 @@ def _expectations_section() -> None:
             )
 
         c_save, c_clear = st.columns(2)
-        project_dir = resolve_project_dir() or bids_dir
+        project_dir = resolve_project_dir(session_project() or None) or bids_dir
         with c_save:
             if st.button(
                 ":material/star: Freeze this as the study's expectation",

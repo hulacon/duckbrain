@@ -150,7 +150,10 @@ def test_switcher_offers_other_recents_and_switches(user_cfg, tmp_path, monkeypa
 
     at.button(key=f"_recent_{other}").click().run()
     assert not at.exception
-    assert os.environ["DUCKBRAIN_PROJECT_DIR"] == str(other)
+    assert at.session_state["project_dir"] == str(other)
+    # The switch is this session's, not the process's: another tab served by
+    # the same Streamlit process still starts on the launch project.
+    assert os.environ["DUCKBRAIN_PROJECT_DIR"] == str(active)
 
 
 def test_the_bar_shows_which_version_is_running(user_cfg):
@@ -266,3 +269,27 @@ def test_show_error_keeps_the_last_error_for_the_report():
     err = at.session_state[LAST_ERROR_KEY]
     assert err["message"] == "Launch failed: boom"
     assert "ValueError: boom" in err["trace"]
+
+
+# ---- audit 261202 F-55 ----
+
+
+def test_a_switch_in_one_tab_does_not_move_another_tab(user_cfg, tmp_path, monkeypatch):
+    """Every tab is served by one Streamlit process, and the switch wrote
+    os.environ[DUCKBRAIN_PROJECT_DIR], which every tab's pages loaded from."""
+    first, second = tmp_path / "first", tmp_path / "second"
+    for p in (first, second):
+        scaffold_project(str(p))
+    remember_project(str(second))
+    remember_project(str(first))
+    monkeypatch.setenv("DUCKBRAIN_PROJECT_DIR", str(first))
+
+    tab_a = AppTest.from_file(APP, default_timeout=60).run()
+    tab_a.button(key=f"_recent_{second}").click().run()
+    assert not tab_a.exception
+
+    tab_b = AppTest.from_file(APP, default_timeout=60).run()
+    assert not tab_b.exception
+    captions = [c.value for c in tab_b.caption]
+    assert any(f"`{first}`" in c for c in captions)
+    assert not any(f"`{second}`" in c for c in captions)

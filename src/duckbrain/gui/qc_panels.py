@@ -37,7 +37,13 @@ import streamlit as st
 from duckbrain.core import qc, qc_domains, qc_dwi, qc_evidence, qc_guidance, qc_report
 from duckbrain.core.qc_domains import ReviewDomain
 from duckbrain.gui import report_route
-from duckbrain.gui.components import _media_url_prefix, flush_toasts, queue_toast, require_project
+from duckbrain.gui.components import (
+    _media_url_prefix,
+    flush_toasts,
+    queue_toast,
+    require_project,
+    session_project,
+)
 
 if TYPE_CHECKING:
     from ..config import Config
@@ -425,7 +431,7 @@ def scope_bar(config: Config, *, with_run: bool = True) -> Scope | None:
     decisions_read_dirs = qc.decision_search_dirs(config)
     fmriprep_dir = qc_report.resolve_fmriprep_dir(config)
     decisions_dir = qc.decisions_dir(config)
-    settings = qc.qc_settings()
+    settings = qc.qc_settings(session_project() or None)
 
     cols = st.columns([1, 2, 1] if with_run else [1, 3])
     with cols[0]:
@@ -604,7 +610,7 @@ def load_config_or_stop() -> Config:
     from duckbrain.config import load_config
 
     try:
-        config = load_config()
+        config = load_config(project_dir=session_project() or None)
     except FileNotFoundError:
         st.error("Configuration not found. Please complete **Project Setup** first.")
         st.stop()

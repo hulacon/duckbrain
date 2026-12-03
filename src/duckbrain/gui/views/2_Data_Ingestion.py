@@ -12,8 +12,9 @@ st.markdown("Import DICOM sessions from the LCNI export directory into your BIDS
 # ---- Load config ----
 try:
     from duckbrain.config import load_config
+    from duckbrain.gui.components import session_project
 
-    config = load_config()
+    config = load_config(project_dir=session_project() or None)
 except FileNotFoundError:
     st.error("Configuration not found. Please complete **Project Setup** first.")
     st.stop()

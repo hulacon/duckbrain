@@ -373,3 +373,31 @@ def test_show_error_surfaces_a_traceback_for_an_unexpected_exception():
     assert "duckbrain " in body
     assert "ValueError: boom" in body
     assert "Traceback" in body
+
+
+# ---- audit 261202 F-55 ----
+
+
+def test_a_selection_under_a_parent_you_cannot_enter_is_a_caption(tmp_path):
+    """Path.is_dir raises PermissionError there (Python 3.11), not False."""
+    locked = tmp_path / "locked"
+    (locked / "inside").mkdir(parents=True)
+    locked.chmod(0o000)
+    try:
+        at = AppTest.from_function(_picker_app, kwargs={"default": str(locked / "inside")})
+        at.run()
+    finally:
+        locked.chmod(0o755)
+    assert not at.exception
+    assert any("no permission" in c.value for c in at.caption)
+
+
+def test_a_report_with_more_than_ten_thousand_figure_references_renders(tmp_path):
+    path = _mriqc_report(tmp_path)
+    path.write_text(
+        "<html><body>" + '<img src="./figures/carpet.svg"/>' * 10_001 + "</body></html>"
+    )
+    at = AppTest.from_function(_embed_app, kwargs={"report_path": str(path)}, default_timeout=120)
+    at.run()
+    assert not at.exception
+    assert at.markdown[0].value == "complete=True"

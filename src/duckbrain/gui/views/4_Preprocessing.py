@@ -15,8 +15,9 @@ try:
     from duckbrain.config import MEM_HEADROOM_GB, get_slurm_resources, load_config
     from duckbrain.core.pipeline import DEFAULT_OUTPUT_SPACES
     from duckbrain.gui import preproc_panels
+    from duckbrain.gui.components import session_project
 
-    config = load_config()
+    config = load_config(project_dir=session_project() or None)
 except FileNotFoundError:
     st.error("Configuration not found. Please complete **Project Setup** first.")
     st.stop()

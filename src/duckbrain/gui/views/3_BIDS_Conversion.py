@@ -21,8 +21,9 @@ st.markdown("Inspect DICOMs, generate dcm2bids config, and convert to BIDS forma
 # ---- Load config ----
 try:
     from duckbrain.config import load_config
+    from duckbrain.gui.components import session_project
 
-    config = load_config()
+    config = load_config(project_dir=session_project() or None)
 except FileNotFoundError:
     st.error("Configuration not found. Please complete **Project Setup** first.")
     st.stop()
@@ -1250,7 +1251,7 @@ if _nd_twins:
     ):
         from duckbrain.config import resolve_project_dir, save_project_config
 
-        project_dir = resolve_project_dir() or paths.get("bids_dir", "")
+        project_dir = resolve_project_dir(session_project() or None) or paths.get("bids_dir", "")
         if not project_dir:
             st.error("No project directory resolved — can't save the default.")
         else:
@@ -1312,7 +1313,7 @@ with _save_type_col:
     ):
         from duckbrain.config import resolve_project_dir, save_project_series_types
 
-        project_dir = resolve_project_dir() or paths.get("bids_dir", "")
+        project_dir = resolve_project_dir(session_project() or None) or paths.get("bids_dir", "")
         if not project_dir:
             st.error("No project directory resolved — can't save the default.")
         else:
@@ -1334,7 +1335,7 @@ with _save_task_col:
     ):
         from duckbrain.config import resolve_project_dir, save_project_task_map
 
-        project_dir = resolve_project_dir() or paths.get("bids_dir", "")
+        project_dir = resolve_project_dir(session_project() or None) or paths.get("bids_dir", "")
         if not project_dir:
             st.error("No project directory resolved — can't save the default.")
         else:
@@ -1354,7 +1355,7 @@ with _save_fmap_col:
     ):
         from duckbrain.config import resolve_project_dir, save_project_fmap_map
 
-        project_dir = resolve_project_dir() or paths.get("bids_dir", "")
+        project_dir = resolve_project_dir(session_project() or None) or paths.get("bids_dir", "")
         if not project_dir:
             st.error("No project directory resolved — can't save the default.")
         else:
@@ -1385,7 +1386,7 @@ with _save_skip_col:
     ):
         from duckbrain.config import resolve_project_dir, save_project_series_skip
 
-        project_dir = resolve_project_dir() or paths.get("bids_dir", "")
+        project_dir = resolve_project_dir(session_project() or None) or paths.get("bids_dir", "")
         if not project_dir:
             st.error("No project directory resolved — can't save the default.")
         else:

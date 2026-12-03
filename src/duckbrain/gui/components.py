@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import os
 import traceback
 from collections.abc import Iterable
@@ -66,6 +67,20 @@ LAST_ERROR_KEY = "_duckbrain_last_error"
 _SESSION_KEYS = frozenset({"project_dir", _TOAST_QUEUE, PAGE_KEY, LAST_ERROR_KEY, "_report_text"})
 
 
+def session_project() -> str:
+    """This browser session's project: the one it opened, else the one named at launch.
+
+    Read from session state, which is per session. ``$DUCKBRAIN_PROJECT_DIR``
+    is only the launch-time default (the OnDemand form, a test) and the GUI
+    never writes it: it is process-wide, and Streamlit serves every tab from one
+    process, so a switch in one tab used to change the project another tab's
+    pages loaded their config from.
+    """
+    from duckbrain.config import PROJECT_ENV
+
+    return st.session_state.get("project_dir") or os.environ.get(PROJECT_ENV, "")
+
+
 def enter_project(project_dir: str) -> None:
     """Make *project_dir* this session's project, leaving the last one's page state behind.
 
@@ -76,15 +91,14 @@ def enter_project(project_dir: str) -> None:
     Clearing on a real switch is the whole fix; reopening the same project
     (by another spelling of its path, too) keeps everything.
     """
-    from duckbrain.config import PROJECT_ENV, remember_project
+    from duckbrain.config import remember_project
 
-    previous = st.session_state.get("project_dir") or os.environ.get(PROJECT_ENV, "")
+    previous = session_project()
     if previous and os.path.realpath(previous) != os.path.realpath(project_dir):
         for key in list(st.session_state.keys()):
             if key not in _SESSION_KEYS:
                 del st.session_state[key]
     st.session_state["project_dir"] = project_dir
-    os.environ[PROJECT_ENV] = project_dir
     remember_project(project_dir)
 
 
@@ -407,9 +421,14 @@ def directory_picker(
     # Declared, not coerced: every write to this key above is a string, and the
     # annotation is where that says so. `st.session_state` hands back `Any`.
     sel: str = st.session_state[sel_key]
+    try:
+        is_dir = bool(sel) and Path(sel).is_dir()
+    except OSError:  # a parent you cannot enter: is_dir raises, not False
+        st.caption(f":material/warning: cannot check `{sel}`: no permission on a parent folder")
+        return sel
     if not sel:
         st.caption("No folder selected.")
-    elif Path(sel).is_dir():
+    elif is_dir:
         st.caption(f"✓ Selected: `{sel}`")
     elif must_exist:
         st.caption(f":material/warning: does not exist: `{sel}`")
@@ -597,7 +616,7 @@ def embed_tool_report(report_path: Path, *, height: int = 1200) -> bool:
         st.error(f"Could not read `{report_path}` — {exc}")
         return False
 
-    counter = iter(range(10_000))
+    counter = itertools.count()
     html, unresolved = rewrite_asset_links(
         raw,
         report_path.parent,

@@ -19,7 +19,6 @@ The pages keep their own ``st.set_page_config`` calls. Redundant here, but it is
 what lets each page still be run — and AppTest-driven — standalone.
 """
 
-import os
 from pathlib import Path
 
 import streamlit as st
@@ -29,7 +28,7 @@ from streamlit.navigation.page import StreamlitPage
 # no parent package and ``from ..config`` raises ImportError. The previous version
 # hid exactly that behind a bare ``except Exception``, which is why the sidebar's
 # project indicator always read "Config not found" under `streamlit run`.
-from duckbrain.config import PROJECT_ENV, load_config, recent_projects
+from duckbrain.config import load_config, recent_projects
 from duckbrain.core.bids_metadata import duckbrain_version
 from duckbrain.core.updates import update_available
 from duckbrain.gui.components import LAST_ERROR_KEY, PAGE_KEY, enter_project
@@ -99,7 +98,9 @@ def _page(filename: str, title: str, default: bool = False) -> StreamlitPage:
 
 def active_project() -> str:
     """The project this session is pointed at, session state winning over env."""
-    return st.session_state.get("project_dir") or os.environ.get(PROJECT_ENV, "")
+    from duckbrain.gui.components import session_project
+
+    return session_project()
 
 
 def activate_project(project_dir: str) -> None:
@@ -199,11 +200,9 @@ def _project_bar(page: str = "") -> None:
 
     Rendered *before* ``nav.run()`` for two reasons: it appears above whichever
     page is showing (replacing the sidebar indicator that top nav displaced), and
-    it re-exports ``PROJECT_ENV`` before the page body reads it.
+    it settles the active project before the page body reads it.
     """
     active = active_project()
-    if active:
-        os.environ[PROJECT_ENV] = active
     st.session_state[PAGE_KEY] = page
 
     others = [p for p in recent_projects() if p != active]

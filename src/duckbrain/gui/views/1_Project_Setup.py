@@ -6,7 +6,6 @@ derived from it, project-specific settings live inside the project
 licenses, container versions) live in the user config (~/.config/duckbrain/).
 """
 
-import os
 from pathlib import Path
 from typing import Any
 
@@ -14,7 +13,6 @@ import streamlit as st
 
 from duckbrain.config import (
     _SHARED_PATH_KEYS,
-    PROJECT_ENV,
     _load_toml,
     forget_project,
     load_config,
@@ -25,7 +23,13 @@ from duckbrain.config import (
     scaffold_project,
     user_config_path,
 )
-from duckbrain.gui.components import directory_picker, enter_project, flush_toasts, queue_toast
+from duckbrain.gui.components import (
+    directory_picker,
+    enter_project,
+    flush_toasts,
+    queue_toast,
+    session_project,
+)
 from duckbrain.slurm.monitor import known_partitions
 
 st.set_page_config(page_title="Project Setup — duckbrain", layout="wide")
@@ -94,7 +98,7 @@ st.markdown(
     "`sourcedata/`, `derivatives/`, and `code/` are created and used under it."
 )
 
-current_project = st.session_state.get("project_dir") or os.environ.get(PROJECT_ENV, "")
+current_project = session_project()
 
 
 def _open_project(path: str) -> bool:
@@ -192,7 +196,6 @@ if not active_project:
     st.info("Open or create a project above to configure it.")
     st.stop()
 
-os.environ[PROJECT_ENV] = active_project
 config = load_config(project_dir=active_project)
 paths = config.get("paths", {})
 
