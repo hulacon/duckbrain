@@ -674,7 +674,12 @@ def _build_qsiprep(
     # of core.qsiprep as QsiprepConfigError and are re-raised here as the
     # user-facing PipelineError every launcher already renders.
     try:
-        resolution = params.get("output_resolution") or output_resolution(config)
+        # An explicit override is used even when falsy: `or` turned a launch's
+        # 0 into the config value, so the bad value was never seen, let alone
+        # refused.
+        resolution = params.get("output_resolution")
+        if resolution in (None, ""):
+            resolution = output_resolution(config)
         if resolution in (None, ""):
             raise PipelineError(
                 "[qsiprep] output_resolution is not set. It is the isotropic voxel size "

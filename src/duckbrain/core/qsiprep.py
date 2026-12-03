@@ -37,6 +37,7 @@ silently-degrading option is worse than one that fails):
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -180,12 +181,21 @@ def parse_output_resolution(value: object) -> float:
     with the same sentence naming the key, or one of them fails with a bare
     ``could not convert string to float: 'two'`` instead.
     """
+    # A bool is a number to float() (true -> 1.0), and 0, negatives, nan and
+    # inf all convert. Each used to pass here and fail only inside the job,
+    # after its queue wait.
+    problem = (
+        f"[qsiprep] output_resolution must be a number of millimetres above zero, not {value!r}."
+    )
+    if isinstance(value, bool):
+        raise QsiprepConfigError(problem)
     try:
-        return float(value)  # type: ignore[arg-type]
+        mm = float(value)  # type: ignore[arg-type]
     except (TypeError, ValueError) as exc:
-        raise QsiprepConfigError(
-            f"[qsiprep] output_resolution must be a number of millimetres, not {value!r}."
-        ) from exc
+        raise QsiprepConfigError(problem) from exc
+    if not math.isfinite(mm) or mm <= 0:
+        raise QsiprepConfigError(problem)
+    return mm
 
 
 def _patches_dir() -> Path:

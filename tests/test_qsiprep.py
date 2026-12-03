@@ -617,3 +617,21 @@ def test_a_declared_label_with_no_matching_t1w_is_refused(tmp_path):
     _touch(tmp_path / "sub-01" / "ses-01" / "anat" / "sub-01_ses-01_T1w.nii.gz")
     with pytest.raises(PipelineError, match="no rec-robustfov T1w"):
         _export(config)
+
+
+# ---- audit 261202 F-43 ------------------------------------------------------
+
+
+@pytest.mark.parametrize("value", [True, False, 0, -2.0, "nan", "inf", "-inf"])
+def test_a_resolution_that_converts_but_is_not_a_voxel_size_is_refused(value):
+    """float() takes all of these (true -> 1.0); each used to pass the check
+    and fail only inside the job, after its queue wait."""
+    with pytest.raises(QsiprepConfigError, match="must be a number of millimetres"):
+        output_resolution({"qsiprep": {"output_resolution": value}})
+
+
+def test_an_explicit_zero_at_launch_is_refused_not_replaced(tmp_path):
+    """`params.get(...) or config` turned a launch's 0 into the config's value,
+    so the bad override was never seen."""
+    with pytest.raises(PipelineError, match="must be a number of millimetres"):
+        _export(_project(tmp_path, resolution=1.7), output_resolution=0)
