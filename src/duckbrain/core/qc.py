@@ -480,6 +480,12 @@ def save_decision(
         human may make. Refusing is the point: a decision recorded without an
         attributable author is indistinguishable later from one nobody made.
     """
+    # An empty domain would take the domain vocabulary here and then read as no
+    # domain on load (it is falsy), promoting a domain note to the run's
+    # verdict. A domain is a name or it is absent.
+    if domain is not None and not domain.strip():
+        raise ValueError("domain must name a review domain, or be omitted for a run verdict.")
+
     # Which vocabulary applies, and — as importantly — which one must be refused.
     # Rejecting the *other* vocabulary in each direction is what makes the two
     # kinds of entry impossible to confuse once they share a file.
@@ -688,7 +694,10 @@ def load_decisions(
 
     decisions: dict[str, DecisionRecord] = {}
     for run_key, history in merged.items():
-        verdicts = [e for e in history if not e.get("domain")]
+        # A verdict is an entry with no domain key. One written with an empty
+        # domain (before save_decision refused it) is a domain note, not the
+        # run's verdict.
+        verdicts = [e for e in history if e.get("domain") is None]
         latest = verdicts[-1] if verdicts else {}
         decisions[run_key] = {
             "latest": latest,

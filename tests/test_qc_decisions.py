@@ -529,3 +529,21 @@ class TestOutputMovedUnderDuckbrain:
         """The one-root call is the common case and must not need a list."""
         qc.save_decision(tmp_path, KEY, "keep", reviewer="ben")
         assert qc.load_decisions(tmp_path)[KEY]["latest"]["decision"] == "keep"
+
+
+# ---- audit 261202 F-50.1 ----
+
+
+def test_an_empty_domain_is_refused(tmp_path):
+    """It took the domain vocabulary on save and read as no domain on load."""
+    with pytest.raises(ValueError, match="domain"):
+        qc.save_decision(tmp_path, KEY, "concerns", reviewer="ben", domain="")
+
+
+def test_an_empty_domain_entry_on_disk_is_not_the_run_verdict(tmp_path):
+    qc.save_decision(tmp_path, KEY, "keep", reviewer="ben")
+    path = tmp_path / f"{KEY}_decision.json"
+    data = json.loads(path.read_text())
+    data["decisions"].append({"decision": "concerns", "reviewer": "ben", "domain": ""})
+    path.write_text(json.dumps(data))
+    assert qc.load_decisions(tmp_path)[KEY]["latest"]["decision"] == "keep"
