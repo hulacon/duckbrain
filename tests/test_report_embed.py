@@ -140,7 +140,9 @@ class TestRewriteAssetLinks:
             lambda p: f"/media/{p.name}",
         )
         assert not unresolved
-        assert "/media/a b&c.svg" in html
+        # Escaped in the attribute (audit F-50.6), which the browser reads back
+        # as /media/a b&c.svg.
+        assert 'src="/media/a b&amp;c.svg"' in html
 
     def test_local_figures_are_repointed(self, report):
         html, unresolved = rewrite_asset_links(
@@ -377,3 +379,45 @@ def test_a_report_without_the_widget_is_untouched():
 
     html = "<html><head></head><body><img src='x.svg'/></body></html>"
     assert hide_rating_widget(html) == html
+
+
+# ---- audit 261202 F-50.6 ----
+
+
+def _figure(report, name="fig.svg"):
+    figures = report.parent / "sub-010" / "figures"
+    (figures / name).write_text("<svg/>")
+    return f"./sub-010/figures/{name}"
+
+
+def _serve(p):
+    return f"/media/{p.name}"
+
+
+def test_a_single_quoted_attribute_is_served(report):
+    html, unresolved = rewrite_asset_links(f"<img src='{_figure(report)}'>", report.parent, _serve)
+    assert not unresolved
+    assert 'src="/media/fig.svg"' in html
+
+
+def test_javascript_strings_are_not_attributes(report):
+    page = '<script>img.src = "not-a-file.png"; var data = "x";</script>'
+    html, unresolved = rewrite_asset_links(page, report.parent, _serve)
+    assert html == page
+    assert unresolved == []
+
+
+def test_an_upper_case_scheme_is_remote():
+    assert not is_local_asset("HTTPS://cdn.example.org/x.js")
+
+
+def test_the_fragment_and_query_are_kept(report):
+    html, _ = rewrite_asset_links(f'<use href="{_figure(report)}?v=2#icon">', report.parent, _serve)
+    assert 'href="/media/fig.svg?v=2#icon"' in html
+
+
+def test_the_served_url_is_escaped(report):
+    html, _ = rewrite_asset_links(
+        f'<img src="{_figure(report)}">', report.parent, lambda p: '/m?a=1&b="2"'
+    )
+    assert 'src="/m?a=1&amp;b=&quot;2&quot;"' in html

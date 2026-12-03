@@ -66,7 +66,31 @@ from urllib.parse import unquote
 #:
 #: ``\b…\s*=`` cannot match ``data-bs-toggle=`` or ``data-cites=`` (a hyphen is
 #: not an ``=``), which is what keeps Bootstrap's attributes out of it.
-_ASSET_REF = re.compile(r'\b(?P<attr>src|href|data)\s*=\s*"(?P<url>[^"]*)"')
+#:
+#: Either quote: HTML allows single-quoted attributes, and one written that way
+#: was neither served nor reported.
+_ASSET_REF = re.compile(r"""\b(?P<attr>src|href|data)\s*=\s*(?:"(?P<dq>[^"]*)"|'(?P<sq>[^']*)')""")
+
+#: Script bodies, whose ``img.src = "…"`` or ``var data = "…"`` look like
+#: attributes to _ASSET_REF but are JavaScript. Rewritten, a string literal
+#: changed; unresolved, it reported a figure missing that was never one.
+_SCRIPT = re.compile(r"<script\b[^>]*>.*?</script\s*>", re.IGNORECASE | re.DOTALL)
+
+
+def _asset_refs(html: str) -> list[re.Match[str]]:
+    """_ASSET_REF's matches outside ``<script>`` bodies."""
+    scripts = [m.span() for m in _SCRIPT.finditer(html)]
+    return [
+        m
+        for m in _ASSET_REF.finditer(html)
+        if not any(start <= m.start() < end for start, end in scripts)
+    ]
+
+
+def _url_of(match: re.Match[str]) -> str:
+    dq = match.group("dq")
+    return dq if dq is not None else match.group("sq")
+
 
 #: Prefixes that mean "not a file beside this report" — absolute URLs, protocol-
 #: relative CDN links, already-inlined data, in-page anchors, and server-absolute
@@ -79,7 +103,8 @@ _NOT_LOCAL = ("http://", "https://", "//", "data:", "#", "/", "mailto:", "javasc
 def is_local_asset(url: str) -> bool:
     """Whether ``url`` names a file relative to the report that contains it."""
     url = url.strip()
-    return bool(url) and not url.startswith(_NOT_LOCAL)
+    # Schemes are case-insensitive: HTTPS:// is as remote as https://.
+    return bool(url) and not url.lower().startswith(_NOT_LOCAL)
 
 
 def resolve_asset(report_dir: Path, url: str) -> Path | None:
@@ -127,8 +152,8 @@ def local_asset_paths(html: str, report_dir: Path) -> list[Path]:
     would that call serve" without serving it.
     """
     seen: dict[Path, None] = {}
-    for match in _ASSET_REF.finditer(html):
-        url = match.group("url")
+    for match in _asset_refs(html):
+        url = _url_of(match)
         if not is_local_asset(url):
             continue
         path = resolve_asset(report_dir, _attribute_path(url))
@@ -192,7 +217,7 @@ def rewrite_asset_links(
     unresolved: list[str] = []
 
     def _sub(match: re.Match[str]) -> str:
-        url = match.group("url")
+        url = _url_of(match)
         if not is_local_asset(url):
             return match.group(0)
         path = resolve_asset(report_dir, _attribute_path(url))
@@ -200,9 +225,21 @@ def rewrite_asset_links(
         if served is None:
             unresolved.append(url)
             return match.group(0)
-        return f'{match.group("attr")}="{served}"'
+        # The query and fragment are addressing the browser still needs (an
+        # SVG <use> names its symbol by fragment), so they go onto the served
+        # URL as written. The served URL itself is escaped for the attribute.
+        cut = re.search(r"[?#]", url)
+        suffix = url[cut.start() :] if cut else ""
+        return f'{match.group("attr")}="{html_lib.escape(served, quote=True)}{suffix}"'
 
-    return _ASSET_REF.sub(_sub, html), unresolved
+    out: list[str] = []
+    last = 0
+    for match in _asset_refs(html):
+        out.append(html[last : match.start()])
+        out.append(_sub(match))
+        last = match.end()
+    out.append(html[last:])
+    return "".join(out), unresolved
 
 
 #: MRIQC's "Rating widget": a navbar toggle and the panel it opens. Inside
