@@ -671,7 +671,11 @@ def _fmriprep_status(
         )
     if anat_ok and expected <= found:
         return Status.COMPLETE
-    if anat_ok or found or subtree_exists:
+    # anat_ok is subject-scoped, so for one session of several it is evidence
+    # that fMRIPrep ran on *some* session, not this one. Counted here it graded
+    # every never-started session PARTIAL once the first one finished. Without
+    # sessions, the subject is the unit and it still counts.
+    if found or subtree_exists or (anat_ok and not session):
         return Status.PARTIAL
     return Status.MISSING
 
