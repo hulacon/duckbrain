@@ -7,6 +7,7 @@ when a real release is genuinely newer, because that is the only channel a
 correctness fix has to a user who isn't reading the commit log.
 """
 
+import http.client
 import subprocess
 
 import pytest
@@ -238,3 +239,53 @@ def test_a_remoteless_checkout_asks_nobody(repo, monkeypatch):
     assert updates.repo_slug(repo) == ""
     assert updates.latest_release("") is None
     assert updates.update_available(repo) is None
+
+
+# ---- audit 261202 F-21 ----
+
+
+@pytest.mark.parametrize(
+    "remote",
+    [
+        "https://gitlab.com/someone/duckbrain.git",
+        "git@bitbucket.org:someone/duckbrain.git",
+        "/gpfs/projects/lab/duck brain",
+        "file:///srv/git/lab/duckbrain.git",
+        "https://github.com.evil.example/someone/duckbrain.git",
+    ],
+)
+def test_a_remote_not_on_github_is_never_asked_of_github(repo, remote):
+    subprocess.run(["git", "-C", str(repo), "config", "remote.origin.url", remote], check=True)
+    assert updates.repo_slug(repo) == ""
+
+
+@pytest.mark.parametrize(
+    "remote",
+    [
+        "git@github.com:hulacon/duckbrain.git",
+        "https://github.com/hulacon/duckbrain",
+        "ssh://git@github.com/hulacon/duckbrain.git",
+    ],
+)
+def test_each_github_remote_spelling_still_gives_the_slug(repo, remote):
+    subprocess.run(["git", "-C", str(repo), "config", "remote.origin.url", remote], check=True)
+    assert updates.repo_slug(repo) == "hulacon/duckbrain"
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        lambda: http.client.IncompleteRead(b""),
+        lambda: http.client.RemoteDisconnected("closed"),
+        lambda: http.client.InvalidURL("bad"),
+    ],
+    ids=["incomplete", "disconnected", "invalid-url"],
+)
+def test_an_http_protocol_error_says_nothing(monkeypatch, exc):
+    """Not OSErrors: uncaught, they blanked every page via the version note."""
+
+    def _raise(req, timeout=None):
+        raise exc()
+
+    monkeypatch.setattr(updates.urllib.request, "urlopen", _raise)
+    assert updates.latest_release("hulacon/duckbrain") is None

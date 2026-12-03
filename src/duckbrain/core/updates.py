@@ -28,8 +28,10 @@ long, and must stay silent unless it is *sure* something newer exists.
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
+import re
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -86,6 +88,14 @@ def current_tag(repo: str | Path | None = None) -> str:
     return _git(repo or _repo(), "describe", "--tags", "--abbrev=0")
 
 
+#: github.com in the remote's host position, in the three spellings git takes:
+#: scp-like (git@github.com:o/r), and URL (https://, ssh://git@, git://).
+_GITHUB_REMOTE = re.compile(
+    r"^(?:[\w.+-]+@github\.com:|(?:https?|ssh|git)://(?:[^@/]+@)?github\.com/)"
+)
+_SLUG = re.compile(r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+")
+
+
 def repo_slug(repo: str | Path | None = None) -> str:
     """``Owner/Repo`` from the checkout's own ``origin``; ``""`` if there isn't one.
 
@@ -93,7 +103,14 @@ def repo_slug(repo: str | Path | None = None) -> str:
     fork. Telling someone their fork is behind *our* releases would be both wrong
     and unfixable from their side.
     """
-    return _normalize_remote(_git(repo or _repo(), "config", "--get", "remote.origin.url"))
+    url = _git(repo or _repo(), "config", "--get", "remote.origin.url")
+    # GitHub only: any other host (GitLab, Bitbucket, a path on disk) normalized
+    # to an owner/repo-looking string that was then asked of api.github.com,
+    # naming somebody else's repository and sending a local path off-site.
+    if not _GITHUB_REMOTE.match(url):
+        return ""
+    slug = _normalize_remote(url)
+    return slug if _SLUG.fullmatch(slug) else ""
 
 
 def latest_release(slug: str, timeout: float = _HTTP_TIMEOUT_S) -> tuple[str, str] | None:
@@ -107,7 +124,7 @@ def latest_release(slug: str, timeout: float = _HTTP_TIMEOUT_S) -> tuple[str, st
     indistinguishable here from any other failure and is treated the same way:
     say nothing.
     """
-    if not slug or "/" not in slug:
+    if not _SLUG.fullmatch(slug or ""):
         return None
     req = urllib.request.Request(
         _API.format(slug=slug),
@@ -116,7 +133,15 @@ def latest_release(slug: str, timeout: float = _HTTP_TIMEOUT_S) -> tuple[str, st
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             payload = json.loads(resp.read().decode("utf-8"))
-    except (urllib.error.URLError, OSError, ValueError, json.JSONDecodeError):
+    except (
+        urllib.error.URLError,
+        OSError,
+        ValueError,
+        json.JSONDecodeError,
+        # Not an OSError: InvalidURL, IncompleteRead, BadStatusLine/RemoteDisconnected.
+        # Uncaught, one of them blanked every GUI page through the version note.
+        http.client.HTTPException,
+    ):
         return None
     # Valid JSON is not necessarily an *object*: ``null`` and a bare list both
     # decode cleanly and then blow up on ``.get``, which — in the render path of
