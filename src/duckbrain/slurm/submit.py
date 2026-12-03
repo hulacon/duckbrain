@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
 import tempfile
+import uuid
 from pathlib import Path
 
 
@@ -19,12 +21,20 @@ def archived_script_path(scripts_dir: str | Path, job_name: str, job_id: str) ->
 
 
 def _stage_script(sbatch_content: str, job_name: str, scripts_dir: str | Path | None) -> Path:
-    """Write *sbatch_content* somewhere sbatch can read it."""
+    """Write *sbatch_content* somewhere sbatch can read it, under a name of its own.
+
+    Unique per submission: staged as ``{job_name}.sbatch`` itself, two
+    concurrent submissions of one unit (two people, or two tabs) overwrote each
+    other between write and sbatch, so one job could run the other's script
+    and be archived under the wrong id. Created with "x" rather than mkstemp
+    so the umask applies: the scripts directory is shared with the project.
+    """
     if scripts_dir:
         target = Path(scripts_dir)
         target.mkdir(parents=True, exist_ok=True)
-        script_path = target / f"{job_name}.sbatch"
-        script_path.write_text(sbatch_content)
+        script_path = target / f".{job_name}.{uuid.uuid4().hex}.sbatch"
+        with open(script_path, "x") as f:
+            f.write(sbatch_content)
         return script_path
     tmp = tempfile.NamedTemporaryFile(
         mode="w", suffix=".sbatch", prefix=f"{job_name}_", delete=False
@@ -32,6 +42,22 @@ def _stage_script(sbatch_content: str, job_name: str, scripts_dir: str | Path | 
     tmp.write(sbatch_content)
     tmp.close()
     return Path(tmp.name)
+
+
+def _unstage(script_path: Path, scripts_dir: str | Path | None, job_name: str) -> None:
+    """Retire a staged script once sbatch has read it (Slurm keeps its own copy).
+
+    In a scripts directory it becomes ``{job_name}.sbatch``, the "latest" copy,
+    by an atomic rename, so concurrent submissions leave one whole script there.
+    A temporary one is removed; it used to be left in /tmp for good.
+    """
+    try:
+        if scripts_dir:
+            os.replace(script_path, Path(scripts_dir) / f"{job_name}.sbatch")
+        else:
+            script_path.unlink(missing_ok=True)
+    except OSError:
+        pass
 
 
 def _archive_script(
@@ -83,26 +109,7 @@ def submit_job(
     RuntimeError
         If sbatch submission fails.
     """
-    script_path = _stage_script(sbatch_content, job_name, scripts_dir)
-
-    result = subprocess.run(
-        ["sbatch", str(script_path)],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-
-    if result.returncode != 0:
-        raise RuntimeError(f"sbatch failed (exit {result.returncode}):\n{result.stderr}")
-
-    # Parse job ID from "Submitted batch job 12345"
-    match = re.search(r"Submitted batch job (\d+)", result.stdout)
-    if not match:
-        raise RuntimeError(f"Could not parse job ID from sbatch output: {result.stdout}")
-
-    job_id = match.group(1)
-    _archive_script(script_path, scripts_dir, job_name, job_id)
-    return job_id
+    return _submit(sbatch_content, job_name, scripts_dir, [])
 
 
 def submit_with_dependency(
@@ -126,29 +133,37 @@ def submit_with_dependency(
     str
         New SLURM job ID.
     """
-    script_path = _stage_script(sbatch_content, job_name, scripts_dir)
-
-    result = subprocess.run(
-        [
-            "sbatch",
-            f"--dependency={dependency_type}:{after_job_id}",
-            str(script_path),
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
+    return _submit(
+        sbatch_content, job_name, scripts_dir, [f"--dependency={dependency_type}:{after_job_id}"]
     )
 
-    if result.returncode != 0:
-        raise RuntimeError(f"sbatch failed (exit {result.returncode}):\n{result.stderr}")
 
-    match = re.search(r"Submitted batch job (\d+)", result.stdout)
-    if not match:
-        raise RuntimeError(f"Could not parse job ID from sbatch output: {result.stdout}")
+def _submit(
+    sbatch_content: str, job_name: str, scripts_dir: str | Path | None, options: list[str]
+) -> str:
+    """Stage, submit, archive and retire one script; the job id."""
+    script_path = _stage_script(sbatch_content, job_name, scripts_dir)
+    try:
+        result = subprocess.run(
+            ["sbatch", *options, str(script_path)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
 
-    job_id = match.group(1)
-    _archive_script(script_path, scripts_dir, job_name, job_id)
-    return job_id
+        if result.returncode != 0:
+            raise RuntimeError(f"sbatch failed (exit {result.returncode}):\n{result.stderr}")
+
+        # Parse job ID from "Submitted batch job 12345"
+        match = re.search(r"Submitted batch job (\d+)", result.stdout)
+        if not match:
+            raise RuntimeError(f"Could not parse job ID from sbatch output: {result.stdout}")
+
+        job_id = match.group(1)
+        _archive_script(script_path, scripts_dir, job_name, job_id)
+        return job_id
+    finally:
+        _unstage(script_path, scripts_dir, job_name)
 
 
 def export_script(sbatch_content: str, output_path: str | Path) -> Path:

@@ -2143,3 +2143,54 @@ def test_extra_flags_with_an_unclosed_quote_are_a_pipeline_error(monkeypatch, tm
     _patch_fmriprep_deps(monkeypatch, tmp_path, denoised=[tmp_path / "b_bold.nii.gz"])
     with pytest.raises(PipelineError, match="cannot be read"):
         advance_one(_config(tmp_path), "fmriprep", "008", "", extra_flags="--x 'open")
+
+
+# ---- audit 261202 F-54 ----
+
+
+def test_a_temporary_script_is_removed_after_submission(monkeypatch):
+    import subprocess
+    from types import SimpleNamespace
+
+    from duckbrain.slurm.submit import submit_job
+
+    staged = []
+
+    def run(cmd, **kw):
+        staged.append(Path(cmd[-1]))
+        return SimpleNamespace(returncode=0, stdout="Submitted batch job 7\n", stderr="")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    assert submit_job("#!/bin/bash\n", "fmriprep_04") == "7"
+    assert staged and not staged[0].exists(), "the /tmp script was left behind"
+
+
+def test_concurrent_submissions_of_one_unit_each_submit_their_own(tmp_path, monkeypatch):
+    """Both staged as {job_name}.sbatch: the second overwrote the first between
+    its write and its sbatch."""
+    import subprocess
+    from types import SimpleNamespace
+
+    from duckbrain.slurm.submit import archived_script_path, submit_job
+
+    scripts = tmp_path / "logs"
+    read = {}
+
+    def run(cmd, **kw):
+        path = Path(cmd[-1])
+        if "A" not in read:
+            read["A"] = ""
+            submit_job("#!/bin/bash\n# B\n", "fmriprep_04", scripts_dir=scripts)
+            read["A"] = path.read_text()
+            job = "1"
+        else:
+            read["B"] = path.read_text()
+            job = "2"
+        return SimpleNamespace(returncode=0, stdout=f"Submitted batch job {job}\n", stderr="")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    submit_job("#!/bin/bash\n# A\n", "fmriprep_04", scripts_dir=scripts)
+    assert "# A" in read["A"], "job 1 was submitted with the other submission's script"
+    assert "# A" in archived_script_path(scripts, "fmriprep_04", "1").read_text()
+    assert "# B" in archived_script_path(scripts, "fmriprep_04", "2").read_text()
+    assert not list(scripts.glob(".fmriprep_04.*.sbatch")), "a staged copy was left behind"
