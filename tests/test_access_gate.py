@@ -269,3 +269,33 @@ def test_serve_mounts_the_full_window_report_route():
     done = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True)
     assert done.returncode == 0, done.stderr
     assert done.stdout.split() == ["True", "True"]
+
+
+# ---- audit 261202 F-36 ------------------------------------------------------
+
+
+def test_a_cookie_split_across_headers_is_still_found():
+    """HTTP/2 lets a browser send cookies in several headers; only the last one
+    was read, so a valid cookie arriving beside the proxy's was refused."""
+    gate, inner = _gate()
+    scope = _scope(cookie=f"{COOKIE_NAME}={TOKEN}")
+    scope["headers"].append((b"cookie", b"_ood_session=abc"))
+    _run(gate, scope)
+    assert inner.called
+
+
+def test_a_path_outside_latin1_redirects_rather_than_failing():
+    """ASGI paths are decoded; encoding one with a non-Latin-1 character as a
+    Latin-1 header raised, and the admit answered 500."""
+    gate, _ = _gate()
+    sent = _run(gate, _scope(path=f"{BASE}café→x", query=f"token={TOKEN}"))
+    assert sent[0]["status"] == 303
+    assert _header(sent[0], "location") == f"{BASE}caf%C3%A9%E2%86%92x"
+
+
+@pytest.mark.parametrize("proto", ["HTTPS", "https, http", " https "])
+def test_a_forwarded_https_is_recognised_in_any_case_or_chain(proto):
+    gate, _ = _gate()
+    scope = _scope(query=f"token={TOKEN}")
+    scope["headers"].append((b"x-forwarded-proto", proto.encode()))
+    assert _header(_run(gate, scope)[0], "set-cookie").endswith("; Secure")

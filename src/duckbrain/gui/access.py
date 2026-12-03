@@ -42,7 +42,7 @@ import hashlib
 import hmac
 from collections.abc import Awaitable, Callable, MutableMapping
 from typing import Any
-from urllib.parse import parse_qsl, urlencode
+from urllib.parse import parse_qsl, quote, urlencode
 
 Scope = MutableMapping[str, Any]
 Message = MutableMapping[str, Any]
@@ -98,13 +98,23 @@ _WRONG = (
 )
 
 
+#: RFC 3986 pchar plus "/": what a path may carry unescaped.
+_PATH_SAFE = "/:@!$&'()*+,;=-._~"
+
+
 def _headers(scope: Scope) -> dict[str, str]:
     """Request headers, lower-cased, last value wins (ASGI gives raw bytes pairs)."""
     return {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope.get("headers", [])}
 
 
 def _cookie(scope: Scope, name: str) -> str | None:
-    raw = _headers(scope).get("cookie", "")
+    # Every cookie header, not the last: HTTP/2 lets a browser split cookies
+    # across several (RFC 9113 8.2.3), and behind OnDemand the proxy's own
+    # cookies can arrive in one header and ours in another. _headers keeps only
+    # the last, which refused a browser holding a valid cookie.
+    raw = "; ".join(
+        v.decode("latin-1") for k, v in scope.get("headers", []) if k.lower() == b"cookie"
+    )
     for part in raw.split(";"):
         key, _, value = part.strip().partition("=")
         if key == name:
@@ -175,13 +185,18 @@ class AccessGate:
         The redirect keeps the token out of the address bar, out of history
         after this one entry, and out of ``st.query_params``.
         """
-        location = scope.get("root_path", "") + scope["path"]
+        # ASGI gives the path decoded. Re-quoted, because a header is bytes in
+        # Latin-1 and a decoded path outside it (a page or file name in UTF-8)
+        # raised UnicodeEncodeError and answered 500 instead of redirecting.
+        location = quote(scope.get("root_path", "") + scope["path"], safe=_PATH_SAFE)
         if rest:
             location += "?" + urlencode(rest)
         cookie = (
             f"{self.cookie_name}={self.token}; Path={self.cookie_path()}; HttpOnly; SameSite=Strict"
         )
-        if _headers(scope).get("x-forwarded-proto") == "https" or scope.get("scheme") == "https":
+        # The first hop's scheme: a proxy chain appends, and case is not fixed.
+        forwarded = _headers(scope).get("x-forwarded-proto", "").split(",")[0].strip().lower()
+        if forwarded == "https" or scope.get("scheme") == "https":
             cookie += "; Secure"
         await send(
             {
