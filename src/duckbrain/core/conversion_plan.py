@@ -825,7 +825,15 @@ def read_config_into_table(config: Dcm2BidsConfig, series_list: list[SeriesInfo]
             continue
         series_number = int(series_number)
 
-        extra_criteria = sorted(set(criteria) - {"SeriesNumber"})
+        # EchoNumber is duckbrain's own: the GRE emitter splits one magnitude
+        # series into magnitude1/magnitude2 by echo (dcm2bids_config's
+        # `_gre_fmap_descriptions`), and the table regenerates exactly that from
+        # the series. Flagging it warned on every reloaded GRE config duckbrain
+        # had written itself.
+        allowed = {"SeriesNumber"}
+        if d.get("datatype") == "fmap" and d.get("suffix") in ("magnitude1", "magnitude2"):
+            allowed.add("EchoNumber")
+        extra_criteria = sorted(set(criteria) - allowed)
         if extra_criteria:
             out.unrepresentable.append(f"`{label}` also matches on {', '.join(extra_criteria)}")
         extra_keys = sorted(set(d) - _KNOWN_DESC_KEYS)

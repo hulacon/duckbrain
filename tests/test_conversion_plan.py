@@ -935,3 +935,31 @@ def test_an_unclaimed_diffusion_series_reads_back_as_skipped():
     config = generate_config(series, detect_fieldmaps(series), subject="X", session="01", skip=[23])
 
     assert read_config_into_table(config, series).skipped_series == {23}
+
+
+def test_reloading_duckbrains_own_gre_config_reports_nothing_unrepresentable():
+    """The GRE emitter splits one magnitude series by EchoNumber; reloading the
+    config it wrote flagged both magnitudes as matching on an unrepresentable
+    criterion (audit 261202 F-30)."""
+    from duckbrain.core.conversion_plan import read_config_into_table
+
+    series = [*_gre_pair(5, 6, "fieldmap_2mm"), _bold(9, "food", 1)]
+    classify_series(series)
+    fieldmaps = detect_fieldmaps(series)
+    config = generate_config(
+        series, fieldmaps, subject="001", session="01", mapping=build_task_run_mapping(series)
+    )
+    assert any("EchoNumber" in d["criteria"] for d in config["descriptions"]), "fixture sanity"
+    assert read_config_into_table(config, series).unrepresentable == []
+
+
+def test_echo_number_elsewhere_is_still_reported():
+    from duckbrain.core.conversion_plan import read_config_into_table
+
+    series = [_bold(9, "food", 1)]
+    classify_series(series)
+    config = generate_config(
+        series, detect_fieldmaps(series), mapping=build_task_run_mapping(series)
+    )
+    config["descriptions"][0]["criteria"]["EchoNumber"] = 1
+    assert any("EchoNumber" in u for u in read_config_into_table(config, series).unrepresentable)
