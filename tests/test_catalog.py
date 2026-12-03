@@ -902,3 +902,45 @@ def test_sub_and_ses_are_whole_entities(path: str, sub: str | None, ses: str | N
     found_sub = m.group(1) if (m := supplemental.SUB_RE.search(path)) else None
     found_ses = m.group(1) if (m := supplemental.SES_RE.search(path)) else None
     assert (found_sub, found_ses) == (sub, ses)
+
+
+# ---- audit 261202 F-58 ----
+
+
+def test_only_a_leading_ses_prefix_is_stripped(tmp_path: Path) -> None:
+    _build_tree(tmp_path)
+    _write(
+        tmp_path / "sub-01" / "sub-01_sessions.tsv",
+        "session_id\tacq_date\nses-01\t2026-01-01\nxses-02\t2026-01-02\n",
+    )
+    assert catalog_main.main(["rebuild", "--root", str(tmp_path)]) == 0
+    with duckdb.connect(str(tmp_path / "inventory" / "catalog.duckdb"), read_only=True) as c:
+        got = sorted(r[0] for r in c.execute("SELECT ses FROM sessions").fetchall())
+    assert got == ["01", "xses-02"]
+
+
+def test_a_tier_that_fails_releases_the_catalog_lock(tmp_path: Path) -> None:
+    """The connection was closed only on success. While a caller held the
+    traceback (a notebook, a test, a long-lived process), the frame kept the
+    connection, and its exclusive lock, alive: no other process could open the
+    catalog."""
+    import subprocess
+    import sys
+
+    _build_tree(tmp_path)
+    assert catalog_main.main(["rebuild", "--root", str(tmp_path)]) == 0
+    db = tmp_path / "inventory" / "catalog.duckdb"
+    # A sessions file without session_id: the tier's SQL fails inside the connection.
+    _write(tmp_path / "sub-01" / "sub-01_sessions.tsv", "acq_date\n2026-01-01\n")
+    with pytest.raises(duckdb.Error) as held:
+        catalog_main.main(["expectations", "--root", str(tmp_path)])
+    # `held` keeps the traceback, and so the tier's frame, alive, as any caller
+    # holding the exception does.
+    probe = subprocess.run(
+        [sys.executable, "-c", f"import duckdb; duckdb.connect({str(db)!r}).close()"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert probe.returncode == 0, probe.stderr
+    assert held.tb is not None

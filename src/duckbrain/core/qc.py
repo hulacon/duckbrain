@@ -123,6 +123,8 @@ def load_mriqc_metrics(mriqc_dir: str | Path, modality: str = "bold") -> pd.Data
                 data = json.load(f)
         except (OSError, json.JSONDecodeError):
             continue
+        if not isinstance(data, dict):  # valid JSON, but not an IQM record
+            continue
         # Extract subject/session/task/run from filename
         parts = parse_entities(json_path.stem)
         if "sub" not in parts:
@@ -261,9 +263,17 @@ def detect_outliers(
 
 
 def _iqr_outlier(series: pd.Series, multiplier: float) -> pd.Series:
-    """Flag values outside IQR * multiplier."""
-    q1 = series.quantile(0.25)
-    q3 = series.quantile(0.75)
+    """Flag values outside IQR * multiplier.
+
+    Quartiles come from the finite values only. An IQM can be ``inf`` (an SNR
+    over zero noise): taken into the quartiles it widens the fence until real
+    outliers pass, and once it reaches a quartile the fence is infinite (or
+    NaN) and the whole column flags nothing. A non-finite value itself still
+    falls outside a finite fence.
+    """
+    finite = series.replace([float("inf"), float("-inf")], float("nan"))  # quantile skips NaN
+    q1 = finite.quantile(0.25)
+    q3 = finite.quantile(0.75)
     iqr = q3 - q1
     lower = q1 - multiplier * iqr
     upper = q3 + multiplier * iqr

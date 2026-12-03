@@ -122,20 +122,21 @@ def run_qc_decisions(root: pathlib.Path, db_path: pathlib.Path) -> dict[str, Any
             ]
         )
 
-    con = duckdb.connect(str(db_path))
-    con.execute("""
-        CREATE OR REPLACE TABLE qc_decisions (
-            run_key VARCHAR, sub VARCHAR, ses VARCHAR, task VARCHAR,
-            run VARCHAR, suffix VARCHAR,
-            decision VARCHAR, reviewer VARCHAR, automated BOOLEAN,
-            signed_off BOOLEAN, "timestamp" VARCHAR, reason VARCHAR,
-            n_entries INTEGER, n_domain_notes INTEGER, source_files VARCHAR)""")
-    if rows:  # duckdb's executemany refuses an empty parameter list
-        con.executemany("INSERT INTO qc_decisions VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
-    tally = con.execute("""
-        SELECT decision, signed_off, count(*) FROM qc_decisions
-        GROUP BY 1, 2 ORDER BY 1, 2""").fetchall()
-    con.close()
+    # Closed on every path: a tier that raises released its exclusive lock
+    # only when the frame died, which a caller keeping the traceback delays.
+    with duckdb.connect(str(db_path)) as con:
+        con.execute("""
+            CREATE OR REPLACE TABLE qc_decisions (
+                run_key VARCHAR, sub VARCHAR, ses VARCHAR, task VARCHAR,
+                run VARCHAR, suffix VARCHAR,
+                decision VARCHAR, reviewer VARCHAR, automated BOOLEAN,
+                signed_off BOOLEAN, "timestamp" VARCHAR, reason VARCHAR,
+                n_entries INTEGER, n_domain_notes INTEGER, source_files VARCHAR)""")
+        if rows:  # duckdb's executemany refuses an empty parameter list
+            con.executemany("INSERT INTO qc_decisions VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+        tally = con.execute("""
+            SELECT decision, signed_off, count(*) FROM qc_decisions
+            GROUP BY 1, 2 ORDER BY 1, 2""").fetchall()
 
     print(f"{n_files} decision files -> {len(rows)} runs -> {db_path}")
     for decision, signed, n in tally:

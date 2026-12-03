@@ -223,57 +223,59 @@ def run_sweep(
 
     db_path = out_dir / "catalog.duckdb"
     t0 = time.monotonic()
-    con = duckdb.connect(str(db_path))
-    if any(parquet_dir.glob("*.parquet")):
+    # Closed on every path: a tier that raises released its exclusive lock
+    # only when the frame died, which a caller keeping the traceback delays.
+    with duckdb.connect(str(db_path)) as con:
+        if any(parquet_dir.glob("*.parquet")):
+            con.execute(
+                "CREATE OR REPLACE TABLE files AS "
+                "SELECT * FROM read_parquet(?, union_by_name=true)",
+                [str(parquet_dir / "*.parquet")],
+            )
+        else:
+            # Nothing indexed (every dataset failed or was excluded). read_parquet
+            # raises on an empty glob, which aborted the sweep before it wrote the
+            # datasets table and the report, the two places those failures are
+            # recorded. An empty table with the indexer's own schema instead.
+            empty = pa.Table.from_pylist(
+                [], schema=b2t.get_arrow_schema().append(pa.field("dataset_relpath", pa.string()))
+            )
+            con.register("empty_files", empty)
+            con.execute("CREATE OR REPLACE TABLE files AS SELECT * FROM empty_files")
+            con.unregister("empty_files")
+        counted = con.execute("SELECT count(*) FROM files").fetchone()
+        n_files = int(counted[0]) if counted else 0
         con.execute(
-            "CREATE OR REPLACE TABLE files AS SELECT * FROM read_parquet(?, union_by_name=true)",
-            [str(parquet_dir / "*.parquet")],
+            "CREATE OR REPLACE TABLE datasets ("
+            " relpath VARCHAR, kind VARCHAR, name VARCHAR, dataset_type VARCHAR,"
+            " pipeline VARCHAR, pipeline_version VARCHAR, sources VARCHAR,"
+            " has_dataset_description BOOLEAN, skipped VARCHAR, error VARCHAR,"
+            " n_rows BIGINT, index_seconds DOUBLE)"
         )
-    else:
-        # Nothing indexed (every dataset failed or was excluded). read_parquet
-        # raises on an empty glob, which aborted the sweep before it wrote the
-        # datasets table and the report, the two places those failures are
-        # recorded. An empty table with the indexer's own schema instead.
-        empty = pa.Table.from_pylist(
-            [], schema=b2t.get_arrow_schema().append(pa.field("dataset_relpath", pa.string()))
-        )
-        con.register("empty_files", empty)
-        con.execute("CREATE OR REPLACE TABLE files AS SELECT * FROM empty_files")
-        con.unregister("empty_files")
-    counted = con.execute("SELECT count(*) FROM files").fetchone()
-    n_files = int(counted[0]) if counted else 0
-    con.execute(
-        "CREATE OR REPLACE TABLE datasets ("
-        " relpath VARCHAR, kind VARCHAR, name VARCHAR, dataset_type VARCHAR,"
-        " pipeline VARCHAR, pipeline_version VARCHAR, sources VARCHAR,"
-        " has_dataset_description BOOLEAN, skipped VARCHAR, error VARCHAR,"
-        " n_rows BIGINT, index_seconds DOUBLE)"
-    )
-    con.executemany(
-        "INSERT INTO datasets VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-        [
+        con.executemany(
+            "INSERT INTO datasets VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
             [
-                d["dataset"],
-                d["kind"],
-                d.get("ds_name"),
-                d.get("dataset_type"),
-                d.get("pipeline"),
-                d.get("pipeline_version"),
-                d.get("sources"),
-                d["has_dataset_description"],
-                d.get("skipped"),
-                d.get("error"),
-                d.get("rows"),
-                d.get("seconds"),
-            ]
-            for d in report["datasets"]
-        ],
-    )
-    con.execute(
-        "CREATE OR REPLACE TABLE sweep_meta AS SELECT ? AS key, ? AS value",
-        ["report", json.dumps(report)],
-    )
-    con.close()
+                [
+                    d["dataset"],
+                    d["kind"],
+                    d.get("ds_name"),
+                    d.get("dataset_type"),
+                    d.get("pipeline"),
+                    d.get("pipeline_version"),
+                    d.get("sources"),
+                    d["has_dataset_description"],
+                    d.get("skipped"),
+                    d.get("error"),
+                    d.get("rows"),
+                    d.get("seconds"),
+                ]
+                for d in report["datasets"]
+            ],
+        )
+        con.execute(
+            "CREATE OR REPLACE TABLE sweep_meta AS SELECT ? AS key, ? AS value",
+            ["report", json.dumps(report)],
+        )
     report["duckdb_seconds"] = round(time.monotonic() - t0, 1)
     report["total_rows"] = n_files
 

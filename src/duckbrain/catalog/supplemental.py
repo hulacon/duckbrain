@@ -151,84 +151,88 @@ def run_supplemental(
     """Walk every canonical dataset under *root*; record unindexed files in
     *db_path*. Returns a summary with the per-category tally."""
     root = root.resolve()
-    con = duckdb.connect(str(db_path))
+    # Closed on every path: a tier that raises released its exclusive lock
+    # only when the frame died, which a caller keeping the traceback delays.
+    with duckdb.connect(str(db_path)) as con:
+        datasets = con.execute("SELECT relpath, skipped, kind FROM datasets").fetchall()
+        all_relpaths = {str(d[0]) for d in datasets}
+        # Indexed paths per dataset, for the "already in `files`" membership test.
+        indexed: dict[str, set[str]] = {}
+        # Indexed stems: path minus ext. One half of the sidecar pairing test; the
+        # other half is the stems of the files this walk itself sees, collected
+        # per dataset below.
+        stems: dict[str, set[str]] = {}
+        for ds, path, ext in con.execute("SELECT dataset_relpath, path, ext FROM files").fetchall():
+            indexed.setdefault(ds, set()).add(path)
+            if ext and path.endswith(ext):
+                stems.setdefault(ds, set()).add(path[: -len(ext)])
 
-    datasets = con.execute("SELECT relpath, skipped, kind FROM datasets").fetchall()
-    all_relpaths = {str(d[0]) for d in datasets}
-    # Indexed paths per dataset, for the "already in `files`" membership test.
-    indexed: dict[str, set[str]] = {}
-    # Indexed stems: path minus ext. One half of the sidecar pairing test; the
-    # other half is the stems of the files this walk itself sees, collected
-    # per dataset below.
-    stems: dict[str, set[str]] = {}
-    for ds, path, ext in con.execute("SELECT dataset_relpath, path, ext FROM files").fetchall():
-        indexed.setdefault(ds, set()).add(path)
-        if ext and path.endswith(ext):
-            stems.setdefault(ds, set()).add(path[: -len(ext)])
-
-    rows: list[list[Any]] = []
-    for rel, skipped_mark, kind in sorted(datasets):
-        if skipped_mark:
-            continue
-        if kind == "internal":
-            # pipeline scratch: dark by design, tagged on the datasets
-            # table; walking it would flood the tier with Snakemake/work
-            # files nobody will ever query for
-            print(f"  kind-skip   {rel}  (internal)", flush=True)
-            continue
-        ds_dir = root if rel == "." else root / rel
-        if not ds_dir.is_dir():
-            continue
-        is_raw = rel == "."
-        ds_indexed = indexed.get(rel, set())
-        ds_stems = stems.get(rel, set())
-        files, scope_skipped = collect_files(ds_dir, root, all_relpaths - {rel}, is_raw, raw_scope)
-        # Stems of the non-JSON files in this tree, so a .json can pair with a
-        # companion bids2table never indexed. A .json is excluded from the
-        # stems it is tested against: two JSONs sharing a stem do not make
-        # either one a sidecar.
-        walked_stems = {
-            fp[: -len(x)]
-            for f2 in files
-            if not (fp := str(f2.relative_to(ds_dir))).endswith(".json")
-            and (x := _ext_of(f2))
-            and fp.endswith(x)
-        }
-        for f in files:
-            fp = str(f.relative_to(ds_dir))
-            if fp in ds_indexed:
+        rows: list[list[Any]] = []
+        for rel, skipped_mark, kind in sorted(datasets):
+            if skipped_mark:
                 continue
-            if f.name in METADATA_NAMES:
-                category = "metadata"
-            elif fp.endswith(".json") and _pairs_with_a_companion(fp[:-5], ds_stems, walked_stems):
-                category = "sidecar"
-            else:
-                category = "dark"
-            try:
-                st = f.stat()
-                size, mtime = st.st_size, int(st.st_mtime)
-            except OSError:
-                size, mtime = None, None
-            sub = m.group(1) if (m := SUB_RE.search(fp)) else None
-            ses = m.group(1) if (m := SES_RE.search(fp)) else None
-            rows.append([rel, fp, f.name, _ext_of(f), category, sub, ses, size, mtime])
-        for name, n in scope_skipped.items():
-            print(f"  scope-skip  {name}/  ({n} files; see module docstring)", flush=True)
+            if kind == "internal":
+                # pipeline scratch: dark by design, tagged on the datasets
+                # table; walking it would flood the tier with Snakemake/work
+                # files nobody will ever query for
+                print(f"  kind-skip   {rel}  (internal)", flush=True)
+                continue
+            ds_dir = root if rel == "." else root / rel
+            if not ds_dir.is_dir():
+                continue
+            is_raw = rel == "."
+            ds_indexed = indexed.get(rel, set())
+            ds_stems = stems.get(rel, set())
+            files, scope_skipped = collect_files(
+                ds_dir, root, all_relpaths - {rel}, is_raw, raw_scope
+            )
+            # Stems of the non-JSON files in this tree, so a .json can pair with a
+            # companion bids2table never indexed. A .json is excluded from the
+            # stems it is tested against: two JSONs sharing a stem do not make
+            # either one a sidecar.
+            walked_stems = {
+                fp[: -len(x)]
+                for f2 in files
+                if not (fp := str(f2.relative_to(ds_dir))).endswith(".json")
+                and (x := _ext_of(f2))
+                and fp.endswith(x)
+            }
+            for f in files:
+                fp = str(f.relative_to(ds_dir))
+                if fp in ds_indexed:
+                    continue
+                if f.name in METADATA_NAMES:
+                    category = "metadata"
+                elif fp.endswith(".json") and _pairs_with_a_companion(
+                    fp[:-5], ds_stems, walked_stems
+                ):
+                    category = "sidecar"
+                else:
+                    category = "dark"
+                try:
+                    st = f.stat()
+                    size, mtime = st.st_size, int(st.st_mtime)
+                except OSError:
+                    size, mtime = None, None
+                sub = m.group(1) if (m := SUB_RE.search(fp)) else None
+                ses = m.group(1) if (m := SES_RE.search(fp)) else None
+                rows.append([rel, fp, f.name, _ext_of(f), category, sub, ses, size, mtime])
+            for name, n in scope_skipped.items():
+                print(f"  scope-skip  {name}/  ({n} files; see module docstring)", flush=True)
 
-    con.execute("""
-        CREATE OR REPLACE TABLE files_supplemental (
-            dataset_relpath VARCHAR, path VARCHAR, filename VARCHAR,
-            ext VARCHAR, category VARCHAR, sub VARCHAR, ses VARCHAR,
-            size_bytes BIGINT, mtime_epoch BIGINT)""")
-    if rows:  # duckdb's executemany refuses an empty parameter list
-        con.executemany("INSERT INTO files_supplemental VALUES (?,?,?,?,?,?,?,?,?)", rows)
-    tally = con.execute("""
-        SELECT category, count(*), count(DISTINCT dataset_relpath)
-        FROM files_supplemental GROUP BY 1 ORDER BY 1""").fetchall()
-    dark_by_ds = con.execute("""
-        SELECT dataset_relpath, count(*) FROM files_supplemental
-        WHERE category = 'dark' GROUP BY 1 ORDER BY 2 DESC LIMIT 15""").fetchall()
-    con.close()
+        con.execute("""
+            CREATE OR REPLACE TABLE files_supplemental (
+                dataset_relpath VARCHAR, path VARCHAR, filename VARCHAR,
+                ext VARCHAR, category VARCHAR, sub VARCHAR, ses VARCHAR,
+                size_bytes BIGINT, mtime_epoch BIGINT)""")
+        if rows:  # duckdb's executemany refuses an empty parameter list
+            con.executemany("INSERT INTO files_supplemental VALUES (?,?,?,?,?,?,?,?,?)", rows)
+        tally = con.execute("""
+            SELECT category, count(*), count(DISTINCT dataset_relpath)
+            FROM files_supplemental GROUP BY 1 ORDER BY 1""").fetchall()
+        dark_by_ds = con.execute("""
+            SELECT dataset_relpath, count(*) FROM files_supplemental
+            WHERE category = 'dark' GROUP BY 1 ORDER BY 2 DESC LIMIT 15""").fetchall()
 
     print(f"\n{len(rows)} supplemental rows -> {db_path}")
     for category, n, nds in tally:
