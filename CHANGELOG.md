@@ -116,6 +116,30 @@ actual checkout (e.g. `v0.1.0-3-gabc1234`), not the release number below — see
 - **A refused or exported launch writes nothing.** The duplicate-job check
   now runs before any file is written, and NORDIC's provenance sidecars are
   written only once the job is accepted.
+- **Conversion no longer brings back series it dropped.** A demoted `_ND`
+  fieldmap pair, a fieldmap-named PhysioLog and a MoCo series each used to
+  come back as an extra fieldmap group.
+- **The phase half of a complex BOLD export is not converted as another
+  run.** It is listed as dropped, with the reason.
+- **Several conversion mappings are right in more sessions:**
+  - each SBRef pairs with its own run when runs share a name, whichever
+    side of its run the scanner numbered it;
+  - `t2_flair_*` is written as FLAIR, not T2w;
+  - a multi-word fieldmap name matches its task;
+  - a re-shot named fieldmap binds by time;
+  - an empty corrected series degrades to its populated `_ND` twin;
+  - an aborted GRE magnitude no longer takes the next pair's phase.
+- **Ingestion and the DICOM sorter handle more real folders.** A link
+  whose source has moved is reported as a collision. Read-only (0555)
+  sources copy and are marked. An empty SeriesNumber sorts as `Series_00`.
+  Moving files no longer deletes the emptied input folder and its parents.
+- **participants.tsv:** ages given in days, weeks or months are converted
+  to years, and overwrite mode overwrites instead of repeating rows.
+- **Physio QA:** a `recording-trigger` file that carries triggers reads
+  usable. A row's reason matches its verdict. A truncated or corrupt
+  `.tsv.gz` reads unreadable instead of stopping the sweep.
+- **Reloading a GRE config duckbrain wrote** no longer warns that its echo
+  split cannot be represented.
 - **Two people opening one project by different paths see each other's
   jobs.** `/projects/...` and `/gpfs/projects/...` (or a trailing slash)
   used to give the project two identities, so the board hid a labmate's

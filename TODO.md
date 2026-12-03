@@ -153,8 +153,45 @@ on `main` since 5209390).
 - F-35: a `/projects/...` project gets a new key (and scratch name). Jobs
   under the old tag stay visible through the submission log.
 
-**Next: the conversion tranche (F-22 to F-30)**, then GUI state and catalog
-(F-31, F-33, F-34, F-36 onward), then F-20, F-21.
+**Conversion tranche, closed except F-23** (branch `audit-261202`).
+- F-22: the fieldmap name fallback now takes only unclassified series. The
+  ND tests had hidden the bug, because they pre-filter to `fmap` while
+  production passes the whole session.
+- F-24: phase EPI is dropped with a reason. `is_phase` also reads XA's
+  `PHASE` spelling.
+- F-25: all three parts.
+  - FLAIR is now tested before T2.
+  - SBRefs pair one-to-one, from the BOLD side, on the side the session
+    shows: LCNI XA30 numbers the SBRef before its run, the GAME archive
+    after.
+  - Fieldmap name matching ignores case and punctuation, and repeated
+    names pick by time.
+  - **Did not stand:** "spc / end-of-string T1/T2". These tokens must agree
+    with the classifier, and SPACE is reached via the `spcr` header rule.
+- F-26: both parts.
+- F-27: both bugs.
+  - **Did not stand:** "keep scanning when demographics are empty". One
+    series shares its patient fields, and the recursion already moves to
+    the next series.
+- F-28: all four.
+  - **Corrected:** `os.renames` prunes the source directories after a
+    successful same-filesystem move. EXDEV does not lead to pruning.
+- F-29: all three. Rebuilding mmmdata's physio artifact will move its
+  `recording-trigger` rows from `trigger-only` to `usable`.
+- F-30: fixed.
+- **F-23 deferred: cannot verify here.** No XA30 GRE fieldmap or single-file
+  4D enhanced BOLD exists in the reachable LCNI corpus. PSY607 (XA30)
+  writes one file per BOLD volume, which `_single_volume` already handles.
+  Fixing the EchoNumbers location or multi-frame volume counting blind would
+  be a guess. Pick it up when a site sends such data.
+- **Observed, outside the audit:** MMM_005 sess19 (2025-07-10) has two
+  aborted encoding runs (series 10 and 14, with 30 and 24 volumes) named
+  `run1` like the full run in series 26. All three map to
+  `task-freeRecallEncoding_run-1`. Check that the plan's collision check
+  reports this and does not convert silently.
+
+**Next: GUI state and catalog** (F-31, F-33, F-34, F-36 onward), then F-20,
+F-21.
 
 <a id="43"></a>
 ## #43 — Running duckbrain on mmmdata
