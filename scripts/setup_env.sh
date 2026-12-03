@@ -194,7 +194,7 @@ echo "ok — conda-forge (+ pypi for the dev extra) only"
 echo "==> verifying no runtime package came from pip"
 shadowed="$(conda list --prefix "$PREFIX" --show-channel-urls 2>/dev/null \
             | awk '$NF=="pypi"{print $1}' \
-            | grep -iE '^(streamlit|jinja2|pandas|nibabel|plotly|pydicom|tomli-w|numpy)$' || true)"
+            | grep -iE '^(streamlit|jinja2|pandas|nibabel|plotly|pydicom|tomlkit|numpy)$' || true)"
 if [[ -n "$shadowed" ]]; then
   echo "FAIL: runtime packages installed by pip instead of conda:" >&2
   echo "$shadowed" >&2
@@ -262,10 +262,10 @@ import sys
 prefix = sys.argv[1]
 assert sys.executable.startswith(prefix), sys.executable
 import duckbrain
-import streamlit, jinja2, pandas, nibabel, plotly, pydicom, tomli_w
+import streamlit, jinja2, pandas, nibabel, plotly, pydicom, tomlkit
 print('python      ', sys.version.split()[0])
 bad = []
-for m in (streamlit, jinja2, pandas, nibabel, plotly, pydicom, tomli_w, duckbrain):
+for m in (streamlit, jinja2, pandas, nibabel, plotly, pydicom, tomlkit, duckbrain):
     where = getattr(m, '__file__', '') or ''
     print(f'{m.__name__:<12}', getattr(m, '__version__', 'unknown'))
     # duckbrain is editable-installed from the checkout, so it is exempt.
