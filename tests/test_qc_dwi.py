@@ -218,3 +218,20 @@ class TestFlagOutliers:
 
     def test_an_empty_table_passes_through(self):
         assert qc_dwi.flag_outliers(pd.DataFrame(), ["raw_neighbor_corr"]).empty
+
+
+# ---- audit 261202 F-50.4 ----
+
+
+def test_a_session_with_unknown_directions_does_not_crash_the_flags():
+    df = _sessions([("01", "01", "AP+PA", 0.95), ("02", "01", None, 0.94)])
+    flagged = qc_dwi.flag_outliers(df, ["raw_neighbor_corr"])
+    assert list(flagged.index) == list(df.index)
+
+
+def test_a_stale_is_outlier_is_recomputed():
+    df = _sessions(
+        [("01", "01", "AP+PA", 0.95), ("02", "01", "AP+PA", 0.946), ("03", "01", "AP+PA", 0.94)]
+    ).assign(is_outlier=True)
+    flagged = qc_dwi.flag_outliers(df, ["raw_neighbor_corr"])
+    assert not flagged["is_outlier"].any()

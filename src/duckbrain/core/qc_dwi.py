@@ -333,7 +333,11 @@ def flag_outliers(
     ndc_cols = [m for m in measures if m in NDC_MEASURES and m in df.columns]
     fenced = [m for m in measures if m not in NDC_MEASURES]
     group_col = "pe_dirs" if "pe_dirs" in df.columns else None
-    groups = [part for _, part in df.groupby(group_col, sort=False)] if group_col else [df]
+    # dropna=False: a session whose directions are unknown is its own group.
+    # Dropped, it was missing from the concat below and .loc raised KeyError.
+    groups = (
+        [part for _, part in df.groupby(group_col, sort=False, dropna=False)] if group_col else [df]
+    )
 
     parts = []
     for part in groups:
