@@ -184,3 +184,15 @@ def test_the_record_survives_a_string_valued_ask(tmp_path):
     record_submission(config, "fmriprep", "01", "", "911", request_path=str(path))
     (issue,) = _spaces_issues(config)
     assert "`T1w`" in issue.message
+
+
+def test_a_unit_with_no_bold_is_not_judged(tmp_path):
+    """audit 261202 F-45.3: an anat-only unit grades COMPLETE on its anat and
+    writes no func output in any space, so every requested space read missing."""
+    _touch(tmp_path / "bids" / "sub-01" / "anat" / "sub-01_T1w.nii.gz")
+    fp = tmp_path / "derivatives" / "fmriprep"
+    _touch(fp / "sub-01.html")
+    _touch(fp / "sub-01" / "anat" / "sub-01_desc-preproc_T1w.nii.gz")
+    config = _config(tmp_path)
+    _launch(config, "900", ["MNI152NLin2009cAsym:res-2"])
+    assert _spaces_issues(config) == []

@@ -72,7 +72,14 @@ from .expectations import (
 from .ingestion import sub_ses_relpath
 from .nordic import get_bold_runs, nordic_output_dir
 from .pipeline import _resolve_log_dir, read_submissions
-from .surveyor import Status, _entity_key, _fmriprep_input_dir, _fmriprep_status, discover_units
+from .surveyor import (
+    Status,
+    _entity_key,
+    _expected_bold_keys,
+    _fmriprep_input_dir,
+    _fmriprep_status,
+    discover_units,
+)
 
 if TYPE_CHECKING:
     from ..config import Config
@@ -373,6 +380,12 @@ def _check_requested_spaces(config: Config) -> list[ConsistencyIssue]:
         if not isinstance(spaces, list) or not spaces:
             continue
         subject, session = str(row["subject"]), str(row["session"])
+        # A unit with no BOLD writes no func output in any space, yet grades
+        # COMPLETE on its anat alone, so every requested space read missing.
+        # (An --anat-only run of a unit that has BOLDs grades PARTIAL and is
+        # skipped below already.)
+        if not _expected_bold_keys(config["paths"]["bids_dir"], subject, session):
+            continue
         if _fmriprep_status(config, subject, session) is not Status.COMPLETE:
             continue
         found = _func_token_sets(root, subject, session)
