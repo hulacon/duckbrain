@@ -204,6 +204,32 @@ def test_nordic_no_bold_raises(monkeypatch, tmp_path):
         advance_one(_config(tmp_path), "nordic", "008", "")
 
 
+def _with_toolbox(cfg, root):
+    """A directory _build_nordic accepts as the NORDIC_Raw toolbox."""
+    toolbox = root / "NORDIC_Raw"
+    toolbox.mkdir(exist_ok=True)
+    (toolbox / "NIFTI_NORDIC.m").write_text("function NIFTI_NORDIC(varargin)\nend\n")
+    cfg["paths"]["nordic_toolbox_dir"] = str(toolbox)
+    return cfg
+
+
+@pytest.mark.parametrize("toolbox", ["", "empty_dir", "missing"])
+def test_nordic_refuses_a_toolbox_dir_without_nifti_nordic(monkeypatch, tmp_path, toolbox):
+    """Unset (the shipped default) or wrong, the job used to queue, fail inside
+    MATLAB, and report exit 0. Refused before anything is written."""
+    import duckbrain.core.nordic as N
+
+    monkeypatch.setattr(N, "get_bold_runs", lambda bids, sub, ses: [tmp_path / "a_bold.nii.gz"])
+    monkeypatch.setattr(P, "submit_job", lambda *a, **k: pytest.fail("submitted"))
+    cfg = _config(tmp_path)
+    if toolbox == "empty_dir":
+        (tmp_path / "empty_dir").mkdir()
+    cfg["paths"]["nordic_toolbox_dir"] = str(tmp_path / toolbox) if toolbox else ""
+    with pytest.raises(PipelineError, match="nordic_toolbox_dir"):
+        advance_one(cfg, "nordic", "008", "")
+    assert not (tmp_path / "derivatives" / "nordic").exists()
+
+
 def test_nordic_launch_stamps_derivative_provenance(monkeypatch, tmp_path):
     import json
 
@@ -213,7 +239,7 @@ def test_nordic_launch_stamps_derivative_provenance(monkeypatch, tmp_path):
     monkeypatch.setattr(P, "build_context", lambda *a, **k: {})
     monkeypatch.setattr(P, "render_sbatch", lambda template, ctx: "#script")
     monkeypatch.setattr(P, "submit_job", lambda script, job_name, scripts_dir=None: "JOBN")
-    cfg = _config(tmp_path)
+    cfg = _with_toolbox(_config(tmp_path), tmp_path)
     advance_one(cfg, "nordic", "008", "")
     # NORDIC writes no provenance itself, so duckbrain stamps the derivative root
     # in the same BIDS-Derivatives format the checker reads from other tools.
@@ -1129,7 +1155,7 @@ def test_nordic_stamp_records_matlab_as_its_own_generatedby_entry(monkeypatch, t
     monkeypatch.setattr(P, "build_context", lambda *a, **k: {})
     monkeypatch.setattr(P, "render_sbatch", lambda template, ctx: "#script")
     monkeypatch.setattr(P, "submit_job", lambda script, job_name, scripts_dir=None: "JOBN")
-    cfg = _config(tmp_path)
+    cfg = _with_toolbox(_config(tmp_path), tmp_path)
     cfg["nordic"] = {"matlab_module": "matlab/R2024a"}
     advance_one(cfg, "nordic", "008", "")
     desc = json.loads(

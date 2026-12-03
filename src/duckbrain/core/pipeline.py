@@ -395,6 +395,21 @@ def _build_nordic(
     bolds = get_bold_runs(paths["bids_dir"], subject, session)
     if not bolds:
         raise PipelineError("No BOLD runs found for this subject/session.")
+    # The job addpath()s this directory and calls NIFTI_NORDIC from it. Unset, or
+    # pointing anywhere without that function, the job fails inside MATLAB, so
+    # refuse here, before the queue wait and before the provenance stamp below
+    # describes a run that cannot happen.
+    toolbox = nordic_toolbox_dir(config)
+    if not toolbox:
+        raise PipelineError(
+            "paths.nordic_toolbox_dir is not set. Point it at a NORDIC_Raw checkout "
+            "(Setup page, or [paths] in your user config)."
+        )
+    if not (Path(toolbox) / "NIFTI_NORDIC.m").is_file():
+        raise PipelineError(
+            f"paths.nordic_toolbox_dir ({toolbox}) has no NIFTI_NORDIC.m; "
+            "it must be the NORDIC_Raw toolbox directory."
+        )
     # NORDIC is a MATLAB job that writes no provenance of its own — stamp the
     # derivative root so it carries on-disk provenance in the same format the
     # consistency checker reads from tool-written derivatives. Guarded: a

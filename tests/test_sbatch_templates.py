@@ -534,6 +534,23 @@ def test_nordic_denoise_does_not_interpolate_into_the_matlab_literal():
     assert "getenv('DUCKBRAIN_NORDIC_TOOLBOX')" in script
 
 
+def test_nordic_denoise_fails_when_matlab_fails_or_writes_nothing():
+    """Under ``matlab -r "...; exit;"`` an error() skipped the exit, MATLAB read
+    EOF at its prompt and returned 0, so a failed denoise reported success.
+    ``-batch`` exits non-zero on an uncaught error, and a zero exit still has to
+    leave the output file behind."""
+    script = render_sbatch(
+        "nordic_denoise",
+        build_context(
+            _cfg(), "nordic_denoise", subject="04", session="01", bold_count=2, scripts_dir="/s"
+        ),
+    )
+    matlab = next(ln for ln in script.splitlines() if ln.lstrip().startswith("matlab "))
+    assert " -batch " in matlab and " -r " not in matlab
+    assert '[ ! -s "${OUT_DIR}/${BOLD_BASENAME}" ]' in script
+    assert script.rstrip().endswith("exit $EXIT_CODE")
+
+
 def test_extra_flags_stays_an_unquoted_shell_fragment():
     """The one deliberately trusted field: quoting it would collapse several
     flags into a single argument."""

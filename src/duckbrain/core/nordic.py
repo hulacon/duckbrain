@@ -50,49 +50,6 @@ def get_bold_runs(
     return nii_glob(func_dir, "*_bold")
 
 
-def build_nordic_matlab_command(
-    bold_path: str | Path,
-    output_dir: str | Path,
-    nordic_toolbox_dir: str | Path,
-    matlab_module: str = "matlab/R2024a",
-) -> str:
-    """Build the MATLAB command string for NORDIC denoising.
-
-    Parameters
-    ----------
-    bold_path : path
-        Input BOLD NIfTI.
-    output_dir : path
-        Directory for denoised output.
-    nordic_toolbox_dir : path
-        Path to NORDIC_Raw MATLAB toolbox.
-    matlab_module : str
-        Module to load for MATLAB.
-
-    Returns
-    -------
-    str
-        Shell command to execute NORDIC denoising.
-    """
-    bold_path = Path(bold_path)
-    output_dir = Path(output_dir)
-    nordic_toolbox_dir = Path(nordic_toolbox_dir)
-
-    # Get the directory containing nordic_denoise.m (shipped with duckbrain)
-    scripts_dir = Path(__file__).resolve().parents[3] / "scripts"
-
-    matlab_cmd = (
-        f"addpath('{nordic_toolbox_dir}'); "
-        f"addpath('{scripts_dir}'); "
-        f"nordic_denoise('{bold_path}', '{output_dir}'); "
-        f"exit;"
-    )
-
-    return (
-        f'module load {matlab_module} && matlab -nodisplay -nosplash -nodesktop -r "{matlab_cmd}"'
-    )
-
-
 def anat_dirs_for_subject(bids_dir: str | Path, subject: str) -> list[Path]:
     """Every ``anat`` dir belonging to *subject*, across all sessions.
 
