@@ -797,3 +797,36 @@ def test_a_sweep_that_indexes_nothing_still_writes_its_record(tmp_path: Path) ->
     assert db.execute("SELECT count(*) FROM files").fetchone() == (0,)
     assert "dataset_relpath" in [c[0] for c in db.execute("DESCRIBE files").fetchall()]
     assert db.execute("SELECT count(*) FROM datasets").fetchone() == (1,)
+
+
+# ---- audit 261202 F-51.1 ----
+
+
+def _described(ds: Path, sources: list) -> Path:
+    ds.mkdir(parents=True, exist_ok=True)
+    (ds / "dataset_description.json").write_text(
+        json.dumps({"Name": "x", "BIDSVersion": "1.9.0", "SourceDatasets": sources})
+    )
+    return ds
+
+
+def test_a_doi_only_source_is_not_the_dataset_itself(tmp_path: Path) -> None:
+    ds = _described(tmp_path / "derivatives" / "x", [{"DOI": "10.1/abc"}])
+    assert sweep.read_provenance(tmp_path, ds)["sources"] == "doi:10.1/abc"
+
+
+def test_a_null_url_is_no_source(tmp_path: Path) -> None:
+    ds = _described(tmp_path / "derivatives" / "x", [{"URL": None}])
+    prov = sweep.read_provenance(tmp_path, ds)
+    assert prov["sources"] is None
+    assert "unresolved_sources" not in prov
+
+
+def test_a_leading_slash_in_a_bids_uri_stays_inside_the_link(tmp_path: Path) -> None:
+    (tmp_path / "sub-01").mkdir()
+    ds = _described(tmp_path / "derivatives" / "x", [])
+    meta = json.loads((ds / "dataset_description.json").read_text())
+    meta["SourceDatasets"] = [{"URL": "bids:raw:/sub-01"}]
+    meta["DatasetLinks"] = {"raw": "../.."}
+    (ds / "dataset_description.json").write_text(json.dumps(meta))
+    assert sweep.read_provenance(tmp_path, ds)["sources"] == "sub-01"

@@ -56,6 +56,23 @@ def dataset_kind(rel: str) -> str:
     return "internal" if parts & INTERNAL_COMPONENTS else "canonical"
 
 
+def _source_reference(src: dict[str, Any]) -> str:
+    """One SourceDatasets entry as the reference it names, or "" for none.
+
+    BIDS allows an entry with only a ``DOI``. Read as ``URL: ""`` it resolved to
+    the dataset's own directory and recorded the dataset as its own source; a
+    ``"URL": null`` became the string ``"None"``.
+    """
+    url = src.get("URL")
+    if url not in (None, ""):
+        return str(url)
+    doi = src.get("DOI")
+    if doi in (None, ""):
+        return ""
+    doi = str(doi)
+    return doi if doi.startswith("doi:") else f"doi:{doi}"
+
+
 def read_provenance(root: pathlib.Path, dataset: pathlib.Path) -> dict[str, Any]:
     """Provenance from dataset_description.json: pipeline, version, sources.
 
@@ -74,7 +91,9 @@ def read_provenance(root: pathlib.Path, dataset: pathlib.Path) -> dict[str, Any]
     try:
         meta = json.loads(dd.read_text())
         generated_by = (meta.get("GeneratedBy") or [{}])[0]
-        urls = [str(src.get("URL", "")) for src in meta.get("SourceDatasets") or []]
+        urls = [
+            u for u in (_source_reference(src) for src in meta.get("SourceDatasets") or []) if u
+        ]
         links = meta.get("DatasetLinks") or {}
         if not isinstance(links, dict):
             raise TypeError(f"DatasetLinks is a {type(links).__name__}, not an object")
@@ -101,7 +120,9 @@ def read_provenance(root: pathlib.Path, dataset: pathlib.Path) -> dict[str, Any]
             if "://" in link or link.startswith("doi:"):
                 sources.append(url)  # links to a remote dataset: keep verbatim
                 continue
-            path = dataset / link / rest if colon and link else None
+            # The path is dataset-relative; a leading "/" would make it absolute
+            # and step out of the linked dataset.
+            path = dataset / link / rest.lstrip("/") if colon and link else None
         target: pathlib.Path | None = None
         if path is not None:
             try:
