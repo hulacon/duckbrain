@@ -223,6 +223,23 @@ _CLASSIFICATION_PATTERNS = [
 # would be a cycle. Pinned by `test_a_diffusion_series_named_like_a_fieldmap_is_not_paired`.
 EMITTED_CLASSIFICATIONS = frozenset({"anat", "func", "sbref", "fmap", "dwi"})
 
+#: Why a phase EPI is not converted, as the plan shows it.
+PHASE_EPI_REASON = (
+    "it is the phase image of a complex (magnitude + phase) EPI export; duckbrain "
+    "converts the magnitude only, and its NORDIC is magnitude-only"
+)
+
+
+def _is_phase_epi(header: SeriesHeader | None) -> bool:
+    return bool(
+        header is not None
+        and header.is_epi
+        and not header.is_spin_echo
+        and header.is_phase
+        and header.mr_acquisition_type.upper() == "2D"
+    )
+
+
 #: What the classifier leaves when nothing placed a series: the only verdicts the
 #: fieldmap name fallback in :func:`detect_fieldmaps` may overrule.
 _UNCLASSIFIED = frozenset({"", "unknown"})
@@ -343,6 +360,8 @@ def classify_series(
             s.classification = classification
             s.suffix_hint = suffix
             s.classified_by = "header"
+            if classification == "derived" and _is_phase_epi(s.header):
+                s.drop_reason = PHASE_EPI_REASON
         else:
             s.classification = _classify_one(s.description)
             s.suffix_hint = ""

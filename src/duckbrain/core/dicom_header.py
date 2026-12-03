@@ -107,8 +107,12 @@ class SeriesHeader:
 
     @property
     def is_phase(self) -> bool:
-        """Phase image — the 'P' of a gradient-echo fieldmap's magnitude/phase pair."""
-        return "P" in self.image_type
+        """Phase image: the phase half of a GRE fieldmap or of a complex EPI.
+
+        Classic Siemens writes ``P`` in ImageType; the enhanced (XA) dialect spells
+        the complex component out, ``PHASE`` beside ``MAGNITUDE``.
+        """
+        return "P" in self.image_type or "PHASE" in self.image_type
 
 
 # `Any`, not `object`, for the raw tag values below: each of these three
@@ -369,6 +373,13 @@ def classify_from_header(header: SeriesHeader) -> tuple[str, str]:
             # A spin-echo EPI acquired as a handful of volumes is the pepolar
             # fieldmap; the BOLD runs beside it are gradient-echo.
             return "fmap", "epi"
+        if header.is_phase:
+            # The phase half of a complex (magnitude + phase) BOLD export. It has
+            # the magnitude's every other property, so without this it read as
+            # another BOLD run and was numbered run-2 of its task. duckbrain
+            # converts magnitude only (its NORDIC is magnitude-only too), so it
+            # is dropped, and classify_series says why.
+            return "derived", ""
         # Nothing in the header distinguishes a single-band reference from its
         # parent BOLD — same ImageType, TR, flip angle and sequence. Being one
         # volume is the only separator, and it is exact: 34/34 sbref are one

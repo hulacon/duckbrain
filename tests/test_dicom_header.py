@@ -814,3 +814,30 @@ def test_acquisition_time_is_read_for_fieldmap_binding(tmp_path):
     _write_classic(tmp_path / "Series_7_fieldmap1", 4, acquisition_time="141550.020000")
     header = read_series_header(tmp_path / "Series_7_fieldmap1")
     assert header.series_time == pytest.approx(14 * 3600 + 15 * 60 + 50.02)
+
+
+# --- phase EPI (audit 261202 F-24) -------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "dialect, phase_type",
+    [
+        (classic, ("ORIGINAL", "PRIMARY", "P", "ND")),
+        (enhanced, ("ORIGINAL", "PRIMARY", "FMRI", "NONE", "PHASE")),
+    ],
+    ids=["classic", "enhanced"],
+)
+def test_the_phase_half_of_a_complex_bold_export_is_not_another_run(dialect, phase_type):
+    """Magnitude and phase share every other property. The phase read as a
+    second BOLD run with the same description, so the run mapping numbered it
+    run-2 and fed phase values to fMRIPrep as BOLD."""
+    from duckbrain.core.dcm2bids_config import build_task_run_mapping
+
+    series = [
+        SeriesInfo(11, "task-rest_bold", Path("/x"), 200, header=dialect()),
+        SeriesInfo(12, "task-rest_bold", Path("/x"), 200, header=dialect(image_type=phase_type)),
+    ]
+    classify_series(series)
+    assert [s.classification for s in series] == ["func", "derived"]
+    assert "phase image" in series[1].drop_reason
+    assert [e.series_number for e in build_task_run_mapping(series)] == [11]
