@@ -249,7 +249,18 @@ on `main` since 5209390).
   - Orthogonal fieldmap halves get a warning, not an error. sdcflows'
     3dQwarp path refuses them, while TOPUP models each image's own axis.
 
-**Next: F-48 onward**, then F-20 and F-21.
+**Medium findings, F-48 and F-49: fixed.**
+- F-48: all four parts.
+  - Part 4, **corrected**: a parsed task is already sanitized. Only a
+    rule's task was not, so that is where labels that sanitize alike
+    collided. Lower-casing **does not stand**: sanitizing keeps case, so
+    `task-Rest` and `task-rest` are distinct files.
+- F-49: all five parts, with one sub-claim not standing.
+  - Part 4: "`plan_warnings` gets the unfiltered fieldmaps" is true but
+    changes nothing. `generate_session_config` acts only on error findings,
+    and none of those reads `fieldmaps`. Left as is.
+
+**Next: F-50 onward**, then F-20 and F-21.
 
 <a id="43"></a>
 ## #43 — Running duckbrain on mmmdata

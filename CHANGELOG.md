@@ -229,6 +229,32 @@ actual checkout (e.g. `v0.1.0-3-gabc1234`), not the release number below — see
   glob or `{"any": [...]}`, a list `custom_entities`, or list-valued
   `B0Field*` keys load instead of crashing, and the table says what it
   cannot show.
+- **Auto-assign:** a top-up's new sessions skip numbers the subject
+  already holds in sourcedata. A new folder for a subject ingested without
+  sessions is held with a note instead of making an invalid mixed layout,
+  and a subject that already has sessions keeps getting them.
+- **Fieldmap detection:** a non-numeric ReproIn `run-` (such as `run-01a`)
+  no longer stops detection for the session. An unnamed pair and a group
+  named like its key no longer overwrite each other. A gradient-echo key
+  suffixed twice no longer writes an illegal `acq-` value.
+- **The phase-encoding probe** follows DICOMs that are themselves links (a
+  DataLad dataset), skips dotfiles such as `.DS_Store`, and maps back
+  `_ph`, `_real` and `_imaginary` sidecars.
+- **Run numbers:** a counted run no longer takes a number an explicit
+  `run-` token uses. Rule tasks that write the same label share one count.
+  Under `nd_duplicates = "both"` the two reconstructions of a run share its
+  number.
+- **participants.tsv:** a missing sex or age is written as `n/a`, not as an
+  empty cell.
+- **Conversion provenance** is found when dcm2bids configs live in
+  `dcm2bids_config_dir`, and an unset `sourcedata_dir` is never read as the
+  working directory.
+- **DICOM headers** with a malformed `ImagePositionPatient` or
+  `RFEchoTrainLength` no longer stop the series listing.
+- **Bulk conversion** counts a session converted to uncompressed `.nii` as
+  already converted.
+- **Physio QA:** `n/a` dropouts no longer shorten a trigger channel's
+  measured onset period.
 
 - **Saving settings no longer deletes the comments in a config file.**
   Every GUI save (Setup, task and fieldmap mappings, expectations, series
