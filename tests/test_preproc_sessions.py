@@ -92,3 +92,48 @@ def test_get_bold_runs_session_layout(tmp_path):
     assert len(get_bold_runs(tmp_path, "001", "01")) == 1
     # asking for the no-session layout must NOT pick up the ses- files
     assert get_bold_runs(tmp_path, "001", "") == []
+
+
+# ---- audit 261202 F-41 ------------------------------------------------------
+
+
+@pytest.mark.parametrize("flags", ["--session-label=01", "--track-sessions=1 --nthreads 4"])
+def test_the_equals_spelling_of_a_session_flag_is_refused_too(flags):
+    """Matched on the bare token, `--session-label=01` passed the refusal and
+    the job died at workflow build after its queue wait."""
+    from duckbrain.core.fmriprep import session_tracking_conflict
+
+    assert session_tracking_conflict(flags)
+
+
+def test_the_output_dir_is_not_bound_again_read_only(tmp_path):
+    """--derivatives at the output dir (anat reuse) bound one path rw and ro."""
+    kw = _base_cmd_kwargs(tmp_path)
+    cmd = build_fmriprep_command(derivatives=kw["output_dir"], **kw)
+    assert f"{kw['output_dir']}:{kw['output_dir']}:ro" not in cmd
+    assert "--derivatives" in cmd
+
+
+def test_a_sessionless_run_gets_a_work_dir_of_its_own(tmp_path):
+    from duckbrain.core.mriqc import build_mriqc_command
+
+    kw = _base_cmd_kwargs(tmp_path)
+    cmd = build_fmriprep_command(**kw)
+    assert cmd[cmd.index("-w") + 1] == str(tmp_path / "work" / "sub-001")
+    qc = build_mriqc_command(tmp_path / "bids", tmp_path / "q", tmp_path / "w", "m.sif", "001")
+    assert qc[qc.index("-w") + 1] == str(tmp_path / "w" / "mriqc_sub-001")
+
+
+def test_a_dry_run_writes_nothing(tmp_path):
+    from duckbrain.core.fmriprep import run_fmriprep
+
+    cmd = run_fmriprep(dry_run=True, session="01", **_base_cmd_kwargs(tmp_path))
+    assert "--bids-filter-file" in cmd
+    assert not (tmp_path / "work").exists()
+
+
+def test_the_mriqc_builder_bounds_threads_as_the_template_does(tmp_path):
+    from duckbrain.core.mriqc import build_mriqc_command
+
+    qc = build_mriqc_command(tmp_path, tmp_path / "q", tmp_path / "w", "m.sif", "001", nprocs=6)
+    assert qc[qc.index("--omp-nthreads") + 1] == "6"

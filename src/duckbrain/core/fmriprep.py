@@ -63,7 +63,14 @@ def session_tracking_conflict(extra_flags: str) -> str:
         or (t == "--subject-anatomical-reference" and tokens[i + 1 : i + 2] == ["sessionwise"])
         for i, t in enumerate(tokens)
     )
-    found: list[str] = [f for f in ("--track-sessions", "--session-label") if f in tokens]
+    # `--session-label=01` is the same flag as `--session-label 01`; matched
+    # on the bare token only, the `=` form passed the refusal and the job died
+    # at workflow build after its queue wait.
+    found: list[str] = [
+        f
+        for f in ("--track-sessions", "--session-label")
+        if any(t == f or t.startswith(f + "=") for t in tokens)
+    ]
     if sessionwise:
         found.append("--subject-anatomical-reference sessionwise")
     if not found:
@@ -238,6 +245,8 @@ def build_fmriprep_command(
     bids_filter_file: str | Path | None = None,
     extra_args: list[str] | None = None,
     fmriprep_version: str = "",
+    *,
+    write_filter: bool = True,
 ) -> list[str]:
     """Construct a Singularity run command for fMRIPrep.
 
@@ -290,9 +299,9 @@ def build_fmriprep_command(
     if output_spaces is None:
         output_spaces = ["MNI152NLin2009cAsym:res-2", "fsaverage6", "func", "T1w", "fsnative"]
 
-    # Session-isolated work dir to prevent race conditions
-    if session:
-        work_dir = work_dir / f"sub-{subject}_ses-{session}"
+    # A work dir per unit, sessionless too: two subjects' jobs sharing one
+    # nipype cache race exactly as two sessions' do.
+    work_dir = work_dir / (f"sub-{subject}_ses-{session}" if session else f"sub-{subject}")
 
     binds = [
         f"{bids_dir}:{bids_dir}:ro",
@@ -301,8 +310,10 @@ def build_fmriprep_command(
         f"{fs_license.parent}:{fs_license.parent}:ro",
     ]
 
-    if derivatives:
-        derivatives = Path(derivatives)
+    # Not when it is the output dir (the anat-reuse case): binding one path
+    # read-write and read-only makes Singularity drop one of the two, as
+    # fmriprep.sbatch.j2 already says and guards.
+    if derivatives and Path(derivatives) != output_dir:
         binds.append(f"{derivatives}:{derivatives}:ro")
     # A caller's filter file can sit anywhere (duckbrain's own go to the log
     # dir), so it is bound by itself; the session filter below is written into
@@ -346,7 +357,9 @@ def build_fmriprep_command(
     if bids_filter_file:
         cmd.extend(["--bids-filter-file", str(bids_filter_file)])
     elif session:
-        filter_path = write_session_filter(work_dir / "bids_filter.json", session)
+        filter_path = work_dir / "bids_filter.json"
+        if write_filter:  # a dry run describes the command and writes nothing
+            write_session_filter(filter_path, session)
         cmd.extend(["--bids-filter-file", str(filter_path)])
 
     cmd.extend(session_tracking_args(fmriprep_version, shlex.join(extra_args or [])))
@@ -364,7 +377,7 @@ def run_fmriprep(
 
     All kwargs are forwarded to build_fmriprep_command.
     """
-    cmd = build_fmriprep_command(**kwargs)
+    cmd = build_fmriprep_command(**kwargs, write_filter=not dry_run)
     if dry_run:
         return cmd
     return subprocess.run(cmd, capture_output=True, text=True, check=False)

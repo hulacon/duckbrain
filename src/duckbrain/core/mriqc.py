@@ -59,9 +59,11 @@ def build_mriqc_command(
     work_dir = Path(work_dir)
     container_path = Path(container_path)
 
-    # Session-isolated work dir
-    if subject and session:
-        work_dir = work_dir / f"mriqc_sub-{subject}_ses-{session}"
+    # A work dir per unit, sessionless subjects included.
+    if subject:
+        work_dir = work_dir / (
+            f"mriqc_sub-{subject}_ses-{session}" if session else f"mriqc_sub-{subject}"
+        )
 
     binds = [
         f"{bids_dir}:{bids_dir}:ro",
@@ -80,6 +82,10 @@ def build_mriqc_command(
             str(output_dir),
             analysis_level,
             "--nprocs",
+            str(nprocs),
+            # As mriqc.sbatch.j2 does, and for its reason: one multi-threaded
+            # node at a time is the only bound on synthstrip's memory.
+            "--omp-nthreads",
             str(nprocs),
             "--mem-gb",
             str(mem_gb),
