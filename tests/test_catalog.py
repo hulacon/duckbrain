@@ -275,8 +275,17 @@ def test_dataset_kind_is_rule_driven() -> None:
 
 
 def test_dataset_slug_flattens_paths(tmp_path: Path) -> None:
-    assert sweep.dataset_slug(tmp_path, tmp_path) == "raw"
-    assert sweep.dataset_slug(tmp_path, tmp_path / "derivatives" / "x") == "derivatives__x"
+    assert sweep.dataset_slug(tmp_path, tmp_path).startswith("raw-")
+    assert sweep.dataset_slug(tmp_path, tmp_path / "derivatives" / "x").startswith(
+        "derivatives__x-"
+    )
+
+
+def test_dataset_slugs_never_collide(tmp_path: Path) -> None:
+    """audit 261202 F-51.2: a collision silently replaced one parquet file."""
+    pairs = [(tmp_path, tmp_path / "raw"), (tmp_path / "a" / "b", tmp_path / "a__b")]
+    for one, other in pairs:
+        assert sweep.dataset_slug(tmp_path, one) != sweep.dataset_slug(tmp_path, other)
 
 
 def test_read_provenance_shapes(tmp_path: Path) -> None:

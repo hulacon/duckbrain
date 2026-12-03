@@ -10,6 +10,7 @@ table, never fatal — failures are data here.
 from __future__ import annotations
 
 import datetime
+import hashlib
 import json
 import pathlib
 import time
@@ -41,9 +42,17 @@ INTERNAL_COMPONENTS: frozenset[str] = frozenset(
 
 
 def dataset_slug(root: pathlib.Path, dataset: pathlib.Path) -> str:
-    """Filesystem-safe name for a dataset's parquet file."""
-    rel = dataset.relative_to(root)
-    return "raw" if str(rel) == "." else str(rel).replace("/", "__")
+    """Filesystem-safe name for a dataset's parquet file, distinct per dataset.
+
+    The readable part alone collided: the root and a dataset at ``raw/`` were
+    both ``raw``, and ``a/b`` and ``a__b`` were both ``a__b``, so one parquet
+    file silently replaced the other. A short hash of the relative path makes
+    the name unique. Nothing reads these files by name: the sweep deletes them
+    all first and builds the catalog from a glob.
+    """
+    rel = str(dataset.relative_to(root))
+    readable = "raw" if rel == "." else rel.replace("/", "__")
+    return f"{readable}-{hashlib.sha256(rel.encode()).hexdigest()[:10]}"
 
 
 def dataset_kind(rel: str) -> str:
