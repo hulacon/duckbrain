@@ -240,6 +240,12 @@ edited_df = st.data_editor(
 )
 
 # ---- Ingestion ----
+# A cleared cell comes back from st.data_editor as None, not "". Left as None
+# it passed the `!= ""` filter below and was ingested as sub-None.
+for _col in ("bids_subject", "bids_session"):
+    edited_df[_col] = edited_df[_col].map(
+        lambda v: "" if v is None or (not isinstance(v, str) and pd.isna(v)) else str(v).strip()
+    )
 selected = edited_df[edited_df["select"] == True]  # noqa: E712
 
 if not selected.empty:
@@ -339,7 +345,10 @@ if not selected.empty:
 
             st.subheader("Ingestion Results")
             st.dataframe(pd.DataFrame(results), width="stretch", hide_index=True)
-            _collisions = [r for r in results if r["status"].startswith("NOT ingested")]
+            # Collisions only: an invalid label is "NOT ingested" too, and was
+            # reported under the banner saying another folder had its slot.
+            _collisions = [r for r in results if r["status"] == "NOT ingested — collision"]
+            _invalid = [r for r in results if r["status"] == "NOT ingested — invalid label"]
             _errors = [r for r in results if r["status"] == "error"]
             _written = [r for r in results if r["status"] == "ingested"]
             if _collisions:
@@ -348,6 +357,12 @@ if not selected.empty:
                     "another folder is already mapped to the same subject/session. "
                     "Their DICOMs are not in sourcedata:\n"
                     + "\n".join(f"- `{r['folder']}` — {r['path']}" for r in _collisions)
+                )
+            if _invalid:
+                st.error(
+                    f"**{len(_invalid)} session(s) were not ingested** because their "
+                    "BIDS subject or session label is not valid:\n"
+                    + "\n".join(f"- `{r['folder']}` — {r['path']}" for r in _invalid)
                 )
             if _errors:
                 st.error(

@@ -143,3 +143,34 @@ def test_a_refused_dicom_sort_is_reported_not_a_traceback(project, tmp_path):
     next(b for b in at.button if b.label == "Sort DICOMs").click().run()
     assert not at.exception
     assert any("DICOM sort stopped" in e.value and "overlap" in e.value for e in at.error)
+
+
+# ---- audit 261202 F-52.3 ----
+
+
+def _edit_and_ingest(project, row_edit):
+    """Edit row 0, then press Ingest. An edit set through session_state lasts
+    one AppTest run, so it is set again for the run the click triggers."""
+    at = AppTest.from_file(PAGE, default_timeout=60).run()
+    key = f"session_editor_{at.session_state['_editor_rev']}"
+    edit = {"edited_rows": {0: row_edit}, "added_rows": [], "deleted_rows": []}
+    at.session_state[key] = edit
+    at.run()
+    at.session_state[key] = edit
+    next(b for b in at.button if b.label == "Ingest Selected Sessions").click().run()
+    return at
+
+
+def test_a_cleared_subject_cell_is_not_sub_none(project):
+    at = _edit_and_ingest(project, {"select": True, "bids_subject": None})
+    assert not at.exception
+    assert not (project / "sourcedata" / "sub-None").exists()
+    assert any("missing a BIDS subject" in w.value for w in at.warning)
+
+
+def test_an_invalid_label_is_not_reported_as_a_collision(project):
+    at = _edit_and_ingest(project, {"select": True, "bids_subject": "a-b"})
+    assert not at.exception
+    errors = " ".join(e.value for e in at.error)
+    assert "already mapped to the same subject/session" not in errors
+    assert "label is not valid" in errors
