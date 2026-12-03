@@ -355,7 +355,7 @@ def test_na_unit_is_not_runnable_and_counts_as_done(tmp_path):
     from duckbrain.core.pipeline import stage_runnable
 
     _touch(tmp_path / "sourcedata" / "sub-01" / "dicom" / "0001.dcm")
-    _touch(tmp_path / "sub-01" / "anat" / "sub-01_T1w.nii.gz")  # converted
+    _bids_anat_func(tmp_path)  # converted, with a BOLD for NORDIC to denoise
     config = _config(tmp_path)
     row = survey_project(config).loc[0]
 
@@ -1345,3 +1345,37 @@ def test_tree_recording_a_raw_input_is_graded_against_the_project_bids_dir(tmp_p
     _seed_bold_runs(tmp_path, "sub-01", 2)
     _fmriprep_runs(tmp_path, "fmriprep", "sub-01", (1, 2), raw_link="/data/bids")
     assert survey_project(_nordic_config(tmp_path)).loc[0, "fmriprep"] == Status.COMPLETE
+
+
+# ---- audit 261202 F-45.1: nothing to process is n/a, not missing -------------
+
+
+def test_nordic_is_na_for_a_converted_unit_with_no_bold(tmp_path):
+    """Graded MISSING, it offered a NORDIC job with no input forever, and held
+    the unit's fMRIPrep behind it under use_nordic."""
+    from duckbrain.core.pipeline import stage_runnable
+
+    _touch(tmp_path / "sub-01" / "anat" / "sub-01_T1w.nii.gz")
+    config = _nordic_config(tmp_path)
+    row = survey_project(config).loc[0]
+    assert row["nordic"] == Status.NA
+    assert not stage_runnable(row, "nordic", config)
+    assert stage_runnable(row, "fmriprep", config)
+
+
+def test_mriqc_is_na_for_a_converted_unit_with_nothing_it_rates(tmp_path):
+    _touch(tmp_path / "sub-01" / "fmap" / "sub-01_dir-AP_epi.nii.gz")
+    assert survey_project(_config(tmp_path)).loc[0, "mriqc"] == Status.NA
+
+
+def test_mriqc_still_owes_a_dwi_only_unit(tmp_path):
+    """MRIQC rates DWI by default; duckbrain does not grade it, but the unit
+    is owed a run, so it is not n/a."""
+    _touch(tmp_path / "sub-01" / "dwi" / "sub-01_dwi.nii.gz")
+    assert survey_project(_config(tmp_path)).loc[0, "mriqc"] == Status.MISSING
+
+
+def test_an_unconverted_unit_is_missing_not_na(tmp_path):
+    _touch(tmp_path / "sourcedata" / "sub-01" / "dicom" / "0001.dcm")
+    row = survey_project(_nordic_config(tmp_path)).loc[0]
+    assert row["nordic"] == Status.MISSING and row["mriqc"] == Status.MISSING

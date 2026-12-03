@@ -1034,7 +1034,10 @@ def test_fmriprep_use_nordic_swaps_input_to_bids_format(monkeypatch, tmp_path):
 
 
 def test_fmriprep_use_nordic_without_denoised_raises(monkeypatch, tmp_path):
-    _patch_fmriprep_deps(monkeypatch, tmp_path, denoised=[])
+    # Raw BIDS holds a BOLD: a unit with none has nothing for NORDIC to do and
+    # is launched (test_an_anat_only_unit_launches_without_nordic_output).
+    raw = [tmp_path / "sub-008_task-x_bold.nii.gz"]
+    _patch_fmriprep_deps(monkeypatch, tmp_path, denoised=[], raw=raw)
     cfg = _config(tmp_path)
     cfg["nordic"] = {"use_nordic": True}
     with pytest.raises(PipelineError, match="no NORDIC-denoised"):
@@ -2067,3 +2070,33 @@ def test_fmriprep_refuses_flags_that_hand_it_a_session_list(monkeypatch, tmp_pat
         _fmriprep_script(monkeypatch, tmp_path, cfg, session="01")
     # Refused before the filter file is written.
     assert not list(Path(cfg["paths"]["log_dir"]).glob("bids_filter_*.json"))
+
+
+# ---- audit 261202 F-45.1 ----------------------------------------------------
+
+
+def test_an_anat_only_unit_launches_without_nordic_output(monkeypatch, tmp_path):
+    """No BOLD in raw BIDS: NORDIC has nothing to denoise, so its absence is
+    no reason to refuse. The staged tree still carries the subject's anat."""
+    cap = _patch_fmriprep_deps(monkeypatch, tmp_path, denoised=[], raw=[])
+    cfg = _config(tmp_path)
+    cfg["nordic"] = {"use_nordic": True}
+    advance_one(cfg, "fmriprep", "008", "")
+    assert cap["ctx"]["bids_dir"].endswith("/derivatives/nordic/bids_format")
+
+
+def test_an_na_nordic_satisfies_fmriprep_but_an_na_ingest_does_not_open_conversion():
+    row = {
+        "subject": "08",
+        "session": "",
+        "ingested": "n/a",
+        "converted": "complete",
+        "nordic": "n/a",
+        "fmriprep": "missing",
+        "converted_job": "",
+        "fmriprep_job": "",
+    }
+    on = {"nordic": {"use_nordic": True}}
+    assert stage_runnable(row, "fmriprep", on) is True
+    # An external-BIDS project ingests nothing; that must not offer dcm2bids.
+    assert stage_runnable({**row, "converted": "missing"}, "converted", on) is False

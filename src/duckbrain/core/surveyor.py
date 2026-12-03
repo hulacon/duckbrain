@@ -872,7 +872,41 @@ def _mriqc_expected_found(config: Config, subject: str, session: str) -> tuple[s
     return expected, found
 
 
+def _converted_without(
+    config: Config, subject: str, session: str, suffixes: tuple[str, ...]
+) -> bool:
+    """True when the unit is converted but holds no image with one of *suffixes*.
+
+    A stage with nothing to process in a converted unit is n/a there, not
+    missing: graded MISSING, it offered a job with no input forever and, for
+    NORDIC under ``use_nordic``, held the unit's fMRIPrep behind it. A unit not
+    converted yet is not n/a, only not ready, so it keeps its MISSING.
+    """
+    from .ingestion import nii_glob
+
+    root = Path(config["paths"]["bids_dir"])
+    held = False
+    try:
+        for p in nii_glob(root, _fmt("{ss}/**/*", subject, session)):
+            if not p.is_file() or p.stat().st_size == 0:
+                continue
+            if p.name.split(".")[0].rsplit("_", 1)[-1] in suffixes:
+                return False
+            held = True
+    except (OSError, ValueError):
+        return False
+    return held
+
+
+#: Every suffix MRIQC 24 rates with its default ``--modalities``, which the job
+#: does not narrow. DWI is rated by MRIQC but not graded here, so a DWI-only
+#: unit is owed a run and cannot be called n/a.
+_MRIQC_RUN_SUFFIXES = ("T1w", "T2w", "bold", "dwi")
+
+
 def _mriqc_status(config: Config, subject: str, session: str) -> Status:
+    if _converted_without(config, subject, session, _MRIQC_RUN_SUFFIXES):
+        return Status.NA
     paths = config["paths"]
     root = Path(paths["derivatives_dir"]) / "mriqc"
     if not root.is_dir():
@@ -892,6 +926,8 @@ def _mriqc_status(config: Config, subject: str, session: str) -> Status:
 
 
 def _nordic_status(config: Config, subject: str, session: str) -> Status:
+    if _converted_without(config, subject, session, ("bold",)):
+        return Status.NA
     paths = config["paths"]
     root = Path(paths["derivatives_dir"]) / "nordic"
     if not root.is_dir():

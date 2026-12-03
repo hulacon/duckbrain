@@ -272,8 +272,11 @@ def _build_fmriprep(
 
         nordic_root = f"{derivatives_dir}/nordic"
         denoised = get_bold_runs(nordic_root, subject, session)
+        raw_bolds = get_bold_runs(paths["bids_dir"], subject, session)
         unit = f"sub-{subject}{('/ses-' + session) if session else ''}"
-        if not denoised:
+        # A unit with no BOLD at all (anat-only) has nothing for NORDIC to do;
+        # the staged tree still carries the subject's anat, so fMRIPrep runs.
+        if raw_bolds and not denoised:
             raise PipelineError(
                 f"use_nordic is on but no NORDIC-denoised BOLDs were found for {unit}. "
                 "Run the NORDIC stage first."
@@ -286,10 +289,7 @@ def _build_fmriprep(
         def _stem(p: Path) -> str:
             return p.name.removesuffix(".gz").removesuffix(".nii")
 
-        missing = sorted(
-            {_stem(b) for b in get_bold_runs(paths["bids_dir"], subject, session)}
-            - {_stem(d) for d in denoised}
-        )
+        missing = sorted({_stem(b) for b in raw_bolds} - {_stem(d) for d in denoised})
         if missing:
             raise PipelineError(
                 f"use_nordic is on but {len(missing)} BOLD run(s) of {unit} have no "
@@ -1679,6 +1679,10 @@ def survey_live(
     return matrix
 
 
+#: Dependencies whose n/a grade is per unit and means "nothing to produce".
+_NA_SATISFIES = frozenset({"nordic"})
+
+
 def stage_runnable(row: pd.Series, stage: str, config: Config | None = None) -> bool:
     """Whether *stage* can be launched now for the unit in *row* (a survey_live row).
 
@@ -1709,6 +1713,13 @@ def stage_runnable(row: pd.Series, stage: str, config: Config | None = None) -> 
         else ((spec.depends_on,) if spec.depends_on else ())
     )
     for dep in deps:
-        if row.get(dep) != Status.COMPLETE.value:
-            return False
+        if row.get(dep) == Status.COMPLETE.value:
+            continue
+        # NORDIC is n/a in a converted unit with no BOLD: nothing to denoise,
+        # so nothing to wait for. Other n/a dependencies are not satisfied:
+        # `ingested` n/a means an external-BIDS project, where conversion must
+        # never be offered.
+        if dep in _NA_SATISFIES and row.get(dep) == Status.NA.value:
+            continue
+        return False
     return True
