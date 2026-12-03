@@ -69,6 +69,7 @@ from .expectations import (
     has_bids_unit,
     observe,
 )
+from .fileio import atomic_write_text
 from .ingestion import sub_ses_relpath
 from .nordic import get_bold_runs, nordic_output_dir
 from .pipeline import _resolve_log_dir, read_submissions
@@ -76,8 +77,8 @@ from .surveyor import (
     Status,
     _entity_key,
     _expected_bold_keys,
-    _fmriprep_input_dir,
     _fmriprep_status,
+    _fmriprep_tree_input_dir,
     discover_units,
 )
 
@@ -482,7 +483,9 @@ def _measure_sdc(config: Config) -> tuple[list[ConsistencyIssue], int]:
     root = Path(derivatives) / "fmriprep"
     if not root.is_dir():
         return [], 0
-    input_root = Path(_fmriprep_input_dir(config))
+    # The input this tree records (DatasetLinks.raw), as the surveyor grades it,
+    # not the NORDIC toggle, which says what the *next* launch will read.
+    input_root = Path(_fmriprep_tree_input_dir(config, "fmriprep"))
 
     issues: list[ConsistencyIssue] = []
     judged = 0
@@ -554,7 +557,7 @@ def _first_volumes_match(raw: Path, denoised: Path) -> bool:
             return False
         va = np.asanyarray(a.dataobj[..., 0] if len(a.shape) == 4 else a.dataobj)
         vb = np.asanyarray(b.dataobj[..., 0] if len(b.shape) == 4 else b.dataobj)
-        return bool(np.allclose(va, vb, rtol=1e-6, atol=0.0))
+        return bool(np.allclose(va, vb, rtol=1e-6, atol=0.0, equal_nan=True))
     except Exception:
         return False
 
@@ -646,7 +649,7 @@ def _sdc_fingerprint(config: Config) -> str:
     return _files_fingerprint(
         [
             (Path(paths["derivatives_dir"]) / "fmriprep", reportlets),
-            (Path(_fmriprep_input_dir(config)), "sub-*/**/func/*_bold.json"),
+            (Path(_fmriprep_tree_input_dir(config, "fmriprep")), "sub-*/**/func/*_bold.json"),
         ]
     )
 
@@ -799,17 +802,19 @@ def run_expensive_checks(config: Config) -> CheckSnapshot:
     )
     path = checks_snapshot_path(config)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w") as f:
-        json.dump(
-            {
-                "ran_at": snapshot.ran_at,
-                "fingerprint": snapshot.fingerprint,
-                "issues": [asdict(i) for i in snapshot.issues],
-                "checked": snapshot.checked,
-            },
-            f,
-            indent=2,
-        )
+    # Serialized whole, then renamed in: a run that fails part-way (or a
+    # reader racing it) keeps the previous snapshot rather than a truncated
+    # one the reader takes for "not measured yet".
+    text = json.dumps(
+        {
+            "ran_at": snapshot.ran_at,
+            "fingerprint": snapshot.fingerprint,
+            "issues": [asdict(i) for i in snapshot.issues],
+            "checked": snapshot.checked,
+        },
+        indent=2,
+    )
+    atomic_write_text(path, text)
     return snapshot
 
 

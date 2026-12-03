@@ -290,3 +290,48 @@ def test_every_expensive_check_declares_a_fingerprint():
     assert expensive, "Slice C registered the outcome family"
     assert all(c.fingerprint is not None for c in expensive)
     assert {c.cost for c in REGISTRY} == {CHEAP, EXPENSIVE}
+
+
+# ---- audit 261202 F-57 ----
+
+
+def test_sdc_reads_the_input_the_tree_records_not_the_toggle(tmp_path):
+    """The canonical tree was built from raw BIDS (its DatasetLinks say so) and
+    the NORDIC toggle is now on. The check read the toggle's input, an empty
+    NORDIC tree, found no declaring runs, and stayed silent."""
+    _complete_fmriprep_unit(tmp_path, sdc="None")
+    _write_json(
+        tmp_path / "derivatives" / "fmriprep" / "dataset_description.json",
+        {"Name": "fMRIPrep", "DatasetLinks": {"raw": str(tmp_path / "bids")}},
+    )
+    config = _config(tmp_path)
+    config["nordic"]["use_nordic"] = True
+    assert len(_sdc_issues(config)) == 1
+
+
+def test_identical_volumes_with_nan_voxels_match(tmp_path):
+    """NaN != NaN: a no-op NORDIC copy of a volume holding NaN was acquitted."""
+    data = np.arange(24, dtype="float32").reshape(2, 2, 2, 3)
+    data[0, 0, 0, :] = np.nan
+    for name in ("raw.nii.gz", "denoised.nii.gz"):
+        nib.Nifti1Image(data, np.eye(4)).to_filename(str(tmp_path / name))
+    assert checks._first_volumes_match(tmp_path / "raw.nii.gz", tmp_path / "denoised.nii.gz")
+
+
+def test_a_run_that_fails_while_writing_keeps_the_previous_snapshot(tmp_path, monkeypatch):
+    """checks.json was opened "w" before serializing: a failure part-way left a
+    truncated file, which the reader takes for "not measured yet"."""
+    _complete_fmriprep_unit(tmp_path, sdc="None")
+    config = _config(tmp_path)
+    run_expensive_checks(config)
+    assert read_checks_snapshot(config) is not None
+
+    def _boom(_):
+        raise RuntimeError("serialization failed")
+
+    monkeypatch.setattr(checks, "asdict", _boom)
+    try:
+        run_expensive_checks(config)
+    except RuntimeError:
+        pass
+    assert read_checks_snapshot(config) is not None
