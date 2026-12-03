@@ -1036,15 +1036,22 @@ def verdict_panel(scope: Scope, reviewer: str) -> None:
         help="Saved with the decision you pick — a note on its own is not a verdict.",
     )
 
-    def _record(verdict: str) -> None:
-        qc.save_decision(
-            scope.decisions_dir,
-            run_key,
-            verdict,
-            reason=st.session_state.get(f"reason_{run_key}", ""),
-            reviewer=reviewer,
-        )
+    def _record(verdict: str) -> bool:
+        try:
+            qc.save_decision(
+                scope.decisions_dir,
+                run_key,
+                verdict,
+                reason=st.session_state.get(f"reason_{run_key}", ""),
+                reviewer=reviewer,
+            )
+        except (ValueError, OSError) as exc:
+            # A record save_decision cannot read is refused rather than reset,
+            # and the refusal names the file; say so instead of crashing the page.
+            st.error(f"{run_key}: not recorded. {exc}")
+            return False
         queue_toast(f"{run_key}: {verdict}")
+        return True
 
     col1, col2, col3 = st.columns(3)
     for col, verdict, label in (
@@ -1053,8 +1060,7 @@ def verdict_panel(scope: Scope, reviewer: str) -> None:
         (col3, "investigate", "Investigate"),
     ):
         with col:
-            if st.button(label, key=f"{verdict}_{run_key}", width="stretch"):
-                _record(verdict)
+            if st.button(label, key=f"{verdict}_{run_key}", width="stretch") and _record(verdict):
                 st.rerun()
 
 

@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any, TypedDict
 import pandas as pd
 
 from duckbrain.core import qc_domains
+from duckbrain.core.fileio import atomic_write_text, locked
 
 if TYPE_CHECKING:
     from ..config import Config
@@ -519,16 +520,13 @@ def save_decision(
             f"Pass automated=True for tooling-written records."
         )
 
+    # run_key names a file: anything that could make it name a path elsewhere
+    # is refused, rather than written wherever it points.
+    if not run_key or run_key in (".", "..") or any(c in run_key for c in ("/", "\\", "\x00")):
+        raise ValueError(f"Invalid run_key {run_key!r}: it must be a bare BIDS run name.")
+
     decisions_dir = Path(decisions_dir)
     decision_file = decisions_dir / f"{run_key}_decision.json"
-
-    history = []
-    if decision_file.exists():
-        try:
-            with open(decision_file) as f:
-                history = _history_of(json.load(f))
-        except (OSError, json.JSONDecodeError):
-            history = []
 
     entry = {
         "decision": decision,
@@ -544,11 +542,33 @@ def save_decision(
         # is a run verdict, and every record written before domains existed must
         # keep reading as exactly that.
         entry["domain"] = domain
-    history.append(entry)
 
     decisions_dir.mkdir(parents=True, exist_ok=True)
-    with open(decision_file, "w") as f:
-        json.dump({"run_key": run_key, "decisions": history}, f, indent=2)
+    # Read, append and replace under one lock, so two reviewers (or a reviewer
+    # and an automated writer) cannot lose each other's entry. The replace is
+    # atomic, so a reader never sees a truncated record. A record that cannot be
+    # read is refused, not reset: treating it as empty used to overwrite the
+    # whole append-only history with this one entry.
+    with locked(decision_file):
+        history: list[DecisionEntry] = []
+        if decision_file.exists():
+            try:
+                data = json.loads(decision_file.read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+                raise ValueError(
+                    f"{decision_file} exists but cannot be read ({exc}); not overwriting its "
+                    "history. Repair it or move it aside, then record the decision again."
+                ) from exc
+            if not isinstance(data, dict):
+                raise ValueError(
+                    f"{decision_file} is not a decision record (top level is "
+                    f"{type(data).__name__}); not overwriting it."
+                )
+            history = _history_of(data)
+        history.append(entry)
+        atomic_write_text(
+            decision_file, json.dumps({"run_key": run_key, "decisions": history}, indent=2)
+        )
 
     return decision_file
 

@@ -354,6 +354,18 @@ class TestInspection:
         assert record["decision"] == "keep"
         assert record["reviewer"]
 
+    def test_a_record_that_cannot_be_read_is_reported_not_reset(self, full):
+        """save_decision refuses to overwrite an unreadable record; the page
+        says so, rather than crashing or silently resetting its history."""
+        at = _run(INSPECT)
+        [b for b in at.button if b.label == "Keep"][0].click().run()
+        (written,) = _decisions_dir(full).glob("*_decision.json")
+        written.write_text("{damaged")
+        [b for b in at.button if b.label == "Exclude"][0].click().run()
+        assert not at.exception
+        assert any("not recorded" in e.value for e in at.error)
+        assert written.read_text() == "{damaged"
+
     def test_a_note_alone_is_not_a_verdict(self, full):
         """#17.10, pinned again on the page that now owns the verdict."""
         at = _run(INSPECT)

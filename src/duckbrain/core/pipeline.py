@@ -21,8 +21,8 @@ from __future__ import annotations
 import json
 import os
 import sys
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -1337,33 +1337,17 @@ def record_submission(
         )
 
 
-@contextmanager
-def _log_lock(path: Path) -> Iterator[None]:
+def _log_lock(path: Path) -> AbstractContextManager[None]:
     """Hold an exclusive lock on ``<path>.lock`` (best effort).
 
     Two people's GUIs append to one project's log. The append alone is a single
     small write, but the header migration replaces the file, and an append
-    landing during that replace goes to the old file and is lost. POSIX
-    ``lockf`` is coherent across GPFS nodes. If locking is not possible, the
-    write goes ahead unlocked: losing a record to a race is less bad than
-    losing it to a lock that cannot be taken.
+    landing during that replace goes to the old file and is lost. The lock
+    itself is :func:`.fileio.locked`.
     """
-    import fcntl
+    from .fileio import locked
 
-    lock = path.with_name(path.name + ".lock")
-    try:
-        fd = os.open(lock, os.O_RDWR | os.O_CREAT, 0o664)
-    except OSError:
-        yield
-        return
-    try:
-        try:
-            fcntl.lockf(fd, fcntl.LOCK_EX)
-        except OSError:
-            pass
-        yield
-    finally:
-        os.close(fd)
+    return locked(path)
 
 
 def _append_submission(path: Path, fields: list[str]) -> Path:

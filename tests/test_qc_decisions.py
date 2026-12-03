@@ -149,6 +149,41 @@ class TestReadsBothSchemas:
         assert [e["decision"] for e in data["decisions"]] == ["keep", "exclude"]
         assert data["decisions"][0]["reviewer"] == ""
 
+    @pytest.mark.parametrize("bad", ["../escape", "a/b", "/abs/path", "..", "", "a\x00b"])
+    def test_run_key_cannot_name_a_path_outside_the_decisions_dir(self, tmp_path, bad):
+        decisions = tmp_path / "decisions"
+        with pytest.raises(ValueError, match="run_key"):
+            qc.save_decision(decisions, bad, "keep", reviewer="ben")
+        assert not list(tmp_path.rglob("*_decision.json"))
+
+    @pytest.mark.parametrize("content", ["{not json", "[]", '"a string"'])
+    def test_saving_over_an_unreadable_record_refuses_and_keeps_it(self, tmp_path, content):
+        """An unreadable record used to be treated as empty and overwritten,
+        erasing the append-only history it held."""
+        path = tmp_path / f"{KEY}_decision.json"
+        path.write_text(content)
+        with pytest.raises(ValueError, match="not overwriting"):
+            qc.save_decision(tmp_path, KEY, "keep", reviewer="ben")
+        assert path.read_text() == content
+
+    def test_concurrent_writers_lose_no_entries(self, tmp_path):
+        """Two reviewers' GUIs (threads in one Streamlit process, or two
+        processes) append to one record. Unlocked, a read-modify-write lost the
+        other's entry, and a reader that caught the file mid-truncate reset the
+        history to empty."""
+        from concurrent.futures import ThreadPoolExecutor
+
+        def write(i):
+            qc.save_decision(tmp_path, KEY, "keep", reviewer=f"r{i}")
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            list(pool.map(write, range(40)))
+        data = json.loads((tmp_path / f"{KEY}_decision.json").read_text())
+        assert sorted(e["reviewer"] for e in data["decisions"]) == sorted(
+            f"r{i}" for i in range(40)
+        )
+        assert not list(tmp_path.glob(".*.tmp"))
+
     def test_unreadable_file_is_skipped(self, tmp_path):
         (tmp_path / f"{KEY}_decision.json").write_text("{not json")
         assert qc.load_decisions(tmp_path) == {}
