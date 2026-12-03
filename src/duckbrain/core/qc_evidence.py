@@ -81,7 +81,10 @@ class EvidenceHit:
         ``acq-MPR · desc-preproc`` is the whole point.
         """
         target = parse_entities(self.run_key)
-        own = set(parse_entities(self.figure.pattern.replace("*", "")))
+        # Only entities the pattern fixes a value for. A wildcard one
+        # (``space-*``) is exactly what tells the hits apart, so stripping it
+        # labelled every space the same.
+        own = {k for k, v in parse_entities(self.figure.pattern.replace("*", "")).items() if v}
         extra = {
             k: v
             for k, v in parse_entities(path.stem).items()
@@ -169,6 +172,11 @@ def find_figure(
         if qsiprep_dir is None:
             return EvidenceHit(figure=figure, run_key=run_key)
         directory = qsiprep_figures_dir(qsiprep_dir, subject, target.get("ses", ""))
+        # A tree QSIPrep wrote with a subject-level anatomical reference (one
+        # duckbrain adopted rather than launched) keeps every session's figures
+        # in sub-XX/figures, as find_qsiprep_report already allows for.
+        if not directory.is_dir():
+            directory = qsiprep_figures_dir(qsiprep_dir, subject)
     else:
         directory = figures_dir(fmriprep_dir, subject)
     keys = RUN_ENTITIES if figure.scope == "run" else SUBJECT_ENTITIES
@@ -235,7 +243,10 @@ def runs_with_figures(fmriprep_dir: Path | str, subject: str, modality: str = "b
     keys: set[str] = set()
     for path in sorted(directory.glob(f"*_{modality}.svg")):
         entities = parse_entities(path.stem)
-        if "task" not in entities:
+        # A BOLD figure without a task is subject-level, not a run. Anatomical
+        # figures never carry one, so requiring it for every modality left the
+        # T1w and T2w fallback lists empty.
+        if modality == "bold" and "task" not in entities:
             continue
         keys.add(build_run_key(entities, modality))
     return sorted(keys)

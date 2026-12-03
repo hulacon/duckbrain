@@ -415,3 +415,40 @@ class TestQsiprepFigures:
         ]
         found = {h.figure.key for h in hits if h.found}
         assert found == {"dwi_sdc", "dwi_seg"}
+
+
+# ---- audit 261202 F-50.2 ----
+
+
+def test_two_template_spaces_are_labelled_apart(tmp_path):
+    """The ``space-*`` pattern stripped the very entity that tells them apart."""
+    norm = next(e for e in get_domain("alignment").evidence if e.key == "norm")
+    root = _tree(
+        tmp_path,
+        "sub-010",
+        ["sub-010_space-MNI152NLin2009cAsym_T1w.svg", "sub-010_space-MNI152NLin6Asym_T1w.svg"],
+    )
+    hit = ev.find_figure(root, norm, "sub-010_task-rest_run-1_bold")
+    assert {hit.label_for(p) for p in hit.paths} == {
+        "space-MNI152NLin2009cAsym",
+        "space-MNI152NLin6Asym",
+    }
+
+
+def test_anatomical_figures_give_the_no_mriqc_fallback_a_t1w_list(tmp_path):
+    root = _tree(tmp_path, "sub-010", ["sub-010_desc-reconall_T1w.svg"])
+    assert ev.all_runs_with_figures(root, "T1w") == ["sub-010_T1w"]
+
+
+def test_a_subject_level_qsiprep_tree_still_shows_its_figures(tmp_path):
+    figures = tmp_path / "qsiprep" / "sub-01" / "figures"
+    figures.mkdir(parents=True)
+    for tail in QSIPREP_SESSION:
+        (figures / f"sub-01_ses-01_{tail}").write_text("<svg/>")
+    hit = ev.find_figure(
+        "/no/fmriprep",
+        _dwi_figure("artifact", "dwi_denoising"),
+        "sub-01_ses-01_dwi",
+        qsiprep_dir=tmp_path / "qsiprep",
+    )
+    assert hit.paths
