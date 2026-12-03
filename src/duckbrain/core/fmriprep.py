@@ -304,6 +304,11 @@ def build_fmriprep_command(
     if derivatives:
         derivatives = Path(derivatives)
         binds.append(f"{derivatives}:{derivatives}:ro")
+    # A caller's filter file can sit anywhere (duckbrain's own go to the log
+    # dir), so it is bound by itself; the session filter below is written into
+    # work_dir, which is already bound.
+    if bids_filter_file:
+        binds.append(f"{bids_filter_file}:{bids_filter_file}:ro")
 
     cmd = ["singularity", "run", *isolation_flags()]
     for b in binds:

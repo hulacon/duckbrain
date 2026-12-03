@@ -81,6 +81,9 @@ singularity run {{ container_flags }} \
   -B "$WORK_DIR:$WORK_DIR" \
   -B {{ (fs_license_dir ~ ":" ~ fs_license_dir ~ ":ro") | sh }} \
 {% if derivatives and derivatives != output_dir %}  -B {{ (derivatives ~ ":" ~ derivatives ~ ":ro") | sh }} \
+{% endif %}{# The filter file lives in the project's log dir, which no bind above
+   covers (and under use_nordic, bids_dir is the nordic input tree, not the
+   project), so it is bound by itself, read-only, at its own path. #}{% if filter_file %}  -B {{ (filter_file ~ ":" ~ filter_file ~ ":ro") | sh }} \
 {% endif %}  {{ container_path | sh }} \
   {{ bids_dir | sh }} {{ output_dir | sh }} participant \
   --participant-label {{ subject | sh }} \

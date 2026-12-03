@@ -345,6 +345,47 @@ def test_fmriprep_survives_a_path_with_spaces_and_metacharacters():
     assert argv[argv.index("--output-spaces") + 1] == "MNI152NLin2009cAsym:res-2"
 
 
+def _bind_sources(argv):
+    return [argv[i + 1].split(":")[0] for i, a in enumerate(argv) if a == "-B"]
+
+
+def _visible(path, argv):
+    """Whether *path* exists inside the container: some bind covers it."""
+    return any(path == src or path.startswith(src.rstrip("/") + "/") for src in _bind_sources(argv))
+
+
+@pytest.mark.parametrize("step", ["fmriprep", "qsiprep"])
+def test_the_bids_filter_file_is_visible_inside_the_container(step):
+    """duckbrain writes the filter into <project>/code/logs. Nothing else binds
+    that (under use_nordic, bids_dir is the nordic input tree), so the
+    container could not open the file it was told to read."""
+    filt = "/projects/study/code/logs/bids_filter_04_01.json"
+    ctx = build_context(
+        _cfg(),
+        step,
+        **dict(
+            _TEMPLATE_DEFAULTS[step],
+            bids_dir="/projects/study/derivatives/nordic/bids_format",
+            filter_file=filt,
+            # The defaults' "/" would bind the whole filesystem and hide the gap.
+            fs_license="/opt/fs/license.txt",
+            fs_license_dir="/opt/fs",
+        ),
+    )
+    argv = _singularity_argv(render_sbatch(step, ctx))
+    assert filt in argv
+    assert _visible(filt, argv)
+
+
+def test_build_fmriprep_command_binds_a_callers_filter_file():
+    from duckbrain.core.fmriprep import build_fmriprep_command
+
+    cmd = build_fmriprep_command(
+        "/b", "/o", "/w", "04", "/c/f.simg", "/opt/lic.txt", bids_filter_file="/elsewhere/f.json"
+    )
+    assert _visible("/elsewhere/f.json", cmd)
+
+
 def test_mriqc_survives_a_path_with_spaces_and_metacharacters():
     ctx = build_context(
         _nasty_cfg(),
