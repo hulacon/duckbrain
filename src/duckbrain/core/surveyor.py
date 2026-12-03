@@ -265,10 +265,22 @@ def _merged_coverage(
 
     Where either side has no count, the check stands down to the name test
     alone. Then the board claims no more than it did before the counts existed.
+
+    **Each expected key belongs to one output: the most specific one that
+    covers it.** Found keys are taken from most entities to fewest, and a key a
+    more specific output already claimed is not charged to a coarser one. A
+    session with an unqualified AP/PA pair and an ``acq-b2000`` pair gets two
+    outputs, ``sub-01_ses-01`` and ``sub-01_ses-01_acq-b2000``. By name the
+    first covers all four inputs, so it was held to all four inputs' volumes,
+    failed, and credited none: a fully successful run read PARTIAL for good. A
+    key is claimed whether or not its output passes: inputs a specific output
+    lost are not made up by a coarser one.
     """
     covered: set[str] = set()
-    for key, volumes in found:
-        mine = {e for e in expected if _covers(key, e)}
+    claimed: set[str] = set()
+    for key, volumes in sorted(found, key=lambda kv: len(_entities(kv[0])), reverse=True):
+        mine = {e for e in expected if e not in claimed and _covers(key, e)}
+        claimed |= mine
         counts = [expected[e] for e in mine]
         known = [c for c in counts if c is not None]
         if volumes is not None and len(known) == len(counts) and volumes * divisor < sum(known):

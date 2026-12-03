@@ -406,6 +406,43 @@ def test_an_averaged_merge_owes_half_the_volumes(tmp_path, flags):
     assert _survey(config) == Status.COMPLETE.value
 
 
+_TWO_ACQ = ("dir-AP", "dir-PA", "acq-b2000_dir-AP", "acq-b2000_dir-PA")
+
+
+def _two_acquisitions(tmp_path, *, b2000_volumes):
+    """An unqualified AP/PA pair (3 volumes each) and an acq-b2000 pair (4 each),
+    merged by QSIPrep into one output per acquisition."""
+    config = _project(tmp_path, dwi=_TWO_ACQ)
+    bids = tmp_path / "sub-01" / "ses-01" / "dwi"
+    for name in _TWO_ACQ:
+        _bval(bids / f"sub-01_ses-01_{name}_dwi.bval", 4 if "acq-" in name else 3)
+    dwi = tmp_path / "derivatives" / "qsiprep" / "sub-01" / "ses-01" / "dwi"
+    plain = "sub-01_ses-01_space-ACPC_desc-preproc_dwi"
+    b2000 = "sub-01_ses-01_acq-b2000_space-ACPC_desc-preproc_dwi"
+    _finished(tmp_path, f"{plain}.nii.gz", f"{b2000}.nii.gz")
+    _bval(dwi / f"{plain}.bval", 6)
+    _bval(dwi / f"{b2000}.bval", b2000_volumes)
+    return config
+
+
+def test_each_input_is_charged_to_its_most_specific_output(tmp_path):
+    """By name the unqualified output covers all four inputs, so it was held to
+    all 14 volumes, failed with its 6, and credited nothing: a fully successful
+    run read PARTIAL for good. Each input now belongs to the most specific
+    output that covers it."""
+    config = _two_acquisitions(tmp_path, b2000_volumes=8)
+    assert _survey(config) == Status.COMPLETE.value
+    assert run_progress(config, "qsiprep", "01", "01") == (4, 4)
+
+
+def test_a_short_specific_output_is_not_made_up_by_a_coarser_one(tmp_path):
+    """The acq-b2000 output lost volumes. Its inputs stay uncredited; the
+    unqualified output does not absorb them."""
+    config = _two_acquisitions(tmp_path, b2000_volumes=5)
+    assert _survey(config) == Status.PARTIAL.value
+    assert run_progress(config, "qsiprep", "01", "01") == (2, 4)
+
+
 def test_concat_owes_every_volume(tmp_path):
     config = _four_pe_with_bvals(tmp_path)
     config["qsiprep"]["extra_flags"] = "--distortion-group-merge concat"
