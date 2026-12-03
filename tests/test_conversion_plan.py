@@ -1068,3 +1068,31 @@ def test_a_config_naming_an_absent_anat_series_is_reported():
     }
     joined = " | ".join(read_config_into_table(config, series).unrepresentable)
     assert "series 40 is named in the config but not in this session" in joined
+
+
+def test_a_gre_key_suffixed_twice_still_gets_a_legal_entity():
+    """audit 261202 F-48.2: two GRE pairs and two pepolar pairs sharing one
+    name suffix a GRE key twice (greFieldMapping-2-2); stripping one -N wrote
+    acq-greFieldMapping-2."""
+    from duckbrain.core.dicom_inspect import detect_fieldmaps
+
+    pepolar = [
+        SeriesInfo(series_number=n, description=d, path=None, file_count=3)
+        for n, d in (
+            (1, "fmap-epi_acq-greFieldMapping_dir-AP"),
+            (2, "fmap-epi_acq-greFieldMapping_dir-PA"),
+            (3, "fmap-epi_acq-greFieldMapping_dir-AP"),
+            (4, "fmap-epi_acq-greFieldMapping_dir-PA"),
+        )
+    ]
+    series = [
+        *pepolar,
+        *_gre_pair(5, 6, "gre_field_mapping"),
+        *_gre_pair(9, 10, "gre_field_mapping"),
+    ]
+    classify_series(series)
+    fieldmaps = detect_fieldmaps(series)
+    assert any(k.count("-") >= 2 for k in fieldmaps.groups), fieldmaps.groups
+    for entity in fieldmaps.group_entities.values():
+        for token in entity.split("_"):
+            assert token.partition("-")[2].isalnum(), f"{token} is not a legal entity"

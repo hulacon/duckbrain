@@ -444,3 +444,35 @@ def test_get_bold_series(mock_dicom_session):
     # Higher threshold excludes rest (200 < 250)
     bolds_high = get_bold_series(series, min_volumes=250)
     assert len(bolds_high) == 3  # encoding run-1, encoding run-2, retrieval run-1
+
+
+# ---- audit 261202 F-48.2 ----
+
+
+def test_a_non_numeric_reproin_run_is_paired_by_order_not_a_crash():
+    """The entity pattern admits letters, and int("01a") ended detection."""
+    series = _named(["fmap-epi_dir-AP_run-01a", "fmap-epi_dir-PA_run-01a"])
+    fmaps = detect_fieldmaps(series)
+    assert fmaps.groups == {"": {"ap": 1, "pa": 2}}
+    assert any("run-01a" in w and "not a number" in w for w in fmaps.warnings)
+
+
+def test_an_unnamed_pair_and_a_group_named_like_its_key_both_survive():
+    """Unnamed pairs are keyed by run label ("1"), and ReproIn acq-1 names a
+    group "1"; the later silently replaced the earlier."""
+    series = _named(
+        [
+            "fmap-epi_dir-AP_run-1",
+            "fmap-epi_dir-PA_run-1",
+            "fmap-epi_dir-AP_run-2",
+            "fmap-epi_dir-PA_run-2",
+            "fmap-epi_acq-1_dir-AP",
+            "fmap-epi_acq-1_dir-PA",
+        ]
+    )
+    fmaps = detect_fieldmaps(series)
+    assert sorted(fmaps.groups.values(), key=lambda d: d["ap"]) == [
+        {"ap": 1, "pa": 2},
+        {"ap": 3, "pa": 4},
+        {"ap": 5, "pa": 6},
+    ]

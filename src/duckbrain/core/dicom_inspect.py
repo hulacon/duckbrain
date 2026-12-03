@@ -884,8 +884,16 @@ def detect_fieldmaps(series_list: list[SeriesInfo]) -> FieldmapDetection:
             # ``acq-`` is the group; ``run-`` distinguishes repeats of it.
             strategy = "series_description"
             group_name = reproin.get("acq", "")
-            if reproin.get("run"):
-                explicit_runs.setdefault(group_name, {})[s.series_number] = int(reproin["run"])
+            run_token = reproin.get("run", "")
+            if run_token.isdigit():
+                explicit_runs.setdefault(group_name, {})[s.series_number] = int(run_token)
+            elif run_token:
+                # The entity pattern admits letters (run-01a), and int() of
+                # that ended detection for the whole session.
+                warnings.append(
+                    f"Series_{s.series_number}_{s.description} carries run-{run_token}, "
+                    "which is not a number; it is paired by acquisition order instead"
+                )
         else:
             group_name = _extract_fmap_group(desc_lower)
             if group_name:
@@ -910,6 +918,12 @@ def detect_fieldmaps(series_list: list[SeriesInfo]) -> FieldmapDetection:
                 # Unnamed pairs are keyed by run label, except a sole pair,
                 # which keeps the historical empty-name group.
                 key = "" if total_pairs == 1 else str(label)
+            # An unnamed pair keyed "1" and a group named "1" (ReproIn acq-1)
+            # shared a key, and the later one silently replaced the earlier.
+            base, n = key, 2
+            while key in groups:
+                key = f"{base}-{n}"
+                n += 1
             groups[key] = pair
             if total_pairs == 1:
                 # Sole pair keeps the historical bare ``dir-<X>_epi`` filename.
@@ -959,7 +973,9 @@ def detect_fieldmaps(series_list: list[SeriesInfo]) -> FieldmapDetection:
         # can never hold a hyphen of their own and this suffix is unambiguous.
         # A repeat is what `run-` is for; that is also how the pepolar path
         # spells it.
-        bases = [(key, re.sub(r"-\d+$", "", key)) for key, _ in gre_keys]
+        # Every trailing -N, not just one: a pair suffixed in both namespaces
+        # (gre-2, then gre-2-2) kept "gre-2" and wrote acq-gre-2.
+        bases = [(key, re.sub(r"(?:-\d+)+$", "", key)) for key, _ in gre_keys]
         repeats = Counter(base for _, base in bases)
         run_index: dict[str, int] = {}
         for key, base in bases:
