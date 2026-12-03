@@ -203,11 +203,16 @@ def _duckbrain_converted(config: Config) -> bool:
     converted tree, so the two answer alike. Both sourcedata layouts are checked
     (``sub-XX/`` and ``sub-XX/ses-YY/``, per ``ingestion.sub_ses_relpath``).
     """
-    src = Path((config.get("paths") or {}).get("sourcedata_dir", "") or "")
-    if not src.is_dir():
-        return False
+    paths = config.get("paths") or {}
+    # Both homes conversion.dcm2bids_config_dir knows: the [paths] override,
+    # where configs are written when sourcedata is read-only, and sourcedata
+    # itself, where earlier ones stay. An unset key is skipped rather than
+    # read as Path(""), which is the working directory.
+    roots = [paths.get("dcm2bids_config_dir"), paths.get("sourcedata_dir")]
     return any(
-        next(src.glob(pattern), None) is not None
+        next(Path(root).glob(pattern), None) is not None
+        for root in roots
+        if root and Path(root).is_dir()
         for pattern in ("sub-*/dcm2bids_config.json", "sub-*/ses-*/dcm2bids_config.json")
     )
 

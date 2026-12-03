@@ -477,3 +477,26 @@ def test_an_empty_participant_value_is_written_as_n_a(tmp_path):
 
     path = write_participants_tsv(tmp_path, [{"participant_id": "sub-01", "sex": "", "age": None}])
     assert path.read_text().splitlines()[1] == "sub-01\tn/a\tn/a"
+
+
+# ---- audit 261202 F-49.2 ----
+
+
+def test_a_conversion_is_found_in_the_dcm2bids_config_dir_override(tmp_path):
+    from duckbrain.core.bids_metadata import _duckbrain_converted
+
+    cfgdir = tmp_path / "configs"
+    (cfgdir / "sub-01" / "ses-01").mkdir(parents=True)
+    (cfgdir / "sub-01" / "ses-01" / "dcm2bids_config.json").write_text("{}")
+    (tmp_path / "sourcedata").mkdir()
+    paths = {"sourcedata_dir": str(tmp_path / "sourcedata"), "dcm2bids_config_dir": str(cfgdir)}
+    assert _duckbrain_converted({"paths": paths})
+
+
+def test_an_unset_sourcedata_dir_is_not_the_working_directory(tmp_path, monkeypatch):
+    from duckbrain.core.bids_metadata import _duckbrain_converted
+
+    (tmp_path / "sub-01").mkdir()
+    (tmp_path / "sub-01" / "dcm2bids_config.json").write_text("{}")
+    monkeypatch.chdir(tmp_path)
+    assert not _duckbrain_converted({"paths": {"sourcedata_dir": ""}})
