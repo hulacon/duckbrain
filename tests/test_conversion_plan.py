@@ -1096,3 +1096,31 @@ def test_a_gre_key_suffixed_twice_still_gets_a_legal_entity():
     for entity in fieldmaps.group_entities.values():
         for token in entity.split("_"):
             assert token.partition("-")[2].isalnum(), f"{token} is not a legal entity"
+
+
+# ---- audit 261202 F-59 ----
+
+
+def test_an_sbref_whose_entities_are_reordered_is_not_an_orphan():
+    """A hand-edited custom_entities may name the run's entities in another
+    order; the raw strings differed, so the reference was reported orphaned."""
+    series = [
+        _bold(9, "food", 1),
+        _series(8, "cmrr_mbep2d_bold_task-food_run-1_SBRef", n=1),
+    ]
+    plan, fieldmaps, _config = _plan_with_skip(series, skip=set())
+    ref = next(f for f in plan.files if f.suffix == "sbref")
+    ref.entities = "_".join(reversed(ref.entities.split("_")))
+    assert not [w for w in plan_warnings(plan, fieldmaps) if w.kind == "orphan-sbref"]
+
+
+def test_the_uncorrected_note_names_the_bold_side_field():
+    """A BOLD points at its fieldmap with B0FieldSource; B0FieldIdentifier is
+    the fieldmap's own."""
+    series = [_series(3, "se_epi_ap"), _series(4, "se_epi_pa"), _bold(9, "perFace", 1)]
+    plan, fieldmaps = _plan(series)
+    for f in plan.files:
+        if f.is_bold:
+            f.fmap_group = None
+    (note,) = [w for w in plan_warnings(plan, fieldmaps) if w.kind == "uncorrected"]
+    assert "B0FieldSource" in note.message and "B0FieldIdentifier" not in note.message

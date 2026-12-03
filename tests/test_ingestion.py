@@ -933,3 +933,18 @@ def test_a_non_ascii_alphanumeric_label_is_refused(label):
 
     with pytest.raises(InvalidLabel):
         validate_label(label, "subject")
+
+
+def test_every_dcm2bids_bind_is_absolute_from_relative_paths(tmp_path, monkeypatch):
+    """Singularity refuses a relative bind destination."""
+    from duckbrain.core.conversion import build_dcm2bids_command
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "dicom").mkdir()
+    cmd = build_dcm2bids_command(
+        "01", "01", "dicom", "bids", "code/config.json", "containers/dcm2bids.sif"
+    )
+    binds = [cmd[i + 1] for i, a in enumerate(cmd) if a == "-B"]
+    assert binds and all(Path(part).is_absolute() for b in binds for part in b.split(":")[:2])
+    for flag in ("-o", "-c"):
+        assert Path(cmd[cmd.index(flag) + 1]).is_absolute()

@@ -59,9 +59,11 @@ def build_dcm2bids_command(
     # resolved target is explicit and portable across Singularity/Apptainer configs
     # that restrict or don't follow symlinked bind sources.
     dicom_dir = Path(dicom_dir).resolve()
-    bids_dir = Path(bids_dir)
-    config_json = Path(config_json)
-    container_path = Path(container_path)
+    # The others too: a relative path made a relative -B spec, and Singularity
+    # refuses a bind destination that is not absolute.
+    bids_dir = Path(bids_dir).resolve()
+    config_json = Path(config_json).resolve()
+    container_path = Path(container_path).resolve()
 
     cmd = [
         "singularity",

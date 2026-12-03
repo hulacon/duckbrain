@@ -251,6 +251,11 @@ def _entities_text(value: object) -> str:
     return "" if value is None else str(value)
 
 
+def _entity_set(entities: str) -> frozenset[str]:
+    """An entity string's ``key-value`` tokens, order ignored."""
+    return frozenset(t for t in entities.split("_") if t)
+
+
 def _b0_ids(value: object) -> list[str]:
     """A ``B0Field*`` value as a list: BIDS allows a string or a list of them."""
     if isinstance(value, str):
@@ -721,13 +726,19 @@ def plan_warnings(
     # precisely so this comparison stays exact — so the check is keyed on each
     # datatype's main suffix rather than hardcoding `func`/`bold`.
     for datatype, main in (("func", "bold"), ("dwi", "dwi")):
+        # As sets of key-value tokens: a hand-edited custom_entities may name
+        # the same entities in another order, which is the same run.
         main_entities = {
-            f.entities for f in plan.files if f.datatype == datatype and f.suffix == main
+            _entity_set(f.entities)
+            for f in plan.files
+            if f.datatype == datatype and f.suffix == main
         }
         orphans = [
             f
             for f in sorted(plan.files, key=lambda f: f.series_number)
-            if f.datatype == datatype and f.suffix == "sbref" and f.entities not in main_entities
+            if f.datatype == datatype
+            and f.suffix == "sbref"
+            and _entity_set(f.entities) not in main_entities
         ]
         for f in orphans:
             out.append(
@@ -787,7 +798,7 @@ def plan_warnings(
                     severity="info",
                     message=(
                         f"{len(uncorrected)} bold run(s) will be written with no "
-                        "`B0FieldIdentifier`, so fMRIPrep will preprocess them "
+                        "`B0FieldSource`, so fMRIPrep will preprocess them "
                         "without distortion correction, even though this session "
                         "has a usable fieldmap pair. Intentional if you set the "
                         "binding to `none`."
