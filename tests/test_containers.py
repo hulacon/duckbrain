@@ -113,3 +113,18 @@ def test_rebuilt_image_at_same_path_is_not_served_from_cache(monkeypatch, tmp_pa
         ),
     )
     assert C.container_build_tag(img) == "t/x:2"
+
+
+def test_a_failed_inspect_is_not_remembered(monkeypatch, tmp_path):
+    """audit 261202 F-46.4: lru_cache kept the () of one failed inspect for
+    the life of the GUI process, so the image never got its provenance."""
+    img = tmp_path / "x.simg"
+    img.write_text("img")
+    _fake_inspect(monkeypatch, "", returncode=1)
+    assert C.inspect_labels(img) == {}
+    monkeypatch.setattr(
+        C.subprocess,
+        "run",
+        lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, stdout=_REAL_LABELS, stderr=""),
+    )
+    assert C.container_build_tag(img) == "nipreps/mriqc:24.0.2"

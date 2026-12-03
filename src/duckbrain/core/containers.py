@@ -98,6 +98,10 @@ _DEFFILE_BOOTSTRAP = "org.label-schema.usage.singularity.deffile.bootstrap"
 _INSPECT_TIMEOUT_S = 30
 
 
+class _InspectFailed(Exception):
+    """apptainer inspect did not answer. Raised so lru_cache does not keep it."""
+
+
 @lru_cache(maxsize=64)
 def _inspect_labels_cached(path: str, mtime: float, size: int) -> tuple[tuple[str, str], ...]:
     """Run ``apptainer inspect`` and parse ``key: value`` labels.
@@ -105,10 +109,15 @@ def _inspect_labels_cached(path: str, mtime: float, size: int) -> tuple[tuple[st
     Keyed on (path, mtime, size) so a rebuilt image at the same path re-inspects
     rather than serving a stale identity — the exact case build provenance exists
     to catch. Returns a tuple of pairs (hashable, so lru_cache accepts it).
+
+    Only an answer is cached. A failure raises :class:`_InspectFailed`, which
+    lru_cache does not store: returned as ``()``, one timeout on a busy login
+    node (or apptainer briefly off PATH) left the image without provenance
+    for the life of the GUI process.
     """
     exe = shutil.which("apptainer") or shutil.which("singularity")
     if not exe:
-        return ()
+        raise _InspectFailed
     try:
         proc = subprocess.run(
             [exe, "inspect", path],
@@ -117,10 +126,10 @@ def _inspect_labels_cached(path: str, mtime: float, size: int) -> tuple[tuple[st
             timeout=_INSPECT_TIMEOUT_S,
             check=False,
         )
-    except (OSError, subprocess.SubprocessError):
-        return ()
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise _InspectFailed from exc
     if proc.returncode != 0:
-        return ()
+        raise _InspectFailed
     labels = []
     for line in proc.stdout.splitlines():
         key, sep, value = line.partition(":")
@@ -136,7 +145,10 @@ def inspect_labels(container: str | Path) -> dict[str, str]:
         st = p.stat()
     except OSError:
         return {}
-    return dict(_inspect_labels_cached(str(p), st.st_mtime, st.st_size))
+    try:
+        return dict(_inspect_labels_cached(str(p), st.st_mtime, st.st_size))
+    except _InspectFailed:
+        return {}
 
 
 def container_build_tag(container: str | Path) -> str:
