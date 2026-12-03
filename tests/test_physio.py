@@ -267,3 +267,56 @@ def test_the_artifact_header_is_written_even_when_nothing_was_found(tmp_path):
     tsv = write_artifact(sweep(tmp_path), tmp_path / "out")
     assert tuple(tsv.read_text().splitlines()[0].split("\t")) == ARTIFACT_COLUMNS
     assert json.loads((tmp_path / "out" / "physio_reality.json").read_text())["Tally"] == {}
+
+
+# --------------------------------------------------------------------------
+# audit 261202 F-29
+# --------------------------------------------------------------------------
+
+
+def test_a_trigger_recording_that_carries_triggers_is_usable(tmp_path):
+    """mmmdata renamed its trigger channel recording-trigger, column trigger, so
+    that the verdict would no longer count against it. With no physiological
+    column the reduction fell back to the trigger column and read trigger-only."""
+    func = tmp_path / "sub-01" / "ses-01" / "func"
+    _write_recording(func, "sub-01_ses-01_task-rest_recording-trigger", ["trigger"], _square(1.5))
+    result = assess(func / "sub-01_ses-01_task-rest_recording-trigger_physio.tsv.gz", tmp_path)
+    assert [c.verdict for c in result.columns] == ["trigger-only"]
+    assert result.verdict == "usable"
+
+
+def test_a_rows_reason_comes_from_the_column_that_decided_it(tmp_path):
+    """A recording whose name claims nothing (`biopac`), with a usable cardiac
+    column and a trigger column: the verdict came from the cardiac column, but
+    the row's reason and measures from the trigger column, so it read
+    verdict=usable beside a trigger-only reason."""
+    import csv
+
+    func = tmp_path / "sub-01" / "ses-01" / "func"
+    name = "sub-01_ses-01_task-rest_recording-biopac"
+    data = np.column_stack([_waveform(), _square(1.5)])
+    _write_recording(func, name, ["cardiac", "trigger"], data)
+    out = write_artifact(sweep(tmp_path), tmp_path / "out")
+    with open(out) as fh:
+        (row,) = list(csv.DictReader(fh, delimiter="\t"))
+    cardiac, trigger = assess(func / f"{name}_physio.tsv.gz", tmp_path).columns
+    assert trigger.verdict == "trigger-only"
+    assert row["verdict"] == "usable"
+    assert row["reason"] == cardiac.reason
+
+
+@pytest.mark.parametrize("damage", ["truncated", "corrupt"])
+def test_a_damaged_gzip_is_unreadable_not_a_crash(tmp_path, damage):
+    """A truncated .tsv.gz raises EOFError and a corrupt one zlib.error; neither
+    is an OSError, and either stopped the whole sweep."""
+    func = tmp_path / "sub-01" / "ses-01" / "func"
+    _write_recording(func, "sub-01_ses-01_task-rest_recording-pulse", ["pulse"], _waveform())
+    path = func / "sub-01_ses-01_task-rest_recording-pulse_physio.tsv.gz"
+    blob = path.read_bytes()
+    if damage == "truncated":
+        blob = blob[: len(blob) // 2]
+    else:
+        blob = blob[:20] + b"\0" * 200 + blob[220:]
+    path.write_bytes(blob)
+    (result,) = sweep(tmp_path)
+    assert result.verdict == "unreadable"

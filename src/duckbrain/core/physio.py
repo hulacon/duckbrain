@@ -91,6 +91,7 @@ from __future__ import annotations
 import json
 import pathlib
 import re
+import zlib
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -423,6 +424,29 @@ def _is_physiological(column_name: str, recording: str) -> bool:
     return any(hint in haystack for hint in PHYSIO_COLUMN_HINTS)
 
 
+def _counted(verdicts: list[ColumnVerdict], recording: str) -> list[tuple[ColumnVerdict, str]]:
+    """The columns a recording is judged on, each with the verdict it counts as.
+
+    The physiological columns when there are any. Otherwise every column, but a
+    ``trigger-only`` on a column that never claimed physiology counts as
+    ``usable``: a volume-trigger channel being a trigger is not a finding.
+    Without that, a ``recording-trigger`` file (one column, ``trigger``) had no
+    physiological column, fell back to judging the trigger itself, and read
+    ``trigger-only``, against what this module promises for that name.
+
+    One definition for :func:`assess` and :func:`_row`, so the row's reason and
+    measures come from the column that decided its verdict.
+    """
+    physiological = [v for v in verdicts if _is_physiological(v.name, recording)]
+    if physiological:
+        return [(v, v.verdict) for v in physiological]
+    return [(v, "usable" if v.verdict == "trigger-only" else v.verdict) for v in verdicts]
+
+
+def _worst(counted: list[tuple[ColumnVerdict, str]]) -> tuple[ColumnVerdict, str] | None:
+    return min(counted, key=lambda vc: VERDICT_RANK.index(vc[1]), default=None)
+
+
 def assess(path: str | pathlib.Path, root: str | pathlib.Path) -> RecordingAssessment:
     """Measure and judge one recording, end to end."""
     path = pathlib.Path(path)
@@ -432,7 +456,10 @@ def assess(path: str | pathlib.Path, root: str | pathlib.Path) -> RecordingAsses
 
     try:
         samples, sidecar = read_recording(path)
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, EOFError, zlib.error) as exc:
+        # EOFError and zlib.error are what a truncated or corrupt .tsv.gz raises
+        # through pandas; neither is an OSError, and either used to escape and
+        # stop the whole sweep.
         # A file that will not parse is a stronger statement than any
         # measurement, and it must not be silently skipped into a clean report.
         return RecordingAssessment(
@@ -457,12 +484,8 @@ def assess(path: str | pathlib.Path, root: str | pathlib.Path) -> RecordingAsses
         name = names[index] if index < len(names) else f"col{index}"
         verdicts.append(judge(measure(samples[:, index], sfreq, name)))
 
-    physiological = [v for v in verdicts if _is_physiological(v.name, recording)] or verdicts
-    worst = (
-        "unreadable"
-        if not verdicts
-        else min((v.verdict for v in physiological), key=VERDICT_RANK.index)
-    )
+    decided = _worst(_counted(verdicts, recording))
+    worst = decided[1] if decided else "unreadable"
     return RecordingAssessment(
         relpath=relpath,
         recording=recording,
@@ -487,7 +510,8 @@ def sweep(root: str | pathlib.Path) -> list[RecordingAssessment]:
 
 def _row(assessment: RecordingAssessment) -> dict[str, Any]:
     """One artifact row per recording. Flat on purpose — this is a TSV."""
-    worst = min(assessment.columns, key=lambda c: VERDICT_RANK.index(c.verdict), default=None)
+    decided = _worst(_counted(assessment.columns, assessment.recording))
+    worst = decided[0] if decided else None
     entities = assessment.entities
     return {
         "relpath": assessment.relpath,
