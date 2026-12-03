@@ -111,13 +111,33 @@ def required_spaces(output_spaces: str | Sequence[str] | None, extra_flags: str 
         return []
     if isinstance(output_spaces, str):
         output_spaces = output_spaces.split()
-    spaces = {
-        s.split(":", 1)[0]
-        for s in (output_spaces or [])
-        if s.split(":", 1)[0].startswith("fsaverage")
-    }
+    spaces: set[str] = set()
+    for token in output_spaces or []:
+        base, *spec = token.split(":")
+        if not base.startswith("fsaverage"):
+            continue
+        densities = [e[len("den-") :] for e in spec if e.startswith("den-")]
+        if base != "fsaverage" or not densities:
+            spaces.add(base)
+            continue
+        # `fsaverage:den-10k` is how fMRIPrep spells fsaverage5, and the
+        # template it copies is fsaverage5. Read as plain "fsaverage", the
+        # template it needs went unchecked. One token may name several.
+        spaces.update(_DENSITY_TEMPLATE.get(d, base) for d in densities)
     spaces.add(ALWAYS_REQUIRED)
     return sorted(spaces)
+
+
+#: TemplateFlow density -> the FreeSurfer subject fMRIPrep copies for it.
+#: niworkflows' ``FSAVERAGE_DENSITY``, inverted (read from fMRIPrep 25.2.5).
+#: fsaverage4 is ``2562``, not ``3k``: niworkflows gives ``den-3k`` no name.
+_DENSITY_TEMPLATE = {
+    "642": "fsaverage3",
+    "2562": "fsaverage4",
+    "10k": "fsaverage5",
+    "41k": "fsaverage6",
+    "164k": "fsaverage",
+}
 
 
 def subjects_dir(derivatives_dir: str | Path) -> Path:
@@ -243,23 +263,31 @@ root = Path(os.environ["FREESURFER_HOME"]) / "subjects"
 dest_root = Path(sys.argv[1])
 staging_prefix = sys.argv[2]
 report = {}
+tag = "%d-%s" % (os.getpid(), os.urandom(4).hex())
 for space in sys.argv[3:]:
     src = root / space
-    staging = dest_root / (staging_prefix + space)
+    # Names unique to this install: two concurrent repairs used to share them
+    # and delete each other's staging tree mid-copy.
+    staging = dest_root / (staging_prefix + space + "." + tag)
+    doomed = dest_root / (staging_prefix + "old-" + space + "." + tag)
     dest = dest_root / space
-    if staging.exists():
-        shutil.rmtree(staging)
     # Copy into staging, then swap. A job that looks while this runs sees either
     # the old tree or the new one, never a tree being written into.
     shutil.copytree(src, staging, copy_function=shutil.copy)
     n = sum(1 for p in staging.rglob("*") if p.is_file() or p.is_symlink())
-    if dest.exists():
-        doomed = dest_root / (staging_prefix + "old-" + space)
-        if doomed.exists():
-            shutil.rmtree(doomed)
+    try:
         os.rename(dest, doomed)
-        shutil.rmtree(doomed)
-    os.rename(staging, dest)
+    except FileNotFoundError:
+        pass
+    # The new tree goes in before the old one is deleted: deleting ~300 files
+    # on GPFS takes seconds, and fsaverage was absent for all of them.
+    try:
+        os.rename(staging, dest)
+    except OSError:
+        # Another install put its copy of the same template in place between
+        # the two renames. Theirs is as good as ours.
+        shutil.rmtree(staging, ignore_errors=True)
+    shutil.rmtree(doomed, ignore_errors=True)
     report[space] = n
 print(json.dumps(report))
 """

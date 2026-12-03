@@ -276,3 +276,76 @@ def test_space_state_describes_each_state():
     assert "complete" in SpaceState("fsaverage", "complete").describe()
     assert "not installed" in SpaceState("fsaverage", "missing").describe()
     assert "2 file(s) missing" in SpaceState("fsaverage", "incomplete", ("a", "b")).describe()
+
+
+# ---- audit 261202 F-40 ------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("spec", "template"),
+    [
+        ("fsaverage:den-10k", "fsaverage5"),
+        ("fsaverage:den-41k", "fsaverage6"),
+        ("fsaverage:den-2562", "fsaverage4"),
+        ("fsaverage:den-642", "fsaverage3"),
+    ],
+)
+def test_a_density_spelling_names_the_template_fmriprep_copies(spec, template):
+    """`fsaverage:den-10k` is fMRIPrep's spelling of fsaverage5 (niworkflows'
+    FSAVERAGE_DENSITY). Cut at the colon, it read as plain fsaverage."""
+    assert required_spaces([spec]) == sorted({"fsaverage", template})
+
+
+def test_one_token_may_name_several_densities():
+    assert required_spaces(["fsaverage:den-10k:den-41k"]) == [
+        "fsaverage",
+        "fsaverage5",
+        "fsaverage6",
+    ]
+
+
+def _run_install_script(tmp_path, monkeypatch, spaces=("fsaverage5",)):
+    """Run the in-container script in-process, recording what each rmtree saw."""
+    import shutil
+    import sys
+
+    fs_home = tmp_path / "fs"
+    for space in spaces:
+        (fs_home / "subjects" / space / "surf").mkdir(parents=True)
+        (fs_home / "subjects" / space / "surf" / "lh.white").write_text("new")
+    root = tmp_path / "subjects_dir"
+    seen = []
+    real = shutil.rmtree
+
+    def watching(path, *a, **kw):
+        seen.append(all((root / s).is_dir() for s in spaces))
+        return real(path, *a, **kw)
+
+    monkeypatch.setattr(shutil, "rmtree", watching)
+    monkeypatch.setenv("FREESURFER_HOME", str(fs_home))
+    monkeypatch.setattr(sys, "argv", ["-", str(root), FS._STAGING_PREFIX, *spaces])
+    exec(FS._INSTALL_SCRIPT, {"__name__": "__main__"})
+    return root, seen
+
+
+def test_a_repair_never_leaves_the_template_missing(tmp_path, monkeypatch, capsys):
+    """The old tree was deleted (seconds on GPFS) before the new one was
+    renamed in, so fsaverage was absent for that long."""
+    root = tmp_path / "subjects_dir"
+    (root / "fsaverage5" / "surf").mkdir(parents=True)
+    (root / "fsaverage5" / "surf" / "lh.white").write_text("old")
+    root, seen = _run_install_script(tmp_path, monkeypatch)
+    assert seen and all(seen), "a tree was being deleted while the template was absent"
+    assert (root / "fsaverage5" / "surf" / "lh.white").read_text() == "new"
+    assert sorted(p.name for p in root.iterdir()) == ["fsaverage5"]
+
+
+def test_a_repair_leaves_a_concurrent_installs_staging_alone(tmp_path, monkeypatch, capsys):
+    """Staging names were fixed, so a second repair deleted the first one's
+    tree mid-copy."""
+    root = tmp_path / "subjects_dir"
+    theirs = root / f"{FS._STAGING_PREFIX}fsaverage5"
+    theirs.mkdir(parents=True)
+    (theirs / "half-copied").write_text("x")
+    _run_install_script(tmp_path, monkeypatch)
+    assert (theirs / "half-copied").exists()
