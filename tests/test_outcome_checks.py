@@ -335,3 +335,32 @@ def test_a_run_that_fails_while_writing_keeps_the_previous_snapshot(tmp_path, mo
     except RuntimeError:
         pass
     assert read_checks_snapshot(config) is not None
+
+
+# ---- audit 261202 F-20: uncompressed (.nii) BIDS trees ----
+
+
+def test_sdc_reads_the_sidecar_of_an_uncompressed_bold(tmp_path):
+    """'x_bold.nii'.replace('.nii.gz', '.json') is 'x_bold.nii': the check
+    parsed the image as JSON, found no intent, and judged nothing."""
+    _complete_fmriprep_unit(tmp_path, sdc="None")
+    func = tmp_path / "bids" / "sub-01" / "func"
+    (func / "sub-01_task-a_bold.nii.gz").rename(func / "sub-01_task-a_bold.nii")
+    assert len(_sdc_issues(_config(tmp_path))) == 1
+
+
+def test_an_identical_nordic_output_of_an_uncompressed_input_is_flagged(tmp_path):
+    """NORDIC writes .nii.gz; the raw .nii beside it was never found, so a
+    no-op denoise compared nothing and passed."""
+    _nifti(tmp_path / "bids" / "sub-01" / "func" / "sub-01_task-a_bold.nii")
+    _nifti(tmp_path / "derivatives" / "nordic" / "sub-01" / "func" / "sub-01_task-a_bold.nii.gz")
+    issues = _nordic_issues(_config(tmp_path))
+    assert len(issues) == 1 and "identical" in issues[0].message
+
+
+def test_the_nordic_fingerprint_sees_an_uncompressed_input(tmp_path):
+    config = _config(tmp_path)
+    (tmp_path / "derivatives" / "nordic").mkdir(parents=True)
+    before = checks._nordic_fingerprint(config)
+    _nifti(tmp_path / "bids" / "sub-01" / "func" / "sub-01_task-a_bold.nii")
+    assert checks._nordic_fingerprint(config) != before

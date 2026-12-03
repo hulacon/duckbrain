@@ -495,7 +495,7 @@ def _measure_sdc(config: Config) -> tuple[list[ConsistencyIssue], int]:
             bold
             for bold in get_bold_runs(input_root, subject, session)
             if _b0_values(
-                _read_json(bold.parent / bold.name.replace(".nii.gz", ".json")),
+                _read_json(bold.parent / (bold.name.split(".")[0] + ".json")),
                 "B0FieldSource",
             )
         ]
@@ -532,6 +532,14 @@ def _measure_sdc(config: Config) -> tuple[list[ConsistencyIssue], int]:
             )
         )
     return issues, judged
+
+
+def _raw_input(raw_dir: Path, name: str) -> Path | None:
+    """The raw BOLD a NORDIC output named *name* came from, in either spelling."""
+    for candidate in (raw_dir / name, raw_dir / name.removesuffix(".gz")):
+        if candidate.is_file():
+            return candidate
+    return None
 
 
 def _first_volumes_match(raw: Path, denoised: Path) -> bool:
@@ -594,7 +602,11 @@ def _measure_nordic(config: Config) -> tuple[list[ConsistencyIssue], int]:
             outs = sorted(nordic_output_dir(derivatives, subject, session).glob("*_bold.nii.gz"))
         except OSError:
             continue
-        pairs = [(raw_dir / out.name, out) for out in outs if (raw_dir / out.name).is_file()]
+        # NORDIC always writes .nii.gz; its raw input may be the bare .nii
+        # spelling (an adopted tree), which this used to miss and so pass.
+        pairs = [
+            (raw, out) for out in outs for raw in [_raw_input(raw_dir, out.name)] if raw is not None
+        ]
         compared += len(pairs)
         unchanged = [out.name for raw, out in pairs if _first_volumes_match(raw, out)]
         if not unchanged:
@@ -663,6 +675,7 @@ def _nordic_fingerprint(config: Config) -> str:
         [
             (Path(paths["derivatives_dir"]) / "nordic", "sub-*/**/func/*_bold.nii.gz"),
             (Path(paths["bids_dir"]), "sub-*/**/func/*_bold.nii.gz"),
+            (Path(paths["bids_dir"]), "sub-*/**/func/*_bold.nii"),
         ]
     )
 
