@@ -249,6 +249,9 @@ class Scope:
     settings: dict[str, float]
     iqr_multiplier: float
     motion_status: tuple[str, str]
+    #: With no MRIQC rows, the run keys read from fMRIPrep's figures instead.
+    #: The Inspect page offers them in its picker; the Overview lists them.
+    figure_keys: tuple[str, ...] = ()
 
     @property
     def run_key(self) -> str:
@@ -573,6 +576,7 @@ def scope_bar(config: Config, *, with_run: bool = True) -> Scope | None:
         settings=settings,
         iqr_multiplier=iqr_multiplier,
         motion_status=qc_report.describe_motion_source(fmriprep_dir, runs, modality),
+        figure_keys=() if runs else tuple(keys),
     )
 
 
@@ -642,9 +646,11 @@ def measure_table(scope: Scope, measures: list[str]) -> None:
             }
         )
     table = pd.DataFrame(rows)
-    if not scope.flagging:
+    if not scope.flagging and not any(r["Flagged"] for r in rows):
         # An always-empty column reads as "checked and clean"; the notice
-        # above already says nothing is flagged at this size.
+        # above already says nothing is flagged at this size. Only when it is
+        # empty: diffusion's NDC rules still flag a small batch, and hiding
+        # the column hid those flags.
         table = table.drop(columns="Flagged")
 
     st.dataframe(
@@ -1214,6 +1220,9 @@ def render_overview() -> None:
         "cutoff — a flag means unusual here, not bad. Click anywhere in a run's "
         "row to open it on the Inspect page."
     )
+    if not scope.runs:
+        _figure_run_table(scope)
+        return
     rows: list[dict[str, Any]] = []
     for r in scope.runs:
         row: dict[str, Any] = {
@@ -1285,6 +1294,36 @@ def render_overview() -> None:
     if scope.runs:
         _iqm_strips(scope)
         _export_panel(scope)
+
+
+def _figure_run_table(scope: Scope) -> None:
+    """The Overview's run list when MRIQC has not run: fMRIPrep's figure keys.
+
+    scope_bar announces this fallback ("Runs below are read from fMRIPrep's own
+    figures"); without it the Overview showed that sentence over an empty table.
+    No measures exist to show, so the table is the run and its decision.
+    """
+    if not scope.figure_keys:
+        return
+    decisions = qc.load_decisions(scope.decisions_read_dirs)
+    listed = []
+    for key in scope.figure_keys:
+        record = decisions.get(key)
+        latest = record["latest"] if record else {}
+        listed.append({"Run": key, "Decision": latest.get("decision") or "pending"})
+    table = pd.DataFrame(listed)
+    event = st.dataframe(
+        table,
+        hide_index=True,
+        width="stretch",
+        key="qc_overview_runs",
+        on_select="rerun",
+        selection_mode=["single-row", "single-cell"],
+    )
+    rows = [{"run_key": key} for key in scope.figure_keys]
+    clicked = clicked_run_key(rows, _selection_rows(event))
+    if clicked:
+        _open_in_inspector(clicked, scope.modality)
 
 
 def _open_in_inspector(run_key: str, modality: str) -> None:

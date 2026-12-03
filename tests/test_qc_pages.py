@@ -727,3 +727,69 @@ class TestSelectionHolds:
         assert not at.exception
         shown = [t for t in at.toggle if t.label.startswith("Show ")]
         assert shown and not any(t.value for t in shown)
+
+
+# ---- audit 261202 F-52.1 ----
+
+
+def test_the_overview_lists_the_fallback_runs(project):
+    """scope_bar says the runs come from fMRIPrep's figures; the table was empty."""
+    _write_fmriprep(project / "derivatives")
+    at = _run(OVERVIEW)
+    assert not at.exception
+    assert list(at.dataframe[0].value["Run"]) == [
+        "sub-010_task-rest_run-1_bold",
+        "sub-011_task-rest_run-1_bold",
+    ]
+
+
+def test_a_configured_multiplier_above_three_does_not_end_the_page(project):
+    save_project_config(
+        str(project), {"project": {"name": "qc test"}, "qc": {"iqr_multiplier": 4.0}}
+    )
+    _write_fmriprep(project / "derivatives")
+    _write_mriqc(project / "derivatives")
+    at = _run(OVERVIEW)
+    assert not at.exception
+    assert at.slider[0].value == 4.0
+
+
+def test_a_flag_below_the_floor_keeps_its_column():
+    """Diffusion's NDC rules flag a small batch; the column hid those flags."""
+
+    def page():
+        from pathlib import Path
+
+        from duckbrain.gui import qc_panels
+
+        def row(sub, ndc, flagged):
+            return {
+                "run_key": f"sub-{sub}_ses-01_dwi",
+                "iqms": {"raw_neighbor_corr": ndc},
+                "flagged_metrics": ["raw_neighbor_corr"] if flagged else [],
+                "motion": None,
+            }
+
+        runs = [row("01", 0.3, True), row("02", 0.9, False), row("03", 0.9, False)]
+        here = Path(".")
+        scope = qc_panels.Scope(
+            config={},
+            modality="dwi",
+            iqm_cols=["raw_neighbor_corr"],
+            runs=runs,
+            run=runs[0],
+            selected_key=runs[0]["run_key"],
+            mriqc_dir=here,
+            fmriprep_dir=here,
+            qsiprep_dir=here,
+            decisions_dir=here,
+            decisions_read_dirs=[],
+            settings={"min_runs_for_flags": 10},
+            iqr_multiplier=1.5,
+            motion_status=("complete", ""),
+        )
+        qc_panels.measure_table(scope, ["raw_neighbor_corr"])
+
+    at = AppTest.from_function(page).run()
+    assert not at.exception
+    assert "Flagged" in at.dataframe[0].value.columns
