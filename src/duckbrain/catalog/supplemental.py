@@ -69,8 +69,11 @@ METADATA_NAMES = {
     "CITATION.cff",
 }
 
-SUB_RE = re.compile(r"sub-([0-9a-zA-Z]+)")
-SES_RE = re.compile(r"ses-([0-9a-zA-Z]+)")
+# Anchored to the start of a path component or entity: unanchored, the tail
+# of a word matched, so analyses-v2.csv had session "v2" and resub-01.log
+# subject "01".
+SUB_RE = re.compile(r"(?:^|[/_])sub-([0-9a-zA-Z]+)")
+SES_RE = re.compile(r"(?:^|[/_])ses-([0-9a-zA-Z]+)")
 
 
 def _walk(
@@ -101,9 +104,13 @@ def collect_files(
     if not is_raw:
         return list(_walk(ds_dir, root, dataset_relpaths)), skipped
     for e in sorted(os.scandir(ds_dir), key=lambda e: e.name):
-        if e.is_file(follow_symlinks=False):
+        # A top-level link is read as what it points to, as os.walk lists a
+        # nested link to a file among the files. Tested without following,
+        # a link was neither file nor directory and vanished from the table.
+        # A dangling one is kept as a file entry; its size reads as unknown.
+        if e.is_file() or (e.is_symlink() and not e.is_dir()):
             files.append(pathlib.Path(e.path))
-        elif e.is_dir(follow_symlinks=False):
+        elif e.is_dir():
             rel = str(pathlib.Path(e.path).relative_to(root))
             if rel in dataset_relpaths:
                 continue  # a discovered dataset (e.g. derivatives/*)

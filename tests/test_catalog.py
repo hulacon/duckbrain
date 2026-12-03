@@ -872,3 +872,33 @@ def test_the_qc_verb_alone_creates_the_inventory_directory(tmp_path: Path) -> No
     _write(tmp_path / "dataset_description.json", json.dumps({"Name": "x", "BIDSVersion": "1.8"}))
     assert catalog_main.main(["qc", "--root", str(tmp_path)]) == 0
     assert (tmp_path / "inventory" / "catalog.duckdb").is_file()
+
+
+# ---- audit 261202 F-51.4 ----
+
+
+def test_a_top_level_link_at_the_raw_root_is_listed(tmp_path: Path) -> None:
+    _write(tmp_path / "elsewhere" / "notes.txt", "x")
+    (tmp_path / "ds").mkdir()
+    (tmp_path / "ds" / "notes.txt").symlink_to(tmp_path / "elsewhere" / "notes.txt")
+    (tmp_path / "ds" / "gone.txt").symlink_to(tmp_path / "missing.txt")
+    files, _ = supplemental.collect_files(
+        tmp_path / "ds", tmp_path / "ds", set(), True, supplemental.DEFAULT_RAW_SCOPE
+    )
+    assert sorted(f.name for f in files) == ["gone.txt", "notes.txt"]
+
+
+@pytest.mark.parametrize(
+    "path, sub, ses",
+    [
+        ("analyses-v2.csv", None, None),
+        ("responses-1.tsv", None, None),
+        ("resub-01.log", None, None),
+        ("sub-01/ses-02/x.tsv", "01", "02"),
+        ("phenotype/sub-01_ses-02_scores.tsv", "01", "02"),
+    ],
+)
+def test_sub_and_ses_are_whole_entities(path: str, sub: str | None, ses: str | None) -> None:
+    found_sub = m.group(1) if (m := supplemental.SUB_RE.search(path)) else None
+    found_ses = m.group(1) if (m := supplemental.SES_RE.search(path)) else None
+    assert (found_sub, found_ses) == (sub, ses)
