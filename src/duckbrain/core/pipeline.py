@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import sys
 from collections.abc import Callable
 from contextlib import AbstractContextManager
@@ -206,6 +207,29 @@ def _build_dcm2bids(
     return "dcm2bids", ctx
 
 
+def _operator_flags(params: dict[str, Any], section: dict[str, Any], tool: str) -> str:
+    """The operator's ``extra_flags`` for *tool*, refused if they cannot render.
+
+    They go into the job script unquoted, as one line of a ``\\``-continued
+    command (they must word-split). A newline in them ended that command early,
+    dropping the flags after it (``--skip-bids-validation --notrack``) and
+    running the rest as shell commands of their own. An unclosed quote raised a
+    bare ``ValueError`` from ``shlex`` rather than the error every launcher
+    renders.
+    """
+    raw = str(params.get("extra_flags", section.get("extra_flags", ""))).strip()
+    if "\n" in raw or "\r" in raw:
+        raise PipelineError(
+            f"[{tool}] extra_flags must be one line: a line break in them ends the "
+            "job's command early. Put every flag on the same line."
+        )
+    try:
+        shlex.split(raw)
+    except ValueError as exc:
+        raise PipelineError(f"[{tool}] extra_flags cannot be read: {exc} ({raw!r}).") from exc
+    return raw
+
+
 def _build_fmriprep(
     config: Config, subject: str, session: str, log_dir: str, params: JobParams
 ) -> tuple[str, TemplateContext]:
@@ -241,7 +265,7 @@ def _build_fmriprep(
                 f"the SLURM allocation. Delete it and set "
                 f"[slurm.overrides.fmriprep] {slurm_key} instead."
             )
-    extra_flags = str(params.get("extra_flags", fp_cfg.get("extra_flags", ""))).strip()
+    extra_flags = _operator_flags(params, fp_cfg, "fmriprep")
     conflict = session_tracking_conflict(extra_flags)
     if conflict:
         raise PipelineError(conflict)
@@ -753,7 +777,7 @@ def _build_qsiprep(
         anatomical_reference=anat_ref,
         filter_file=filter_file,
         patch_binds=patch_binds,
-        extra_flags=str(params.get("extra_flags", qp_cfg.get("extra_flags", ""))).strip(),
+        extra_flags=_operator_flags(params, qp_cfg, "qsiprep"),
         mem_gb=tool_mem_gb(config, "qsiprep", alloc_gb=alloc_gb),
     )
     ctx["slurm"] = {**ctx["slurm"], "cpus": str(cpus), "memory": f"{alloc_gb}G"}

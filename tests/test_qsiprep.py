@@ -635,3 +635,9 @@ def test_an_explicit_zero_at_launch_is_refused_not_replaced(tmp_path):
     so the bad override was never seen."""
     with pytest.raises(PipelineError, match="must be a number of millimetres"):
         _export(_project(tmp_path, resolution=1.7), output_resolution=0)
+
+
+def test_qsiprep_extra_flags_with_a_line_break_are_refused(tmp_path):
+    """audit 261202 F-46.3, the QSIPrep half."""
+    with pytest.raises(PipelineError, match="one line"):
+        _export(_project(tmp_path), extra_flags="--a\n--b")

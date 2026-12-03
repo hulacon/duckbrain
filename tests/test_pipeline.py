@@ -2124,3 +2124,22 @@ def test_an_undecodable_byte_neither_hides_the_log_nor_stops_logging(tmp_path):
     assert "J1" in list(read_submissions(cfg)["job_id"])
     record_submission(cfg, "fmriprep", "03", "", "J3", tool="fmriprep")
     assert "J3" in list(read_submissions(cfg)["job_id"])
+
+
+# ---- audit 261202 F-46.3: operator extra_flags --------------------------------
+
+
+@pytest.mark.parametrize("flags", ["--use-syn-sdc\n--fd-spike-threshold 0.5", "--a\r--b"])
+def test_extra_flags_with_a_line_break_are_refused(monkeypatch, tmp_path, flags):
+    """Rendered unquoted inside a backslash-continued command, a newline ended
+    it early: the trailing --skip-bids-validation --notrack were dropped and
+    the rest ran as shell commands."""
+    _patch_fmriprep_deps(monkeypatch, tmp_path, denoised=[tmp_path / "b_bold.nii.gz"])
+    with pytest.raises(PipelineError, match="one line"):
+        advance_one(_config(tmp_path), "fmriprep", "008", "", extra_flags=flags)
+
+
+def test_extra_flags_with_an_unclosed_quote_are_a_pipeline_error(monkeypatch, tmp_path):
+    _patch_fmriprep_deps(monkeypatch, tmp_path, denoised=[tmp_path / "b_bold.nii.gz"])
+    with pytest.raises(PipelineError, match="cannot be read"):
+        advance_one(_config(tmp_path), "fmriprep", "008", "", extra_flags="--x 'open")
