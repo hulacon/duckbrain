@@ -228,10 +228,20 @@ def _get_user(section: str, key: str, default: str = "") -> str:
     return str((_user_cfg.get(section) or {}).get(key, default))
 
 
+_project_cfg = _load_toml(project_config_path(active_project))
+
+
 def _project_overrides(section: str, key: str) -> str | None:
-    """The project-layer value when it differs from the shared one, else None."""
-    effective, shared = _get(section, key), _get_user(section, key)
-    return effective if shared and effective and effective != shared else None
+    """The project's own value when it sets one the shared value does not match.
+
+    Read from the project's file. Inferred as "the merged value differs from
+    the shared one", it needed a shared value to compare with, so a project
+    setting a key the user config leaves unset was never reported.
+    """
+    value = (_project_cfg.get(section) or {}).get(key)
+    if value is None or str(value) == "":
+        return None
+    return str(value) if str(value) != _get_user(section, key) else None
 
 
 # ---- Derived layout (read-only) ----
@@ -516,10 +526,19 @@ elif containers_dir:
     # never launch" rule the dcm2bids line above follows.
     if any(Path(paths.get("bids_dir") or "/nonexistent").glob("sub-*/**/dwi")):
         _needed.append(("qsiprep", qsiprep_ver))
+    # Asked of the resolver each stage launches through, not a second list of
+    # names: this one lacked `{name}_{ver}.sif` (singularity pull's default),
+    # so it reported missing an image every job would have found.
+    from duckbrain.core.pipeline import resolve_container
+
+    _stage_of = {"dcm2bids": "converted"}
     for name, ver in _needed:
-        if not any(
-            (Path(containers_dir) / f"{name}-{ver}.{ext}").exists() for ext in ("sif", "simg")
-        ) and not any((Path(containers_dir) / f"{name}.{ext}").exists() for ext in ("sif", "simg")):
+        _probe = {
+            "paths": {"containers_dir": containers_dir},
+            "containers": {f"{name}_version": ver},
+        }
+        _image = resolve_container(_probe, _stage_of.get(name, name))
+        if _image is None or not _image.exists():
             issues.append(f"Container not found: `{name}` ({ver}) in `{containers_dir}`")
 if fs_license and not Path(fs_license).exists():
     issues.append(f"FreeSurfer license `{fs_license}` does not exist")

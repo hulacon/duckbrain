@@ -717,3 +717,39 @@ def test_reopening_the_same_project_by_another_path_keeps_page_state(project, tm
     at.session_state["fp_extra_flags"] = "--kept"
     _switch_to(at, str(alias))
     assert at.session_state["fp_extra_flags"] == "--kept"
+
+
+# ---- audit 261202 F-52.4 ----
+
+
+def test_a_project_override_of_an_unset_shared_key_is_reported(project):
+    """The old inference needed a shared value to compare with."""
+    from duckbrain.config import save_project_config
+
+    save_project_config(str(project), {"containers": {"mriqc_version": "23.1.0"}})
+    at = _open(project)
+    assert not at.exception
+    assert any("MRIQC version" in i.value and "23.1.0" in i.value for i in at.info)
+
+
+def test_a_container_named_as_singularity_pull_names_it_is_found(project, tmp_path):
+    """Every stage resolver accepts name_version.sif; Setup's own list did not."""
+    from duckbrain.config import save_user_config
+
+    containers = tmp_path / "containers"
+    containers.mkdir()
+    for name, ver in (("dcm2bids", "3.2.0"), ("fmriprep", "25.2.5"), ("mriqc", "24.0.2")):
+        (containers / f"{name}_{ver}.sif").write_bytes(b"")
+    save_user_config(
+        {
+            "paths": {"containers_dir": str(containers)},
+            "containers": {
+                "dcm2bids_version": "3.2.0",
+                "fmriprep_version": "25.2.5",
+                "mriqc_version": "24.0.2",
+            },
+        }
+    )
+    at = _open(project)
+    assert not at.exception
+    assert not any("Container not found" in m.value for m in at.markdown)
