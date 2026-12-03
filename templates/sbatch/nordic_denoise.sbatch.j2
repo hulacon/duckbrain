@@ -6,7 +6,7 @@
 #SBATCH --cpus-per-task={{ slurm.cpus }}
 #SBATCH --mem={{ slurm.memory }}
 #SBATCH --output={{ paths.log_dir }}/nordic_%A_%a.out
-#SBATCH --array=1-{{ bold_count }}
+#SBATCH --array=1-{{ bold_files | length }}
 {% if slurm.email %}#SBATCH --mail-user={{ slurm.email }}
 #SBATCH --mail-type={{ slurm.mail_type }}
 {% endif %}{% if slurm.account %}#SBATCH --account={{ slurm.account }}
@@ -20,25 +20,28 @@ echo "=== NORDIC denoise: sub-{{ subject }}{% if session %} ses-{{ session }}{% 
 echo "Started: $(date)"
 echo "Node: $(hostname)"
 
-# Discover BOLD runs. Paths carry `| sh` — one interpolation, one shell argument
-# — and every expansion of them is quoted in turn.
-FUNC_DIR={{ (paths.bids_dir ~ "/sub-" ~ subject ~ ("/ses-" ~ session if session else "") ~ "/func") | sh }}
-# Both NIfTI spellings, sorted lexicographically — the SAME list, in the SAME
-# order, as python's nordic.get_bold_runs (ingestion.nii_glob), because the
-# array size was computed from that list and each task indexes into this one.
-BOLD_FILES=($(ls "${FUNC_DIR}"/*_bold.nii.gz "${FUNC_DIR}"/*_bold.nii 2>/dev/null | sort))
-# Count via wc, not a bash array-length expansion: the hash-brace token in
-# that expansion collides with Jinja's comment-open and breaks rendering.
-NUM_RUNS=$(ls "${FUNC_DIR}"/*_bold.nii.gz "${FUNC_DIR}"/*_bold.nii 2>/dev/null | sort | wc -l)
-
-if [ $NUM_RUNS -eq 0 ]; then
-    echo "ERROR: No BOLD files found in ${FUNC_DIR}"
-    exit 1
-fi
+# The runs, as a list rendered from nordic.get_bold_runs: the same list the
+# array size was computed from, in the same order, each path one quoted shell
+# word. Listing the directory here instead (`ls | sort`) word-split any path
+# with a space, ignored the .nii/.nii.gz twin deduplication get_bold_runs does
+# (so N+1 entries for N array tasks: two tasks wrote one output and the last
+# run was never denoised), and sorted by locale rather than codepoint.
+BOLD_FILES=(
+{% for bold in bold_files %}    {{ bold | sh }}
+{% endfor %})
+NUM_RUNS={{ bold_files | length }}
 
 # Select run for this array task
 IDX=$((SLURM_ARRAY_TASK_ID - 1))
-BOLD_IN=${BOLD_FILES[$IDX]}
+if [ "$IDX" -lt 0 ] || [ "$IDX" -ge "$NUM_RUNS" ]; then
+    echo "ERROR: array task ${SLURM_ARRAY_TASK_ID} is outside 1-${NUM_RUNS}" >&2
+    exit 1
+fi
+BOLD_IN="${BOLD_FILES[$IDX]}"
+if [ ! -f "$BOLD_IN" ]; then
+    echo "ERROR: BOLD run listed at submission is gone: $BOLD_IN" >&2
+    exit 1
+fi
 echo "Processing: $BOLD_IN"
 
 # Output directory

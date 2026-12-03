@@ -60,7 +60,12 @@ _TEMPLATE_DEFAULTS = {
         anatomical_reference="sessionwise",
         mem_gb=40,
     ),
-    "nordic_denoise": dict(subject="04", session="01", bold_count=2, scripts_dir="/s"),
+    "nordic_denoise": dict(
+        subject="04",
+        session="01",
+        bold_files=["/b/sub-04/ses-01/func/a_bold.nii.gz", "/b/sub-04/ses-01/func/b_bold.nii.gz"],
+        scripts_dir="/s",
+    ),
     "nordic_bids_input": dict(subject="04", session="01", python_cmd="/usr/bin/python3"),
     "freesurfer_recon": dict(
         subject="04",
@@ -499,7 +504,12 @@ def test_no_comment_breaks_a_line_continuation(step, extra):
                 mem_gb=40,
             ),
         ),
-        ("nordic_denoise", dict(subject="04", session="01", bold_count=2, scripts_dir=NASTY)),
+        (
+            "nordic_denoise",
+            dict(
+                subject="04", session="01", bold_files=[f"{NASTY}/a_bold.nii.gz"], scripts_dir=NASTY
+            ),
+        ),
         ("nordic_bids_input", dict(subject="04", session="01", python_cmd="/usr/bin/python3")),
         (
             "freesurfer_recon",
@@ -566,7 +576,7 @@ def test_nordic_denoise_does_not_interpolate_into_the_matlab_literal():
             "nordic_denoise",
             subject="04",
             session="01",
-            bold_count=2,
+            bold_files=["/b/a_bold.nii.gz", "/b/b_bold.nii.gz"],
             scripts_dir=NASTY,
         ),
     )
@@ -583,7 +593,12 @@ def test_nordic_denoise_fails_when_matlab_fails_or_writes_nothing():
     script = render_sbatch(
         "nordic_denoise",
         build_context(
-            _cfg(), "nordic_denoise", subject="04", session="01", bold_count=2, scripts_dir="/s"
+            _cfg(),
+            "nordic_denoise",
+            subject="04",
+            session="01",
+            bold_files=["/b/a_bold.nii.gz"],
+            scripts_dir="/s",
         ),
     )
     matlab = next(ln for ln in script.splitlines() if ln.lstrip().startswith("matlab "))
@@ -1012,3 +1027,79 @@ def test_every_job_carries_the_projects_tag(step):
 
     ctx = build_context(_cfg(), step, **_TEMPLATE_DEFAULTS[step])
     assert f"#SBATCH --comment={project_job_comment(_cfg())}\n" in render_sbatch(step, ctx)
+
+
+# ---- nordic_denoise: the run list is Python's, and the job is run for real -----
+
+
+def _run_nordic_task(tmp_path, bold_files, task_id, matlab_writes=True):
+    """Render nordic_denoise for *bold_files* and run array task *task_id* with
+    a stub ``matlab`` that records which run it was handed."""
+    bindir = tmp_path / "bin"
+    bindir.mkdir(exist_ok=True)
+    stub = bindir / "matlab"
+    write = (
+        'gz=$(basename "$DUCKBRAIN_BOLD_IN"); gz="${gz%.gz}"; '
+        'echo denoised > "$DUCKBRAIN_OUT_DIR/${gz%.nii}.nii.gz"'
+    )
+    stub.write_text(
+        "#!/bin/bash\n"
+        f'echo "$DUCKBRAIN_BOLD_IN" >> {tmp_path / "handled.txt"}\n'
+        + (write + "\n" if matlab_writes else "")
+        + "exit 0\n"
+    )
+    stub.chmod(0o755)
+    cfg = _cfg()
+    cfg["paths"] = dict(cfg["paths"], derivatives_dir=str(tmp_path / "derivatives"))
+    ctx = build_context(
+        cfg, "nordic_denoise", subject="04", session="01", bold_files=bold_files, scripts_dir="/s"
+    )
+    script = tmp_path / "nordic.sbatch"
+    script.write_text(render_sbatch("nordic_denoise", ctx))
+    # `module` is a stub too: on a cluster login node the real one would load
+    # the real MATLAB ahead of the stub on PATH (and run it).
+    (bindir / "module").write_text("#!/bin/bash\nexit 0\n")
+    (bindir / "module").chmod(0o755)
+    # Lmod reaches a non-interactive bash through BASH_ENV as well as exported
+    # functions, so both go.
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if not k.startswith("BASH_FUNC_") and k not in ("BASH_ENV", "ENV")
+    }
+    env.update(PATH=f"{bindir}:{os.environ['PATH']}", SLURM_ARRAY_TASK_ID=str(task_id))
+    done = subprocess.run(
+        ["bash", str(script)], capture_output=True, text=True, env=env, timeout=60
+    )
+    handled = tmp_path / "handled.txt"
+    return done, handled.read_text().splitlines() if handled.exists() else []
+
+
+def test_nordic_array_task_n_denoises_the_nth_listed_run_even_with_spaces(tmp_path):
+    func = tmp_path / "my study" / "func"
+    func.mkdir(parents=True)
+    runs = [func / "sub-04_task-a_bold.nii.gz", func / "sub-04_task-b_bold.nii"]
+    for r in runs:
+        r.write_text("x")
+    # A twin get_bold_runs deduplicates is on disk too; the job must not see it.
+    (func / "sub-04_task-b_bold.nii.gz").write_text("x")
+    done, handled = _run_nordic_task(tmp_path, [str(r) for r in runs], 2)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert handled == [str(runs[1])]
+
+
+def test_nordic_array_task_outside_the_list_fails(tmp_path):
+    run = tmp_path / "a_bold.nii.gz"
+    run.write_text("x")
+    done, handled = _run_nordic_task(tmp_path, [str(run)], 2)
+    assert done.returncode != 0 and handled == []
+
+
+def test_nordic_zero_exit_without_output_fails(tmp_path):
+    """F-02's second half, run for real: MATLAB exits 0 and writes nothing."""
+    run = tmp_path / "a_bold.nii.gz"
+    run.write_text("x")
+    done, handled = _run_nordic_task(tmp_path, [str(run)], 1, matlab_writes=False)
+    assert handled == [str(run)]
+    assert done.returncode == 1
+    assert "wrote no" in done.stderr

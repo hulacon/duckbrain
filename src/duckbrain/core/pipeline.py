@@ -459,7 +459,7 @@ def _build_nordic(
         "nordic",
         subject=subject,
         session=session,
-        bold_count=len(bolds),
+        bold_files=[str(b) for b in bolds],
         scripts_dir=str(scripts_dir),
         python_cmd=sys.executable,
     )
