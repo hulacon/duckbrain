@@ -772,3 +772,60 @@ def test_a_queued_unit_is_counted_once_and_as_queued(project, monkeypatch):
     queued, missing = ":gray[:material/schedule:]", ":gray[:material/radio_button_unchecked:]"
     assert f"{queued} 1 queued · {missing} 1 missing" in caps
     assert not any("1 running" in c for c in caps)
+
+
+# ---- audit 261202 F-33 ------------------------------------------------------
+
+
+def test_a_subject_level_job_is_found_from_a_session_row(tmp_path, monkeypatch):
+    """FreeSurfer is recorded under an empty session (advance_one drops it),
+    but the popover looked it up under the row's session, so on a multi-session
+    board the running recon showed no job id, log or Cancel."""
+    from duckbrain.config import load_config
+    from duckbrain.core.pipeline import record_submission
+
+    proj = tmp_path / "proj"
+    monkeypatch.setenv(USER_CONFIG_ENV, str(tmp_path / "user_config.toml"))
+    scaffold_project(str(proj))
+    for ses in ("01", "02"):
+        _touch(proj / "sourcedata" / "sub-01" / f"ses-{ses}" / "dicom" / "0001.dcm")
+        _touch(proj / "sub-01" / f"ses-{ses}" / "anat" / f"sub-01_ses-{ses}_T1w.nii.gz")
+    save_project_config(str(proj), {"project": {"name": "test"}})
+    os.environ["DUCKBRAIN_PROJECT_DIR"] = str(proj)
+    try:
+        record_submission(load_config(project_dir=str(proj)), "freesurfer", "01", "", "77001")
+        monkeypatch.setattr(
+            P,
+            "list_jobs",
+            lambda: [JobInfo(job_id="77001", name="freesurfer_01", state="RUNNING", partition="c")],
+        )
+        monkeypatch.setattr(P, "job_history", lambda days=7: [])
+        at = AppTest.from_file(PAGE, default_timeout=60).run()
+        _open_cell(at, "freesurfer", "01", "01")
+        assert not at.exception
+        assert any("job `77001`" in c.value for c in at.caption)
+    finally:
+        os.environ.pop("DUCKBRAIN_PROJECT_DIR", None)
+
+
+def test_a_partial_bulk_run_keeps_its_failures_on_screen(project, monkeypatch):
+    """One success triggers the rerun that refreshes the board, and that rerun
+    threw away the per-unit table, so the units that failed were not named."""
+    _touch(project / "sourcedata" / "sub-03" / "dicom" / "0001.dcm")
+
+    def half(config, stage, subject, session="", *, export_only=False, **params):
+        if subject == "03":
+            raise RuntimeError("no dcm2bids config for sub-03")
+        return "J1"
+
+    monkeypatch.setattr(P, "advance_one", half)
+    at = AppTest.from_file(PAGE, default_timeout=60).run()
+    _open_bulk(at, "converted")
+    at.checkbox(key="bulk_confirm_converted").set_value(True)
+    _open_bulk(at, "converted")
+    at.button(key="bulk_run_converted").click()
+    _open_bulk(at, "converted")
+    assert not at.exception
+    tables = [df.value for df in at.dataframe if "result" in getattr(df.value, "columns", [])]
+    assert tables, "the per-unit result table was lost to the rerun"
+    assert any("no dcm2bids config for sub-03" in r for r in tables[0]["result"])

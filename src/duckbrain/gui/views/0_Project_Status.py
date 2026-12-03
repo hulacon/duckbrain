@@ -367,7 +367,11 @@ def _job_popover(
     state = _JOB_ICON.get(job_state, job_state)
     st.markdown(f"**{state}** — {_stage_title(stage)} · {_unit_label(sub, ses)}")
 
-    job_id = latest_jobs.get((sub, ses, stage), "")
+    # A subject-level stage (FreeSurfer) is recorded under an empty session,
+    # because advance_one drops it; looked up under the row's session it was
+    # never found, so the cell had no job id, log or Cancel.
+    record_ses = "" if STAGE_SPECS[stage].unit == "subject" else ses
+    job_id = latest_jobs.get((sub, record_ses, stage), "")
     info = jobs_by_id.get(job_id) if job_id else None
     if not job_id:
         st.caption("No job id recorded for this unit/stage.")
@@ -516,6 +520,13 @@ def _bulk_popover(stage: str, units: list[pd.Series], config: Config, queued: in
         key=f"bulk_run_{stage}",
     ):
         _bulk_submit(stage, units, config)
+    last = st.session_state.get(_bulk_results_key(stage))
+    if last:
+        st.caption("Last bulk run of this stage: not every unit was submitted.")
+        st.dataframe(pd.DataFrame(last), width="stretch", hide_index=True)
+        if st.button("Dismiss", key=f"bulk_dismiss_{stage}"):
+            st.session_state.pop(_bulk_results_key(stage), None)
+            st.rerun()
 
 
 def _bulk_submit(stage: str, units: list[pd.Series], config: Config) -> None:
@@ -550,10 +561,22 @@ def _bulk_submit(stage: str, units: list[pd.Series], config: Config) -> None:
         progress.progress((i + 1) / n, text=f"Submitting {stage}: {i + 1}/{n}")
     progress.empty()
 
-    st.dataframe(pd.DataFrame(results), width="stretch", hide_index=True)
+    # Kept in session state and drawn by _bulk_popover, not here: the rerun
+    # that refreshes the board after any success threw away a table drawn in
+    # this run, so a partial submission lost the rows saying which units
+    # failed. Kept only when something failed, and replaced by the next bulk
+    # run of this stage.
+    if ok < n:
+        st.session_state[_bulk_results_key(stage)] = results
+    else:
+        st.session_state.pop(_bulk_results_key(stage), None)
     queue_toast(f"Submitted {ok}/{n} {stage} job(s)")
     if ok:
         st.rerun()
+
+
+def _bulk_results_key(stage: str) -> str:
+    return f"bulk_results_{stage}"
 
 
 #: Cell popover keys. Their real job is to be the *open-state* handle: a

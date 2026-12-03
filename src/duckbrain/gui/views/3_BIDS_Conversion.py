@@ -388,7 +388,13 @@ if _reproin_count:
 # plan table, the grouped relation view). That shared colour is the whole point:
 # which pair corrects which run is a *relation* spanning three surfaces, and one
 # stable token per group is what lets the eye join them. See TODO #13.
-from duckbrain.gui.components import fmap_badge, fmap_swatches, fmap_token, show_error
+from duckbrain.gui.components import (
+    fmap_badge,
+    fmap_group_detail,
+    fmap_swatches,
+    fmap_token,
+    show_error,
+)
 
 fieldmaps = detect_fieldmaps(series_list)
 # Acquisition time per series, for the nearest-in-time fieldmap binding — so the
@@ -409,17 +415,13 @@ else:
         "everywhere else on this page."
     )
     for group_name, dirs in fieldmaps.groups.items():
-        ap, pa = dirs.get("ap"), dirs.get("pa")
-        detail = (
-            f"AP = Series {ap if ap is not None else '—'} &nbsp;·&nbsp; "
-            f"PA = Series {pa if pa is not None else '—'}"
-        )
-        if ap is not None and pa is not None:
+        detail = fmap_group_detail(dirs)
+        if is_complete_group(dirs):
             st.markdown(f"{fmap_badge(group_name, fmap_colors)} &nbsp; {detail}")
         else:
             st.markdown(
                 f"{fmap_badge(group_name, fmap_colors)} &nbsp; {detail} &nbsp; "
-                ":material/warning: **incomplete** — a pair needs both directions, so this one "
+                ":material/warning: **incomplete** — a pair needs both halves, so this one "
                 "can't correct anything and isn't offered below."
             )
 
@@ -1390,17 +1392,14 @@ if fieldmaps.groups:
     ):
         for group_name, dirs in fieldmaps.groups.items():
             bound = plan.corrected_by(group_name)
-            ap, pa = dirs.get("ap"), dirs.get("pa")
             with st.container(border=True):
                 st.markdown(
-                    f"{fmap_badge(group_name, fmap_colors)} &nbsp; "
-                    f"AP = Series {ap if ap is not None else '—'} &nbsp;·&nbsp; "
-                    f"PA = Series {pa if pa is not None else '—'}"
+                    f"{fmap_badge(group_name, fmap_colors)} &nbsp; {fmap_group_detail(dirs)}"
                 )
                 if bound:
                     for f in bound:
                         st.markdown(f"&nbsp;&nbsp;↳ `{f.filename}`")
-                elif ap is None or pa is None:
+                elif not is_complete_group(dirs):
                     st.caption("Incomplete pair — corrects nothing.")
                 else:
                     st.caption("No runs bound to this pair.")

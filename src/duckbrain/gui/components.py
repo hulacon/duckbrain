@@ -423,6 +423,23 @@ def fmap_token(group: str | None, swatches: dict[str, tuple[str, str]]) -> str:
     return f"{emoji} {fmap_label(group)}"
 
 
+def fmap_group_detail(members: dict[str, int]) -> str:
+    """``AP = Series 3 · PA = Series 4``, or a gradient-echo pair's halves.
+
+    A group holds either an SE-EPI pair (``ap``/``pa``) or a GRE pair
+    (``magnitude``/``phasediff``). Spelling every group as AP/PA showed each
+    complete GRE pair as two dashes.
+    """
+    roles = (
+        (("magnitude", "Magnitude"), ("phasediff", "Phase difference"))
+        if "magnitude" in members or "phasediff" in members
+        else (("ap", "AP"), ("pa", "PA"))
+    )
+    return " &nbsp;·&nbsp; ".join(
+        f"{label} = Series {members[role] if role in members else '—'}" for role, label in roles
+    )
+
+
 def fmap_badge(group: str | None, swatches: dict[str, tuple[str, str]]) -> str:
     """Markdown badge for the same group — for use outside dataframes."""
     emoji, colour = swatches.get(group, _NO_FMAP_SWATCH) if group is not None else _NO_FMAP_SWATCH

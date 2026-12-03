@@ -1356,3 +1356,24 @@ def test_the_one_shot_import_overrides_the_project_skip(project):
     plan = _plan_table(fresh)
     assert _by_series(plan, "convert")[9]
     assert _by_series(plan, "becomes")[9].endswith("_bold.nii.gz")
+
+
+def test_a_gradient_echo_pair_is_shown_as_complete(project, monkeypatch):
+    """Every group was spelled AP/PA, so a complete magnitude/phasediff pair
+    read `AP = Series — · PA = Series —` and was called incomplete (audit
+    261202 F-33)."""
+    import duckbrain.core.dicom_inspect as DI
+
+    monkeypatch.setattr(
+        DI,
+        "detect_fieldmaps",
+        lambda series: DI.FieldmapDetection(
+            strategy="gre", groups={"": {"magnitude": 3, "phasediff": 4}}
+        ),
+    )
+    at = AppTest.from_file(PAGE, default_timeout=60).run()
+    assert not at.exception
+    text = [m.value for m in at.markdown]
+    assert any("Magnitude = Series 3" in t and "Phase difference = Series 4" in t for t in text)
+    assert not [t for t in text if "incomplete" in t]
+    assert not [c.value for c in at.caption if "Incomplete pair" in c.value]
