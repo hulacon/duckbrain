@@ -116,6 +116,26 @@ actual checkout (e.g. `v0.1.0-3-gabc1234`), not the release number below — see
 - **A refused or exported launch writes nothing.** The duplicate-job check
   now runs before any file is written, and NORDIC's provenance sidecars are
   written only once the job is accepted.
+- **A failed config save no longer empties the file.**
+  - Project and user configs are written as UTF-8 and replaced in one step.
+    Under a Latin locale, one failed save used to leave a 0-byte
+    `duckbrain.toml`.
+  - Changing a setting between `1` and `true` is now saved.
+- **Access gate:**
+  - a valid cookie sent in a split HTTP/2 cookie header is accepted;
+  - a non-Latin-1 page path redirects instead of failing;
+  - `X-Forwarded-Proto` is read case-insensitively, from the first hop.
+- **The board survives a hung or absent SLURM.** squeue and sacct queries
+  time out after 15 s, and off the cluster they read as no jobs.
+- **NORDIC:**
+  - relaunching keeps the provenance of `.nii` runs already denoised;
+  - an anat removed from raw BIDS leaves the staged tree;
+  - a tree on another filesystem is not copied again at every launch.
+- **fsaverage repair:**
+  - the template is never missing while it is being repaired;
+  - concurrent repairs don't collide;
+  - `fsaverage:den-10k`-style spaces are checked as the template they
+    copy.
 - **Switching projects no longer carries the last project's page state.**
   Before, QC notes, fMRIPrep flags, the QSIPrep resolution and the planned
   participant count followed you into the next project opened in the same

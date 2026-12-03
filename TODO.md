@@ -203,7 +203,23 @@ on `main` since 5209390).
     the floor to 1.60 (streamlit#15884). AppTest cannot carry
     `data_editor` edits across reruns, so this part has no page test.
 
-**Next: the medium findings, F-36 onward**, then F-20 and F-21.
+**Medium findings, F-36 to F-40: fixed.**
+- F-36: all three parts.
+- F-37: fixed, with corrections.
+  - **Corrected:** `LANG=C` does not fail, because Python runs in UTF-8
+    mode under C or POSIX. A Latin locale did fail, and a failed save left
+    the project config at **0 bytes**.
+  - Atomic replacement covers torn files. A lost update between two
+    concurrent saves is still possible, because callers read before
+    writing.
+- F-38: fixed. A query that times out reads as "no jobs", as a failed one
+  always did.
+- F-39: all three parts.
+- F-40: both parts.
+  - **Corrected:** fsaverage4 is `den-2562`, from niworkflows'
+    `FSAVERAGE_DENSITY`, not `den-3k`.
+
+**Next: F-41 onward**, then F-20 and F-21.
 
 <a id="43"></a>
 ## #43 — Running duckbrain on mmmdata
