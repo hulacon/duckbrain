@@ -293,3 +293,22 @@ def test_a_switch_in_one_tab_does_not_move_another_tab(user_cfg, tmp_path, monke
     captions = [c.value for c in tab_b.caption]
     assert any(f"`{first}`" in c for c in captions)
     assert not any(f"`{second}`" in c for c in captions)
+
+
+def test_a_project_opens_when_the_recents_list_cannot_be_written(user_cfg, tmp_path, monkeypatch):
+    """remember_project writes the user config; failing it raised out of
+    enter_project and the project never opened."""
+    import duckbrain.config as C
+    from duckbrain.gui.components import enter_project
+
+    proj = tmp_path / "proj"
+    scaffold_project(str(proj))
+
+    def refuse(project_dir, limit=10):
+        raise PermissionError(13, "Permission denied", "user_config.toml")
+
+    monkeypatch.setattr(C, "remember_project", refuse)
+    enter_project(str(proj))
+    import streamlit as st
+
+    assert st.session_state["project_dir"] == str(proj)

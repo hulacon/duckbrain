@@ -46,7 +46,7 @@ paths = config.get("paths", {})
 bids_dir = paths.get("bids_dir", "")
 sourcedata_dir = paths.get("sourcedata_dir", "")
 
-from duckbrain.gui.components import flush_toasts, queue_toast
+from duckbrain.gui.components import flush_toasts, queue_toast, reported_save
 
 # A save on the previous run confirms itself here; see `components.queue_toast`
 # for why it cannot confirm itself next to the save.
@@ -348,9 +348,10 @@ def _expectations_section() -> None:
                         section["participants"] = int(n_participants)
                     else:
                         section.pop("participants", None)
-                    save_project_expectations(project_dir, section)
-                    queue_toast(f"Saved to {project_dir}/code/duckbrain.toml")
-                    st.rerun()
+                    with reported_save(Path(project_dir) / "code" / "duckbrain.toml"):
+                        save_project_expectations(project_dir, section)
+                        queue_toast(f"Saved to {project_dir}/code/duckbrain.toml")
+                        st.rerun()
         with c_clear:
             if st.button(
                 "Remove declaration",
@@ -358,9 +359,13 @@ def _expectations_section() -> None:
                 disabled=not current,
                 help="Turns the expectation checks back off. Nothing else changes.",
             ):
-                save_project_expectations(project_dir, {})
-                queue_toast("Declaration removed — expectation checks are off.")
-                st.rerun()
+                if not project_dir:
+                    st.error("No project directory resolved — can't save.")
+                else:
+                    with reported_save(Path(project_dir) / "code" / "duckbrain.toml"):
+                        save_project_expectations(project_dir, {})
+                        queue_toast("Declaration removed — expectation checks are off.")
+                        st.rerun()
 
 
 _bids_validation_section()

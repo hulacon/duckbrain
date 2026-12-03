@@ -5,7 +5,8 @@ from __future__ import annotations
 import itertools
 import os
 import traceback
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, NoReturn
@@ -81,6 +82,25 @@ def session_project() -> str:
     return st.session_state.get("project_dir") or os.environ.get(PROJECT_ENV, "")
 
 
+@contextmanager
+def reported_save(where: str | os.PathLike[str]) -> Iterator[None]:
+    """Run a save, and what follows it, or say why it failed.
+
+    Put the save *and* its success message or rerun inside the block: an
+    ``OSError`` (a read-only project, another member's file, a full quota)
+    skips the rest of the block and shows an error naming *where*, instead of
+    a traceback. The page below still renders.
+    """
+    try:
+        yield
+    except OSError as exc:
+        reason = exc.strerror or str(exc)
+        st.error(
+            f"Could not save to `{exc.filename or where}`: {reason}. Nothing was "
+            "saved; check that you can write there (group permissions, quota)."
+        )
+
+
 def enter_project(project_dir: str) -> None:
     """Make *project_dir* this session's project, leaving the last one's page state behind.
 
@@ -99,7 +119,10 @@ def enter_project(project_dir: str) -> None:
             if key not in _SESSION_KEYS:
                 del st.session_state[key]
     st.session_state["project_dir"] = project_dir
-    remember_project(project_dir)
+    try:
+        remember_project(project_dir)
+    except OSError:
+        pass  # the recent-projects menu is a convenience; opening must not fail on it
 
 
 # ---- "Not ready yet" --------------------------------------------------------

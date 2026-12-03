@@ -256,3 +256,18 @@ def test_freezing_keeps_a_declared_roster_of_labels(project):
     current = declared(load_config(project_dir=str(project))) or {}
     assert current.get("participants") == ["01", "02", "03"]
     assert current.get("session", {}).get("anat", {}).get("T1w") == 1
+
+
+# ---- audit 261202 F-59 ----
+
+
+def test_a_freeze_into_a_read_only_project_says_why(project):
+    at = AppTest.from_file(PAGE, default_timeout=60).run()
+    code = project / "code"
+    code.chmod(0o555)
+    try:
+        next(b for b in at.button if "Freeze" in b.label).click().run()
+    finally:
+        code.chmod(0o755)
+    assert not at.exception
+    assert any("Could not save" in e.value for e in at.error)

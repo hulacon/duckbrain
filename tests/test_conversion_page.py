@@ -1462,3 +1462,31 @@ def test_an_unreadable_series_folder_is_reported_not_a_crash(project):
         locked.chmod(0o755)
     assert not at.exception
     assert any("Cannot read" in e.value and locked.name in e.value for e in at.error)
+
+
+def test_a_project_default_that_cannot_be_saved_says_why(project):
+    at = AppTest.from_file(PAGE, default_timeout=60).run()
+    code = project / "code"
+    code.chmod(0o555)
+    try:
+        at.button(key="save_project_task_map").click().run()
+    finally:
+        code.chmod(0o755)
+    assert not at.exception
+    assert any("Could not save" in e.value for e in at.error)
+
+
+def test_convert_does_not_submit_from_a_config_it_could_not_write(project, monkeypatch):
+    from duckbrain.core import conversion, pipeline
+
+    def refuse(config, path):
+        raise PermissionError("set [paths] dcm2bids_config_dir")
+
+    submitted = []
+    monkeypatch.setattr(conversion, "save_dcm2bids_config", refuse)
+    monkeypatch.setattr(pipeline, "advance_one", lambda *a, **kw: submitted.append(a) or "1")
+    at = AppTest.from_file(PAGE, default_timeout=60).run()
+    next(b for b in at.button if b.label == "Submit Conversion Job").click().run()
+    assert not at.exception
+    assert any("dcm2bids_config_dir" in e.value for e in at.error)
+    assert not submitted

@@ -407,6 +407,7 @@ from duckbrain.gui.components import (
     fmap_group_detail,
     fmap_swatches,
     fmap_token,
+    reported_save,
     show_error,
 )
 
@@ -1264,18 +1265,19 @@ if _nd_twins:
         if not project_dir:
             st.error("No project directory resolved — can't save the default.")
         else:
-            # owned= is mandatory: [conversion] also holds bids_validate, and a
-            # section-wide write replaces the whole table (DB-001).
-            save_project_config(
-                project_dir,
-                {"conversion": {"nd_duplicates": nd_policy}},
-                owned={"conversion": ("nd_duplicates",)},
-            )
-            st.success(
-                f'Saved `nd_duplicates = "{nd_policy}"` to '
-                f"`{project_dir}/code/duckbrain.toml`. Sessions already converted "
-                "keep whatever they were converted with — re-run them to change it."
-            )
+            with reported_save(Path(project_dir) / "code" / "duckbrain.toml"):
+                # owned= is mandatory: [conversion] also holds bids_validate, and a
+                # section-wide write replaces the whole table (DB-001).
+                save_project_config(
+                    project_dir,
+                    {"conversion": {"nd_duplicates": nd_policy}},
+                    owned={"conversion": ("nd_duplicates",)},
+                )
+                st.success(
+                    f'Saved `nd_duplicates = "{nd_policy}"` to '
+                    f"`{project_dir}/code/duckbrain.toml`. Sessions already converted "
+                    "keep whatever they were converted with — re-run them to change it."
+                )
 
 # What a save would write: the project's declarations with this session's edits
 # layered on, deduped by description and last-wins — the same list handed to
@@ -1326,12 +1328,13 @@ with _save_type_col:
         if not project_dir:
             st.error("No project directory resolved — can't save the default.")
         else:
-            save_project_series_types(project_dir, _effective_type_rules)
-            st.success(
-                f"Saved {len(_effective_type_rules)} type declaration(s) to "
-                f"`{project_dir}/code/duckbrain.toml`. Sessions already converted "
-                "keep what they were converted with — re-run them to change it."
-            )
+            with reported_save(Path(project_dir) / "code" / "duckbrain.toml"):
+                save_project_series_types(project_dir, _effective_type_rules)
+                st.success(
+                    f"Saved {len(_effective_type_rules)} type declaration(s) to "
+                    f"`{project_dir}/code/duckbrain.toml`. Sessions already converted "
+                    "keep what they were converted with — re-run them to change it."
+                )
 
 with _save_task_col:
     if st.button(
@@ -1348,9 +1351,12 @@ with _save_task_col:
         if not project_dir:
             st.error("No project directory resolved — can't save the default.")
         else:
-            rules = task_rules_from_mapping(edited_mapping)
-            save_project_task_map(project_dir, rules)
-            st.success(f"Saved {len(rules)} task rule(s) to `{project_dir}/code/duckbrain.toml`.")
+            with reported_save(Path(project_dir) / "code" / "duckbrain.toml"):
+                rules = task_rules_from_mapping(edited_mapping)
+                save_project_task_map(project_dir, rules)
+                st.success(
+                    f"Saved {len(rules)} task rule(s) to `{project_dir}/code/duckbrain.toml`."
+                )
 
 with _save_fmap_col:
     if st.button(
@@ -1368,17 +1374,18 @@ with _save_fmap_col:
         if not project_dir:
             st.error("No project directory resolved — can't save the default.")
         else:
-            collapsed = collapse_fmap_rules(session_fmap_rules)
-            save_project_fmap_map(project_dir, collapsed)
-            _per_run = sum(1 for r in collapsed if r.run is not None)
-            st.success(
-                f"Saved {len(collapsed)} binding(s) to "
-                f"`{project_dir}/code/duckbrain.toml`"
-                + (f", {_per_run} of them run-specific." if _per_run else ".")
-                + " A group named here must exist in every session — one that's "
-                "missing it fails loudly rather than silently using a different "
-                "pair."
-            )
+            with reported_save(Path(project_dir) / "code" / "duckbrain.toml"):
+                collapsed = collapse_fmap_rules(session_fmap_rules)
+                save_project_fmap_map(project_dir, collapsed)
+                _per_run = sum(1 for r in collapsed if r.run is not None)
+                st.success(
+                    f"Saved {len(collapsed)} binding(s) to "
+                    f"`{project_dir}/code/duckbrain.toml`"
+                    + (f", {_per_run} of them run-specific." if _per_run else ".")
+                    + " A group named here must exist in every session — one that's "
+                    "missing it fails loudly rather than silently using a different "
+                    "pair."
+                )
 
 with _save_skip_col:
     if st.button(
@@ -1399,20 +1406,21 @@ with _save_skip_col:
         if not project_dir:
             st.error("No project directory resolved — can't save the default.")
         else:
-            save_project_series_skip(project_dir, _effective_skip)
-            st.success(
-                f"Saved {len(_effective_skip)} skipped description(s) to "
-                f"`{project_dir}/code/duckbrain.toml`. Sessions already converted "
-                "keep what they were converted with — re-run them to change it."
-                + (
-                    " Not saved, because at least one of their rows is still "
-                    "ticked: " + ", ".join(f"`{d}`" for d in _mixed_skip_descs) + " — "
-                    "a description-keyed skip cannot drop one copy and keep the "
-                    "other, so those stay per-session."
-                    if _mixed_skip_descs
-                    else ""
+            with reported_save(Path(project_dir) / "code" / "duckbrain.toml"):
+                save_project_series_skip(project_dir, _effective_skip)
+                st.success(
+                    f"Saved {len(_effective_skip)} skipped description(s) to "
+                    f"`{project_dir}/code/duckbrain.toml`. Sessions already converted "
+                    "keep what they were converted with — re-run them to change it."
+                    + (
+                        " Not saved, because at least one of their rows is still "
+                        "ticked: " + ", ".join(f"`{d}`" for d in _mixed_skip_descs) + " — "
+                        "a description-keyed skip cannot drop one copy and keep the "
+                        "other, so those stay per-session."
+                        if _mixed_skip_descs
+                        else ""
+                    )
                 )
-            )
 
 # ---- The relation, read the other way round: pair -> the runs it corrects ----
 # A table can only show one direction of an edge. This is the direction the user
@@ -1566,7 +1574,13 @@ if (convert_btn or export_btn) and parsed_config:
     from duckbrain.core.conversion import save_dcm2bids_config
     from duckbrain.core.pipeline import advance_one
 
-    save_dcm2bids_config(parsed_config, config_json_path)
+    # Guarded as the save above is: its PermissionError names the fix, and a
+    # config that was not written must not be converted from.
+    try:
+        save_dcm2bids_config(parsed_config, config_json_path)
+    except OSError as exc:
+        st.error(str(exc))
+        st.stop()
     try:
         if convert_btn:
             job_id = advance_one(config, "converted", subject, session, force=force)

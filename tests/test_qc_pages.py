@@ -793,3 +793,24 @@ def test_a_flag_below_the_floor_keeps_its_column():
     at = AppTest.from_function(page).run()
     assert not at.exception
     assert "Flagged" in at.dataframe[0].value.columns
+
+
+# ---- audit 261202 F-59 ----
+
+
+def test_sign_off_without_a_passwd_entry_records_the_uid(full, monkeypatch):
+    """getpass.getuser() raises (KeyError on 3.11, OSError on 3.13) with no
+    login variable and no passwd entry for the uid: the page crashed."""
+    import getpass
+    import os
+
+    def no_user():
+        raise KeyError("getpwuid(): uid not found")
+
+    monkeypatch.setattr(getpass, "getuser", no_user)
+    at = _run(INSPECT)
+    assert not at.exception
+    [b for b in at.button if b.label == "Keep"][0].click().run()
+    assert not at.exception
+    (written,) = _decisions_dir(full).glob("*_decision.json")
+    assert json.loads(written.read_text())["decisions"][-1]["reviewer"] == f"uid-{os.getuid()}"

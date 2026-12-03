@@ -28,6 +28,7 @@ from duckbrain.gui.components import (
     enter_project,
     flush_toasts,
     queue_toast,
+    reported_save,
     session_project,
 )
 from duckbrain.slurm.monitor import known_partitions
@@ -449,9 +450,10 @@ if st.button("Save project settings"):
             "time": slurm_time,
         },
     }
-    path = save_project_config(active_project, _clean_dict(project_cfg), owned=_PROJECT_OWNED)
-    queue_toast(f"Saved project settings to {path}")
-    st.rerun()
+    with reported_save(project_config_path(active_project)):
+        path = save_project_config(active_project, _clean_dict(project_cfg), owned=_PROJECT_OWNED)
+        queue_toast(f"Saved project settings to {path}")
+        st.rerun()
 
 # ---- Shared machine resources (saved to the USER config) ----
 st.divider()

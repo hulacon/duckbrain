@@ -26,6 +26,7 @@ rewritten to match so a link to one run's inspection can be sent to someone.
 from __future__ import annotations
 
 import html
+import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -758,7 +759,12 @@ def run_signoff(scope: Scope) -> None:
 
     if not scope.run:
         return
-    reviewer = getpass.getuser()
+    try:
+        reviewer = getpass.getuser()
+    except (KeyError, OSError):
+        # No login variable and no passwd entry for this uid (a container
+        # without the host's /etc/passwd). The uid still says who signed.
+        reviewer = f"uid-{os.getuid()}"
     st.caption(f"Signing off as **{reviewer}**, recorded with each decision.")
     counts = qc.decision_counts(qc.load_decisions(scope.decisions_read_dirs))
     if counts["unattributed"]:

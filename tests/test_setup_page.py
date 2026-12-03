@@ -753,3 +753,18 @@ def test_a_container_named_as_singularity_pull_names_it_is_found(project, tmp_pa
     at = _open(project)
     assert not at.exception
     assert not any("Container not found" in m.value for m in at.markdown)
+
+
+# ---- audit 261202 F-59 ----
+
+
+def test_saving_into_a_read_only_project_says_why(project):
+    at = _open(project)
+    code = project / "code"
+    code.chmod(0o555)
+    try:
+        _button(at, "Save project settings").click().run()
+    finally:
+        code.chmod(0o755)
+    assert not at.exception
+    assert any("Could not save" in e.value for e in at.error)
