@@ -73,6 +73,11 @@ if [ -z "${password:-}" ]; then
     exit 1
 fi
 export DUCKBRAIN_ACCESS_TOKEN="${password}"
+# before.sh exported it as `password` too, and serve.py only pops its own
+# name: left set, the token rides into every job the GUI submits (sbatch
+# exports the whole environment). This is a child of OOD's wrapper, so the
+# wrapper keeps its copy for connection.yml.
+unset password
 set -x
 
 # Launch Streamlit behind OOD's reverse proxy, through the gated entrypoint.

@@ -24,6 +24,10 @@ from duckbrain.gui.access import TOKEN_ENV, AccessGate, normalise_base_path
 # environment, and a token copied into job environments and scheduler records
 # would outlive the session it guards.
 _token = os.environ.pop(TOKEN_ENV, "")
+# The OnDemand template hands the same secret over as `password` (OOD's own
+# name for it) and unsets it; popping it here as well covers a launcher that
+# forgets to.
+os.environ.pop("password", None)
 if not _token:
     raise SystemExit(
         f"{TOKEN_ENV} is not set: refusing to serve an ungated GUI. "

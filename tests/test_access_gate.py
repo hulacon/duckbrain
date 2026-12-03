@@ -217,13 +217,14 @@ def test_streamlit_run_finds_the_gated_app_in_serve_py():
     assert found.app_name == "app"
 
 
-def _import_serve(env_token):
+def _import_serve(env_token, extra=None):
     env = {k: v for k, v in os.environ.items() if k != TOKEN_ENV}
     if env_token is not None:
         env[TOKEN_ENV] = env_token
+    env.update(extra or {})
     code = (
         "import os, duckbrain.gui.serve as s; "
-        f"print(type(s.app).__name__, {TOKEN_ENV!r} in os.environ)"
+        f"print(type(s.app).__name__, {TOKEN_ENV!r} in os.environ, 'password' in os.environ)"
     )
     return subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True)
 
@@ -238,7 +239,23 @@ def test_serve_refuses_to_start_without_a_token(value):
 def test_serve_takes_the_token_out_of_the_environment_jobs_inherit():
     done = _import_serve("abc")
     assert done.returncode == 0, done.stderr
-    assert done.stdout.split() == ["App", "False"]
+    assert done.stdout.split() == ["App", "False", "False"]
+
+
+def test_serve_also_drops_the_ondemand_password_copy_of_the_token():
+    """OnDemand's before.sh exports the same secret as ``password``; submitted
+    jobs inherit the GUI's environment, so that copy must not survive either."""
+    done = _import_serve("abc", extra={"password": "abc"})
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.split() == ["App", "False", "False"]
+
+
+def test_ondemand_script_unsets_password_once_the_token_is_handed_over():
+    script = Path(__file__).resolve().parents[1] / "ondemand" / "template" / "script.sh.erb"
+    lines = [ln.strip() for ln in script.read_text(encoding="utf-8").splitlines()]
+    handover = lines.index('export DUCKBRAIN_ACCESS_TOKEN="${password}"')
+    launch = next(i for i, ln in enumerate(lines) if "streamlit run" in ln)
+    assert "unset password" in lines[handover:launch]
 
 
 def test_serve_mounts_the_full_window_report_route():
