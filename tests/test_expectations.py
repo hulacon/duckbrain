@@ -355,3 +355,33 @@ def test_one_broken_check_cannot_sink_the_panel(tmp_path, monkeypatch):
     monkeypatch.setattr(checks, "REGISTRY", (checks.Check("boom", CHEAP, boom), *checks.REGISTRY))
     _session(tmp_path, runs=3)
     assert [i.check for i in run_checks(_config(tmp_path, _FULL))] == ["expected-task"]
+
+
+# ---- audit 261202 F-57 ----
+
+
+def test_a_zero_byte_image_is_not_counted(tmp_path):
+    """A failed conversion leaves a 0-byte NIfTI; the surveyor already ignores it."""
+    unit = _session(tmp_path, runs=2)
+    (unit / "func" / "sub-001_task-div_run-3_bold.nii.gz").write_bytes(b"")
+    (unit / "anat" / "sub-001_run-2_T1w.nii.gz").write_bytes(b"")
+    counts = observe(tmp_path, "001")
+    assert counts.task == {"div": 2}
+    assert counts.anat == {"T1w": 1}
+
+
+@pytest.mark.parametrize("blank", [[""], [None]])
+def test_blank_identifier_lists_do_not_merge_fieldmap_groups(tmp_path, blank):
+    """Two pairs whose sidecars hold [""] became one group keyed "" (or "None")."""
+    unit = tmp_path / "sub-001"
+    for group in ("pair1", "pair2"):
+        for d in ("AP", "PA"):
+            name = f"sub-001_acq-{group}_dir-{d}_epi"
+            _touch(unit / "fmap" / f"{name}.nii.gz")
+            _write(unit / "fmap" / f"{name}.json", {"B0FieldIdentifier": blank})
+    assert observe(tmp_path, "001").fmap_pairs == 2
+
+
+def test_a_bare_sub_prefix_is_not_a_participant(tmp_path):
+    labels, count = expected_participants(_config(tmp_path, {"participants": ["sub-", "001"]}))
+    assert (labels, count) == (["001"], 1)

@@ -261,7 +261,10 @@ def expected_participants(config: Config) -> tuple[list[str], int]:
     if isinstance(raw, int):
         return [], max(raw, 0)
     if isinstance(raw, list):
-        labels = sorted({str(p).replace("sub-", "").strip() for p in raw if str(p).strip()})
+        # Prefix only, and dropped when nothing is left: a bare "sub-" became "",
+        # one phantom participant counted toward the roster.
+        stripped = (str(p).strip() for p in raw)
+        labels = sorted({lab for lab in (x.removeprefix("sub-").strip() for x in stripped) if lab})
         return labels, len(labels)
     return [], 0
 
@@ -316,7 +319,7 @@ def _fmap_pair_count(fmap_dir: Path) -> int:
     if not fmap_dir.is_dir():
         return 0
     groups: dict[str, set[str]] = {}
-    for nii in nii_glob(fmap_dir, "*_epi"):
+    for nii in _nonempty(nii_glob(fmap_dir, "*_epi")):
         entities = bids_entities(nii.name)
         direction = entities.get("dir", "")
         # split(".") rather than replacing ".nii.gz": the tree may be
@@ -324,14 +327,33 @@ def _fmap_pair_count(fmap_dir: Path) -> int:
         # quietly look up a sidecar named after the image itself.
         sidecar = nii.with_name(nii.name.split(".")[0] + ".json")
         identifiers = _read_json(sidecar).get("B0FieldIdentifier")
+        if isinstance(identifiers, list):
+            # The first usable entry: [""] or [None] used to become one shared
+            # key ("" / "None"), merging unrelated fieldmaps into one group.
+            identifiers = next((i for i in identifiers if isinstance(i, str) and i), None)
         if isinstance(identifiers, str) and identifiers:
             key = identifiers
-        elif isinstance(identifiers, list) and identifiers:
-            key = str(identifiers[0])
         else:
             key = "_".join(f"{k}-{v}" for k, v in entities.items() if k != "dir")
         groups.setdefault(key, set()).add(direction)
     return sum(1 for dirs in groups.values() if len(dirs - {""}) >= 2)
+
+
+def _nonempty(paths: list[Path]) -> list[Path]:
+    """*paths* without 0-byte (or unstatable) files: a failed conversion, not an image.
+
+    ``nii_glob`` leaves this to its callers; the surveyor already counts only
+    non-empty outputs, so a 0-byte BOLD here made a session look complete
+    against its declaration while the board graded it short.
+    """
+    kept = []
+    for p in paths:
+        try:
+            if p.stat().st_size > 0:
+                kept.append(p)
+        except OSError:
+            continue
+    return kept
 
 
 def observe(bids_dir: str | Path, subject: str, session: str = "") -> SessionCounts:
@@ -349,7 +371,7 @@ def observe(bids_dir: str | Path, subject: str, session: str = "") -> SessionCou
     anat: dict[str, int] = {}
     anat_dir = unit / "anat"
     if anat_dir.is_dir():
-        for nii in nii_glob(anat_dir, "*"):
+        for nii in _nonempty(nii_glob(anat_dir, "*")):
             suffix = bids_suffix(nii.name)
             if suffix:
                 anat[suffix] = anat.get(suffix, 0) + 1
@@ -357,7 +379,7 @@ def observe(bids_dir: str | Path, subject: str, session: str = "") -> SessionCou
     task: dict[str, int] = {}
     func_dir = unit / "func"
     if func_dir.is_dir():
-        for nii in nii_glob(func_dir, "*_bold"):
+        for nii in _nonempty(nii_glob(func_dir, "*_bold")):
             label = bids_entities(nii.name).get("task")
             if label:
                 task[label] = task.get(label, 0) + 1
