@@ -180,6 +180,26 @@ def is_submit_limit_rejection(message: str) -> bool:
     return any(marker in lowered for marker in _LIMIT_REJECTIONS)
 
 
+#: Seconds a query of squeue/sacct may take before it counts as failed.
+QUERY_TIMEOUT = 15
+
+
+def _query(args: list[str]) -> subprocess.CompletedProcess[str] | None:
+    """Run a read-only SLURM query; ``None`` if it cannot run or does not answer.
+
+    A timeout and a missing command are guarded here as ``known_partitions``
+    and ``_sacctmgr`` guard theirs. Without them, a hung controller froze
+    every board refresh indefinitely, and off the cluster ``list_jobs`` raised
+    FileNotFoundError where its docstring promised an empty list.
+    """
+    try:
+        return subprocess.run(
+            args, capture_output=True, text=True, check=False, timeout=QUERY_TIMEOUT
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
 def list_jobs(
     user: str | None = None, account: str | None = None, name: str | None = None
 ) -> list[JobInfo]:
@@ -206,16 +226,13 @@ def list_jobs(
     scope = ["-A", account] if account else ["-u", user or current_user()]
     if name:
         scope += ["-n", name]
-    result = subprocess.run(
+    result = _query(
         # The comment is the last field: it is free text, and anything after it
         # would shift if it held the separator.
-        ["squeue", *scope, "-o", "%i|%j|%T|%P|%M|%l|%N|%R|%u|%k", "--noheader"],
-        capture_output=True,
-        text=True,
-        check=False,
+        ["squeue", *scope, "-o", "%i|%j|%T|%P|%M|%l|%N|%R|%u|%k", "--noheader"]
     )
 
-    if result.returncode != 0:
+    if result is None or result.returncode != 0:
         return []
 
     jobs = []
@@ -252,7 +269,7 @@ def job_status(job_id: str) -> JobInfo | None:
     -------
     JobInfo or None
     """
-    result = subprocess.run(
+    result = _query(
         [
             "sacct",
             "-j",
@@ -260,13 +277,10 @@ def job_status(job_id: str) -> JobInfo | None:
             "--format=JobID,JobName,State,Partition,Elapsed,Timelimit,NodeList,Submit,Start,End,ExitCode",
             "--parsable2",
             "--noheader",
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
+        ]
     )
 
-    if result.returncode != 0 or not result.stdout.strip():
+    if result is None or result.returncode != 0 or not result.stdout.strip():
         return None
 
     # Take the first line (main job, not sub-steps)
@@ -316,7 +330,7 @@ def job_history(
     start_date = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d")
     scope = ["--allusers", "--accounts", account] if account else ["-u", user or current_user()]
 
-    result = subprocess.run(
+    result = _query(
         [
             "sacct",
             *scope,
@@ -326,13 +340,10 @@ def job_history(
             "--format=JobID,JobName,State,Partition,Elapsed,Timelimit,NodeList,Submit,Start,End,ExitCode,User,Comment",
             "--parsable2",
             "--noheader",
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
+        ]
     )
 
-    if result.returncode != 0:
+    if result is None or result.returncode != 0:
         return []
 
     jobs = []
