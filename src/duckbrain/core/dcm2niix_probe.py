@@ -85,10 +85,12 @@ _TIMEOUT_S = 120
 # offers "or it isn't an axial acquisition" as the alternative reading.
 PE_FOR_DIR = {"AP": "j-", "PA": "j", "RL": "i", "LR": "i-"}
 
-# dcm2niix appends these to the ``%b`` basename when one input yields more than
-# one output — a second echo, or the phase image of a gradient-echo pair. The
-# staged name is therefore a *prefix* of the sidecar name, not an equality.
-_SUFFIX_HINT = "_e"
+# dcm2niix appends a suffix to the ``%b`` basename when one input yields more
+# than one output — a second echo (``_e2``), or a phase, real or imaginary
+# image (``_ph``, ``_real``, ``_imaginary``, alone or after an echo). The staged
+# name is therefore a *prefix* of the sidecar name, up to an underscore. Only
+# ``_e`` used to count, so a lone ``_ph`` sidecar was dropped.
+_SUFFIX_HINT = "_"
 
 
 @dataclass(frozen=True)
@@ -229,6 +231,10 @@ def probe_runtime(container: str | Path | None = None) -> ProbeRuntime:
 def _first_file(series_dir: Path) -> Path | None:
     try:
         for name in sorted(os.listdir(series_dir)):
+            # A dotfile sorts first (.DS_Store, ._0001.dcm) and is never the
+            # series' DICOM: probing it read nothing for the whole series.
+            if name.startswith("."):
+                continue
             candidate = series_dir / name
             if candidate.is_file():
                 return candidate
@@ -353,11 +359,15 @@ def probe_session(
             # dangled inside the container and every symlink-ingested session
             # probed as "Unable to find any DICOM images".
             try:
-                link.symlink_to(first.resolve())
-            except OSError:
+                target = first.resolve()
+                link.symlink_to(target)
+            except (OSError, RuntimeError):
                 continue
             staged.add(series_dir.name)
-            parent = series_dir.resolve().parent
+            # The target's own directory, not the series directory's parent:
+            # where each DICOM is itself a link (a DataLad annex), its target
+            # lies outside the series tree and dangled inside the container.
+            parent = target.parent
             if parent not in sources:
                 sources.append(parent)
         if not staged:

@@ -506,3 +506,72 @@ def test_sidecar_suffixes_still_map_back_to_their_series(tmp_path, monkeypatch):
     assert set(result.probes) == {"Series_8_fieldmap1"}
     assert result.probes["Series_8_fieldmap1"].phase_encoding_direction == "i"
     assert result.ok
+
+
+# ---- audit 261202 F-48.3 ----
+
+
+@pytest.mark.parametrize("suffix", ["_ph", "_real", "_imaginary"])
+def test_a_phase_or_complex_sidecar_maps_back(tmp_path, monkeypatch, suffix):
+    from duckbrain.core import dcm2niix_probe
+
+    series = tmp_path / "Series_8_fieldmap1"
+    series.mkdir()
+    (series / "0001.dcm").write_bytes(b"x")
+
+    def fake_run(cmd, **kwargs):
+        out = Path(cmd[cmd.index("-o") + 1])
+        (out / f"Series_8_fieldmap1{suffix}.json").write_text(
+            json.dumps({"SeriesNumber": 8, "PhaseEncodingDirection": "j"})
+        )
+
+        class Done:
+            returncode = 0
+
+        return Done()
+
+    monkeypatch.setattr(dcm2niix_probe.shutil, "which", lambda _: "/usr/bin/dcm2niix")
+    monkeypatch.setattr(dcm2niix_probe.subprocess, "run", fake_run)
+    assert set(dcm2niix_probe.probe_session([series]).probes) == {"Series_8_fieldmap1"}
+
+
+def test_a_dotfile_is_not_taken_for_the_series_first_dicom(tmp_path):
+    from duckbrain.core.dcm2niix_probe import _first_file
+
+    (tmp_path / ".DS_Store").write_bytes(b"x")
+    (tmp_path / "0001.dcm").write_bytes(b"x")
+    assert _first_file(tmp_path) == tmp_path / "0001.dcm"
+
+
+def test_annexed_dicoms_are_bound_where_their_targets_live(tmp_path, monkeypatch):
+    """A DataLad dataset's DICOMs are links into .git/annex; binding the series
+    directory's parent left every staged link dangling in the container."""
+    import subprocess
+
+    from duckbrain.core import dcm2niix_probe
+
+    annex = tmp_path / "ds" / ".git" / "annex" / "objects" / "Ab" / "Cd" / "KEY"
+    annex.mkdir(parents=True)
+    (annex / "KEY").write_bytes(b"x")
+    # Nested as a real dataset is, so the series' parent does not contain .git.
+    series = tmp_path / "ds" / "sourcedata" / "sub-01" / "dicom" / "Series_06_se_epi_ap"
+    series.mkdir(parents=True)
+    (series / "0001.dcm").symlink_to(annex / "KEY")
+    container = tmp_path / "dcm2bids.sif"
+    container.write_bytes(b"")
+    seen = {}
+
+    def fake_run(cmd, **kwargs):
+        binds = [cmd[i + 1].split(":")[0] for i, arg in enumerate(cmd) if arg == "-B"]
+        stage = Path(cmd[-1])
+        seen["outside"] = [
+            str(link.readlink())
+            for link in stage.iterdir()
+            if not any(str(link.readlink()).startswith(b + "/") for b in binds)
+        ]
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(dcm2niix_probe.shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(dcm2niix_probe.subprocess, "run", fake_run)
+    dcm2niix_probe.probe_session([series], container)
+    assert seen["outside"] == []
