@@ -9,10 +9,13 @@ never flagged just for lacking a log row.
 import json
 from pathlib import Path
 
+import pytest
+
 from duckbrain.core.bids_metadata import write_derivative_description
 from duckbrain.core.consistency import (
     ConsistencyIssue,
     _check_tool_crashes,
+    _links_to_nordic,
     check_consistency,
     read_derivative_provenance,
 )
@@ -148,6 +151,35 @@ def test_not_use_nordic_but_fmriprep_from_nordic_flags(tmp_path):
     _fmriprep_desc(tmp_path, raw_link=str(tmp_path / "derivatives" / "nordic" / "bids_format"))
     issues = check_consistency(_config(tmp_path, use_nordic=False))
     assert "config-vs-provenance" in _codes(issues)
+
+
+@pytest.mark.parametrize(
+    "link, nordic",
+    [
+        ("/proj/derivatives/nordic/bids_format", True),  # duckbrain's own builder
+        ("/proj/derivatives/nordic/bids_format/", True),
+        ("../nordic/bids_format", True),  # relative, as a tree may record it
+        ("/proj/derivatives/nordic/bids_input", True),  # mmmdata's script
+        ("/proj/derivatives/nordic", True),
+        ("/scratch/out/nordic/bids_format", True),  # derivatives_dir set elsewhere
+        # A NORDIC-named ancestor is not a NORDIC tree.
+        ("/projects/lab/nordic/pilot_01", False),
+        ("/projects/lab/nordic", False),
+        ("/projects/nordic/study/derivatives/fmriprep/..", False),
+        ("/data/bids", False),
+        ("", False),
+    ],
+)
+def test_links_to_nordic_reads_the_tail_not_an_ancestor(link, nordic):
+    assert _links_to_nordic(link) is nordic
+
+
+def test_a_raw_tree_under_a_nordic_named_folder_is_not_flagged(tmp_path):
+    """The project lives under /…/nordic/…; its fMRIPrep tree was built from raw."""
+    root = tmp_path / "nordic" / "pilot_01"
+    _fmriprep_desc(root, raw_link=str(root))
+    issues = check_consistency(_config(root, use_nordic=False))
+    assert "config-vs-provenance" not in _codes(issues)
 
 
 def test_use_nordic_and_fmriprep_from_nordic_is_clean(tmp_path):

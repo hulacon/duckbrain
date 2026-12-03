@@ -90,7 +90,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import partial
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 
 import pandas as pd
@@ -266,9 +266,27 @@ def read_provenance_at(root: str | Path) -> DerivativeProvenance:
 
 
 def _links_to_nordic(raw_link: str) -> bool:
-    """True if a ``DatasetLinks.raw`` value points at a NORDIC-denoised tree."""
-    r = raw_link.rstrip("/")
-    return r.endswith("nordic/bids_format") or "/nordic/" in r or r.endswith("/nordic")
+    """True if a ``DatasetLinks.raw`` value points at a NORDIC-denoised tree.
+
+    Judged on the link's last components only, in the shapes a NORDIC input
+    tree actually takes:
+    - duckbrain's own ``<derivatives>/nordic/bids_format``
+      (``nordic.nordic_bids_input_dir``);
+    - a tree one level inside ``derivatives/nordic/``, such as mmmdata's
+      ``derivatives/nordic/bids_input``;
+    - ``derivatives/nordic`` itself.
+
+    The old test, ``"/nordic/" in r``, matched any ancestor. A project under
+    ``/projects/<lab>/nordic/<study>`` then read its raw fMRIPrep tree as
+    NORDIC-fed: raw launches were refused, the surveyor graded against an empty
+    NORDIC tree, and QC was labelled "nordic".
+    """
+    parts = PurePosixPath(raw_link.strip().rstrip("/")).parts
+    return (
+        parts[-2:] == ("nordic", "bids_format")
+        or parts[-2:] == ("derivatives", "nordic")
+        or parts[-3:-1] == ("derivatives", "nordic")
+    )
 
 
 def _use_nordic(config: Config) -> bool:
