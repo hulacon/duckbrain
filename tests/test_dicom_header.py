@@ -841,3 +841,42 @@ def test_the_phase_half_of_a_complex_bold_export_is_not_another_run(dialect, pha
     assert [s.classification for s in series] == ["func", "derived"]
     assert "phase image" in series[1].drop_reason
     assert [e.series_number for e in build_task_run_mapping(series)] == [11]
+
+
+# ---- audit 261202 F-49.3: malformed numbers are unknowns, not crashes ----
+
+
+def _restamp(directory, tag, vr, value):
+    import pydicom
+
+    for path in sorted(directory.iterdir()):
+        ds = pydicom.dcmread(path, force=True)
+        if tag in ds:
+            del ds[tag]
+        ds.add_new(tag, vr, value)
+        ds.save_as(path, enforce_file_format=True)
+
+
+def test_a_malformed_image_position_leaves_the_volume_count_unknown(tmp_path):
+    from duckbrain.core.dicom_header import read_series_header
+
+    directory = tmp_path / "Series_8_task_SBRef"
+    _write_classic(directory, 4, image_type=["ORIGINAL", "PRIMARY", "M", "ND"])
+    _restamp(directory, 0x00200032, "LO", "not-a-position")
+    assert read_series_header(directory).single_volume is None
+
+
+def test_a_non_numeric_echo_train_length_leaves_spin_echo_unknown(tmp_path):
+    import pydicom
+
+    from duckbrain.core.dicom_header import read_series_header
+
+    directory = tmp_path / "Series_4_dir_AP"
+    _write_enhanced(directory, 3)
+    for path in sorted(directory.iterdir()):
+        ds = pydicom.dcmread(path, force=True)
+        timing = ds.SharedFunctionalGroupsSequence[0].MRTimingAndRelatedParametersSequence[0]
+        del timing[0x00189240]
+        timing.add_new(0x00189240, "LO", "n/a")
+        ds.save_as(path, enforce_file_format=True)
+    assert read_series_header(directory).is_spin_echo is None

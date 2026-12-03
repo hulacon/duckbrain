@@ -231,7 +231,12 @@ def _single_volume(files: list[Path], image_type: tuple[str, ...], enhanced: boo
         position = getattr(ds, "ImagePositionPatient", None)
         if position is None:
             return None
-        key = tuple(round(float(v), 3) for v in position)
+        # A malformed position (empty, a lone number, text) is "do not know",
+        # like a missing one. Converted bare, it ended list_series.
+        try:
+            key = tuple(round(float(v), 3) for v in position)
+        except (TypeError, ValueError):
+            return None
         if key in seen:
             return False  # a revisited slice position means more than one volume
         seen.add(key)
@@ -295,7 +300,11 @@ def read_series_header(series_dir: str | Path) -> SeriesHeader | None:
         # not. EchoPulseSequenceType is NOT usable here — XA reports 'GRADIENT'
         # for the spin-echo pepolar fieldmaps (16/16 in the corpus).
         train = _shared_group(head, "MRTimingAndRelatedParametersSequence", "RFEchoTrainLength")
-        is_spin_echo = None if train is None else int(train) >= 1
+        # An empty or non-numeric length is unknown, not a crash of list_series.
+        try:
+            is_spin_echo = None if train is None else int(train) >= 1
+        except (TypeError, ValueError):
+            is_spin_echo = None
         dialect = "enhanced"
     else:
         scanning = {s.upper() for s in _as_tuple(getattr(head, "ScanningSequence", None))}
