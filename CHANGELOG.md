@@ -46,6 +46,27 @@ actual checkout (e.g. `v0.1.0-3-gabc1234`), not the release number below — see
 
 ### Fixed
 
+- **A NORDIC run that fails in MATLAB now fails its job.** The job used to
+  start MATLAB with `-r "...; exit;"`. An error skipped the `exit`, MATLAB
+  read end-of-input at its prompt and returned 0, so the board showed success
+  for a run that wrote nothing. It now uses `matlab -batch`, which fails on an
+  error, and it also fails if MATLAB exits cleanly but leaves no denoised
+  file. Launching NORDIC with no `nordic_toolbox_dir` set, or with one that
+  has no `NIFTI_NORDIC.m`, is refused before anything is written or queued.
+- **The OnDemand session's access token no longer reaches submitted jobs.**
+  OnDemand hands the token over as `password`, and that copy stayed in the
+  GUI's environment, which every submitted job inherits. It is now removed
+  once the gate has it.
+- **The hand-edited dcm2bids JSON stays with the session it was written
+  for.** With the Advanced override switched on, moving to another session
+  used to keep the first session's JSON, which the second session would then
+  save and submit as its own.
+- **The catalog's expectations tier accepts apostrophes.** An apostrophe in
+  a dataset path, a declared label or the BIDS root used to break the
+  expectations build. Empty lists in a `[[scope]]` are accepted too.
+- **`scripts/setup_env.sh` builds a fresh environment again.** It still
+  imported `tomli_w` after the switch to `tomlkit`.
+
 - **Saving settings no longer deletes the comments in a config file.**
   Every GUI save (Setup, task and fieldmap mappings, expectations, series
   types) re-wrote `code/duckbrain.toml` from scratch, so any comment explaining

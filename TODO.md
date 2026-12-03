@@ -15,6 +15,7 @@ row: a comment citing `#17.4` is answered by the `#17` ledger line, which covers
 `#17.1`–`#17.10`. `★` is the provenance/consistency item, closed 2026-07-16.
 
 **Open items, in priority order:**
+[`#49`](#49) — the 2026-12-02 code audit (59 findings); critical five fixed, the rest in the audit's order ·
 [`#43`](#43) — running duckbrain on mmmdata; an ordering over five
 existing capability items, not new work of its own. **Adopted for production
 conversion 2026-10-07**; `#43.4` is bridged, `#7.9` and `#10` are next ·
@@ -61,6 +62,47 @@ went stale between every read. **Currently unreleased:** nothing — `v0.8.1`
 (2026-10-08) shipped the whole queue.
 
 ---
+
+<a id="49"></a>
+## #49 — the 2026-12-02 code audit
+
+`docs/code-review-261202.md`: an external static audit of `main` @ `64528af`.
+It reports 59 grouped findings: 5 critical, 29 high, 18 medium, 7 low. The
+`#18` rule applies here too. Each finding is checked against the code before
+anything is changed. It closes with a regression test that was checked to fail
+against the old code, or with a written reason to leave it standing. An audit
+is not uniformly right, and `#18` found two wrong claims and one regression it
+missed.
+
+**Order:** the audit's own remediation sequence (its last section). That means
+data loss, security and broken builds first, then cluster and pipeline
+correctness, then conversion accuracy, then GUI state and catalog edges.
+
+**Critical: all five confirmed against the code, and all five fixed.**
+- F-01 catalog SQL: values are escaped, empty lists are handled, and the root
+  globs are bound parameters. Checked on the real mmmdata declaration: the
+  expectations tier is unchanged.
+- F-02 NORDIC: the template uses `matlab -batch`, and a zero exit with no output
+  fails. The toolbox dir is checked at launch, and the dead
+  `build_nordic_matlab_command` is deleted. The audit's claim was confirmed on
+  Talapas: `matlab -r "error(...); exit;"` returns **0** under `matlab/R2024a`,
+  and `-batch` returns 1.
+- F-03: `setup_env.sh` imports tomlkit.
+- F-04 Conversion: the override keys are scoped to the session. Project scope
+  goes with F-34.
+- F-05 OnDemand: `password` is unset after the handover.
+
+**Found while fixing, not in the audit:**
+- mmmdata's own `scripts/nordic_denoise.sbatch` uses the same
+  `matlab -r "...; exit;"` and so has F-02's exit-0 failure mode. That is
+  mmmdata's code, so it is fixed there, not here.
+- `catalog.expectations`' `resolution` view aggregates `exception_notes` with
+  `string_agg(DISTINCT …)` and no `ORDER BY`. The note order therefore varies
+  between rebuilds of identical inputs, and so does any hash of that column.
+
+**Next:** the remaining "immediate" set: F-06 (FreeSurfer `mv` then `rm -rf`),
+F-12 (QC decision writes), F-13 (SVG/HTML injection), F-14 (`%00` in report
+asset paths) and F-32. After those, the cluster/pipeline tranche.
 
 <a id="43"></a>
 ## #43 — Running duckbrain on mmmdata
