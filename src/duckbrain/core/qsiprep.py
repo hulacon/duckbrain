@@ -243,7 +243,18 @@ def grouping_patch_binds(config: Config) -> list[str]:
     version = str(config.get("containers", {}).get("qsiprep_version", ""))
     package_dir = QSIPREP_PACKAGE_DIRS.get(version)
     files = QSIPREP_PATCH_FILES.get(version, ())
-    patches = [_patches_dir() / version / "qsiprep" / f for f in files]
+    try:
+        root = _patches_dir()
+    except FileNotFoundError as exc:
+        # An install without the checkout's patches/ (a wheel packages only
+        # src/duckbrain). Raised as the config error the stage builder turns
+        # into a message, not as a bare traceback.
+        raise QsiprepConfigError(
+            "[qsiprep] patch_grouping is set, but this duckbrain install has no "
+            "patches/qsiprep/ directory. Run duckbrain from a git checkout, or "
+            "unset the key."
+        ) from exc
+    patches = [root / version / "qsiprep" / f for f in files]
     missing = [str(p) for p in patches if not p.is_file()]
     if package_dir is None or not files or missing:
         raise QsiprepConfigError(

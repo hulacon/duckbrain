@@ -641,3 +641,19 @@ def test_qsiprep_extra_flags_with_a_line_break_are_refused(tmp_path):
     """audit 261202 F-46.3, the QSIPrep half."""
     with pytest.raises(PipelineError, match="one line"):
         _export(_project(tmp_path), extra_flags="--a\n--b")
+
+
+# ---- audit 261202 F-56 ----
+
+
+def test_an_install_without_the_patches_directory_is_a_pipeline_error(tmp_path, monkeypatch):
+    """A wheel packages only src/duckbrain: _patches_dir raised FileNotFoundError,
+    which the stage builder does not translate."""
+    import duckbrain.core.qsiprep as Q
+
+    def _absent():
+        raise FileNotFoundError("Cannot find patches/qsiprep/ directory")
+
+    monkeypatch.setattr(Q, "_patches_dir", _absent)
+    with pytest.raises(PipelineError, match="no patches/qsiprep/ directory"):
+        _export(_patched(tmp_path))
