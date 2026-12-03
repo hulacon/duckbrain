@@ -963,3 +963,108 @@ def test_echo_number_elsewhere_is_still_reported():
     )
     config["descriptions"][0]["criteria"]["EchoNumber"] = 1
     assert any("EchoNumber" in u for u in read_config_into_table(config, series).unrepresentable)
+
+
+# ---- audit 261202 F-47 --------------------------------------------------------
+
+
+def _epi_half(num, group, pe):
+    from duckbrain.core.conversion_plan import PlannedFile
+    from duckbrain.core.dcm2niix_probe import SeriesProbe
+
+    f = PlannedFile(
+        series_number=num,
+        description=f"se_epi_{num}",
+        datatype="fmap",
+        suffix="epi",
+        entities=f"dir-x{num}",
+        filename=f"sub-001_dir-x{num}_epi.nii.gz",
+        path=f"sub-001/fmap/sub-001_dir-x{num}_epi.nii.gz",
+        description_id=f"fmap-epi-{num}",
+        fmap_group=group,
+    )
+    return f, SeriesProbe(series_number=num, phase_encoding_direction=pe)
+
+
+def test_a_plan_mixing_unbound_and_named_fieldmap_groups_is_checked():
+    """sorted() compared the None group with a str one and raised TypeError."""
+    from duckbrain.core.conversion_plan import ConversionPlan, plan_warnings
+
+    halves = [_epi_half(5, None, "j-"), _epi_half(6, None, "j-"), _epi_half(7, "g", "j")]
+    plan = ConversionPlan(files=[f for f, _ in halves])
+    warnings = plan_warnings(plan, probes={p.series_number: p for _, p in halves})
+    assert [w.series for w in warnings if w.kind == "pe-collinear"] == [[5, 6]]
+
+
+def test_an_orthogonal_pair_is_not_passed_as_opposing():
+    """j- against i differs, so `len(set(...)) > 1` let it through; sdcflows'
+    3dQwarp path refuses it ('Cannot handle orthogonal PE encodings')."""
+    from duckbrain.core.conversion_plan import ConversionPlan, plan_warnings
+
+    halves = [_epi_half(5, "g", "j-"), _epi_half(6, "g", "i")]
+    plan = ConversionPlan(files=[f for f, _ in halves])
+    warnings = plan_warnings(plan, probes={p.series_number: p for _, p in halves})
+    (w,) = [w for w in warnings if w.kind == "pe-orthogonal"]
+    assert w.series == [5, 6] and "`i`" in w.message and "`j-`" in w.message
+
+
+def test_hand_edited_list_and_pattern_fields_read_without_crashing():
+    """BIDS allows list-valued B0Field* keys; dcm2bids 3.2.0 '_'-joins a list
+    custom_entities and fnmatch-es a SeriesNumber glob or {"any": [...]}."""
+    from duckbrain.core.conversion_plan import plan_conversion, read_config_into_table
+
+    series = [_bold(9, "perFace", 1), _bold(10, "perFace", 2), _bold(11, "perFace", 3)]
+    classify_series(series)
+    config = {
+        "descriptions": [
+            {
+                "id": "func-a",
+                "datatype": "func",
+                "suffix": "bold",
+                "criteria": {"SeriesNumber": 9},
+                "custom_entities": ["task-a", "run-1"],
+                "sidecar_changes": {"B0FieldSource": ["B0map_x", "B0map_y"]},
+            },
+            {
+                "id": "func-b",
+                "datatype": "func",
+                "suffix": "bold",
+                "criteria": {"SeriesNumber": "1*"},
+            },
+            {
+                "id": "func-c",
+                "datatype": "func",
+                "suffix": "bold",
+                "criteria": {"SeriesNumber": {"any": [11]}},
+            },
+        ]
+    }
+    plan = plan_conversion(config, series, subject="001", session="01")
+    (f,) = plan.files
+    assert f.filename == "sub-001_ses-01_task-a_run-1_bold.nii.gz"
+    got = read_config_into_table(config, series)
+    assert got.task_by_series == {9: "a"}
+    assert got.skipped_series == set()  # the glob and the any claim 10 and 11
+    joined = " | ".join(got.unrepresentable)
+    assert "a pattern rather than one series" in joined
+    assert "2 fieldmap identifiers" in joined
+
+
+def test_a_config_naming_an_absent_anat_series_is_reported():
+    """Only task-bearing series were checked against the session."""
+    from duckbrain.core.conversion_plan import read_config_into_table
+
+    series = [_bold(9, "perFace", 1)]
+    classify_series(series)
+    config = {
+        "descriptions": [
+            {
+                "id": "anat-T1w",
+                "datatype": "anat",
+                "suffix": "T1w",
+                "criteria": {"SeriesNumber": 40},
+            }
+        ]
+    }
+    joined = " | ".join(read_config_into_table(config, series).unrepresentable)
+    assert "series 40 is named in the config but not in this session" in joined

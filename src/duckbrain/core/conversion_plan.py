@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from fnmatch import fnmatch
 from typing import TYPE_CHECKING
 
 from . import bids_schema
@@ -239,6 +240,56 @@ def _bids_filename(subject: str, session: str, entities: str, suffix: str) -> st
     return "_".join(parts) + _IMAGE_EXT
 
 
+def _entities_text(value: object) -> str:
+    """``custom_entities`` as dcm2bids 3.2.0 reads it: a list is ``_``-joined.
+
+    ``str()`` of a list rendered ``['acq-x', 'run-1']`` into the previewed
+    filename, which then failed the BIDS pattern as a bogus invalid-filename.
+    """
+    if isinstance(value, list):
+        return "_".join(str(v) for v in value)
+    return "" if value is None else str(value)
+
+
+def _b0_ids(value: object) -> list[str]:
+    """A ``B0Field*`` value as a list: BIDS allows a string or a list of them."""
+    if isinstance(value, str):
+        return [value] if value else []
+    if isinstance(value, list):
+        return [v for v in value if isinstance(v, str) and v]
+    return []
+
+
+def _exact_series(pattern: object) -> int | None:
+    """The one series a ``SeriesNumber`` criterion names, or None for a pattern."""
+    if isinstance(pattern, bool):
+        return None
+    if isinstance(pattern, int):
+        return pattern
+    if isinstance(pattern, str) and pattern.strip().isdigit():
+        return int(pattern)
+    return None
+
+
+def _matched_series(pattern: object, numbers: set[int]) -> set[int]:
+    """The session series dcm2bids 3.2.0 would match with this ``SeriesNumber``.
+
+    Its ``Sidecar.isLink``: a dict ``{"any": [...]}`` matches any of its
+    patterns, and anything else is ``fnmatch(str(series), str(pattern))``. A
+    hand-edited glob or ``any`` used to reach ``int()`` and end the preview
+    with a ValueError or TypeError.
+    """
+    exact = _exact_series(pattern)
+    if exact is not None:
+        return {exact}
+    if isinstance(pattern, dict):
+        subs = pattern.get("any") if set(pattern) == {"any"} else None
+        if not isinstance(subs, list):
+            return set()
+        return set().union(*(_matched_series(p, numbers) for p in subs))
+    return {n for n in numbers if fnmatch(str(n), str(pattern))}
+
+
 def _group_by_identifier(descriptions: list[Description]) -> dict[str, str]:
     """Map each composed ``B0map_…`` identifier back to its group name.
 
@@ -251,8 +302,8 @@ def _group_by_identifier(descriptions: list[Description]) -> dict[str, str]:
     for d in descriptions:
         if d.get("datatype") != "fmap":
             continue
-        identifier = (d.get("sidecar_changes") or {}).get("B0FieldIdentifier")
-        if not identifier:
+        identifiers = _b0_ids((d.get("sidecar_changes") or {}).get("B0FieldIdentifier"))
+        if not identifiers:
             continue
         desc_id = str(d.get("id", ""))
         group = ""
@@ -268,7 +319,8 @@ def _group_by_identifier(descriptions: list[Description]) -> dict[str, str]:
             if desc_id.startswith(prefix):
                 group = desc_id[len(prefix) :].lstrip("-")
                 break
-        out[identifier] = group
+        for identifier in identifiers:
+            out[identifier] = group
     return out
 
 
@@ -308,25 +360,30 @@ def plan_conversion(
 
     files: list[PlannedFile] = []
     claimed: set[int] = set()
+    numbers = set(desc_by_series)
 
     for d in descriptions:
         criteria = d.get("criteria") or {}
-        series_number = criteria.get("SeriesNumber")
-        if series_number is None:
+        pattern = criteria.get("SeriesNumber")
+        if pattern is None:
             # Every description generate_config emits matches on SeriesNumber.
             # A hand-edited config need not, and there is nothing to preview for
             # it — skip rather than invent a filename.
             continue
-        series_number = int(series_number)
-        claimed.add(series_number)
+        # A glob or {"any": [...]} claims what it matches, but names no one
+        # series to preview a file for.
+        claimed |= _matched_series(pattern, numbers)
+        series_number = _exact_series(pattern)
+        if series_number is None:
+            continue
 
         datatype = str(d.get("datatype", ""))
         suffix = str(d.get("suffix", ""))
-        entities = str(d.get("custom_entities", ""))
+        entities = _entities_text(d.get("custom_entities"))
         sidecar = d.get("sidecar_changes") or {}
 
-        identifier = sidecar.get("B0FieldIdentifier") or sidecar.get("B0FieldSource")
-        fmap_group = group_by_id.get(identifier) if identifier else None
+        ids = _b0_ids(sidecar.get("B0FieldIdentifier")) or _b0_ids(sidecar.get("B0FieldSource"))
+        fmap_group = next((group_by_id[i] for i in ids if i in group_by_id), None)
 
         filename = _bids_filename(subject, session, entities, suffix)
         files.append(
@@ -515,9 +572,32 @@ def plan_warnings(
     # Orientation-free, unlike the ``dir-`` label check below: it asks only that
     # the two signs differ on a shared axis, so it holds for an oblique or
     # coronal acquisition where the AP/PA convention does not.
-    for group, halves in sorted(_fmap_halves(plan, probes).items()):
+    # Unbound (None) groups sort first: a plan mixing them with named groups
+    # made sorted() compare None with str and raise TypeError.
+    for group, halves in sorted(
+        _fmap_halves(plan, probes).items(), key=lambda kv: (kv[0] is not None, kv[0] or "")
+    ):
         directions = {half: probe.phase_encoding_direction for half, probe in halves.items()}
         if len(directions) < 2 or "" in directions.values():
+            continue
+        axes = {d[0] for d in directions.values()}
+        if len(axes) > 1:
+            out.append(
+                PlanWarning(
+                    kind="pe-orthogonal",
+                    severity="warning",
+                    message=(
+                        f"The halves of fieldmap group **{group or '(unnamed)'}** were "
+                        f"acquired along different axes "
+                        f"({', '.join(f'`{d}`' for d in sorted(set(directions.values())))}). "
+                        "A pepolar pair traverses one axis in opposing directions. "
+                        "fMRIPrep's 3dQwarp path refuses this pair outright (sdcflows: "
+                        "'Cannot handle orthogonal PE encodings'); check that the "
+                        "right series are grouped."
+                    ),
+                    series=sorted(halves),
+                )
+            )
             continue
         if len(set(directions.values())) > 1:
             continue
@@ -814,16 +894,28 @@ def read_config_into_table(config: Dcm2BidsConfig, series_list: list[SeriesInfo]
             f"top-level `{key}` is kept in the JSON but has no column in the table"
         )
 
+    numbers = {s.series_number for s in series_list}
+    named: set[int] = set()
+    claimed: set[int] = set()
     for d in descriptions:
         criteria = d.get("criteria") or {}
-        series_number = criteria.get("SeriesNumber")
+        pattern = criteria.get("SeriesNumber")
         label = d.get("id") or "(unnamed description)"
-        if series_number is None:
+        if pattern is None:
             out.unrepresentable.append(
                 f"`{label}` does not match on SeriesNumber, so it has no table row"
             )
             continue
-        series_number = int(series_number)
+        claimed |= _matched_series(pattern, numbers)
+        maybe_series = _exact_series(pattern)
+        if maybe_series is None:
+            out.unrepresentable.append(
+                f"`{label}` matches SeriesNumber `{pattern}`, a pattern rather than one "
+                "series, so it has no table row"
+            )
+            continue
+        series_number = maybe_series
+        named.add(series_number)
 
         # EchoNumber is duckbrain's own: the GRE emitter splits one magnitude
         # series into magnitude1/magnitude2 by echo (dcm2bids_config's
@@ -864,26 +956,28 @@ def read_config_into_table(config: Dcm2BidsConfig, series_list: list[SeriesInfo]
         if extra_sidecar:
             out.unrepresentable.append(f"`{label}` sets sidecar_changes {', '.join(extra_sidecar)}")
 
-        entities = dict(_ENTITY_RE.findall(str(d.get("custom_entities", ""))))
+        entities = dict(_ENTITY_RE.findall(_entities_text(d.get("custom_entities"))))
         if "task" in entities:
             out.task_by_series[series_number] = entities["task"]
         run = entities.get("run")
         out.run_by_series[series_number] = int(run) if run is not None and run.isdigit() else None
 
-        identifier = sidecar.get("B0FieldIdentifier") or sidecar.get("B0FieldSource")
-        out.group_by_series[series_number] = group_by_id.get(identifier) if identifier else None
+        ids = _b0_ids(sidecar.get("B0FieldIdentifier")) or _b0_ids(sidecar.get("B0FieldSource"))
+        if len(ids) > 1:
+            out.unrepresentable.append(
+                f"`{label}` lists {len(ids)} fieldmap identifiers; the table holds one group"
+            )
+        out.group_by_series[series_number] = next(
+            (group_by_id[i] for i in ids if i in group_by_id), None
+        )
 
-    known = {s.series_number for s in series_list}
-    for series_number in sorted(set(out.task_by_series) - known):
+    # Every series a description names, not only those with a task: an anat,
+    # fmap or dwi description for a series this session lacks went unreported.
+    for series_number in sorted(named - numbers):
         out.unrepresentable.append(
             f"series {series_number} is named in the config but not in this session"
         )
 
-    claimed = {
-        int(c["SeriesNumber"])
-        for d in descriptions
-        if (c := d.get("criteria") or {}).get("SeriesNumber") is not None
-    }
     out.skipped_series = {
         s.series_number
         for s in series_list
