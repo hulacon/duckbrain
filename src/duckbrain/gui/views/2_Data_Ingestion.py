@@ -399,21 +399,28 @@ with st.expander("DICOM Sorter (for unsorted DICOM files)"):
         else:
             from duckbrain.core.dicom_sorter import sort_dicoms
 
-            with st.spinner("Scanning DICOMs..."):
-                result = sort_dicoms(
-                    sort_input,
-                    sort_output,
-                    include_study_dir=sort_study,
-                    copy=sort_copy,
-                    dry_run=sort_dry_run,
+            try:
+                with st.spinner("Scanning DICOMs..."):
+                    result = sort_dicoms(
+                        sort_input,
+                        sort_output,
+                        include_study_dir=sort_study,
+                        copy=sort_copy,
+                        dry_run=sort_dry_run,
+                    )
+            except (ValueError, OSError) as exc:
+                # UnsafeSortPaths (a ValueError) is a refusal written for the
+                # user, and an OSError names the path it failed on; neither
+                # should take the page down with a traceback.
+                st.error(f"DICOM sort stopped: {exc}")
+            else:
+                action = "Would sort" if sort_dry_run else "Sorted"
+                st.success(
+                    f"{action} **{result.sorted_files}** of {result.total_files} files. "
+                    f"Skipped: {result.skipped_files} (not DICOM). "
+                    f"Duplicates: {result.duplicates}."
                 )
-            action = "Would sort" if sort_dry_run else "Sorted"
-            st.success(
-                f"{action} **{result.sorted_files}** of {result.total_files} files. "
-                f"Skipped: {result.skipped_files} (not DICOM). "
-                f"Duplicates: {result.duplicates}."
-            )
-            if result.errors:
-                with st.expander(f"{len(result.errors)} errors"):
-                    for err in result.errors:
-                        st.text(err)
+                if result.errors:
+                    with st.expander(f"{len(result.errors)} errors"):
+                        for err in result.errors:
+                            st.text(err)

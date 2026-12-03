@@ -130,3 +130,16 @@ def test_imported_badge_refreshes_without_a_table_rebuild(project):
     df = at.session_state["ingest_df"]
     badges = dict(zip(df["folder_name"], df["imported"], strict=True))
     assert "sub-001" in badges[ingested_folder]
+
+
+def test_a_refused_dicom_sort_is_reported_not_a_traceback(project, tmp_path):
+    """sort_dicoms raises UnsafeSortPaths for overlapping input and output; the
+    page called it unguarded, so the refusal arrived as a crash."""
+    unsorted = tmp_path / "unsorted"
+    unsorted.mkdir()
+    at = AppTest.from_file(PAGE, default_timeout=60).run()
+    at.text_input(key="sort_input").set_value(str(unsorted))
+    at.text_input(key="sort_output").set_value(str(unsorted / "sorted"))
+    next(b for b in at.button if b.label == "Sort DICOMs").click().run()
+    assert not at.exception
+    assert any("DICOM sort stopped" in e.value and "overlap" in e.value for e in at.error)

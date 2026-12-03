@@ -785,10 +785,22 @@ _override_text = st.session_state.get(OVERRIDE_TEXT_KEY) or ""
 _override_error = None
 _override_config = None
 if _override_on and _override_text.strip():
+    # Valid JSON is not yet a config. `[]` or `{"descriptions": [123]}` used to
+    # pass json.loads and then crash the readers below, above the editor and its
+    # Revert button, so the page could not be recovered from the page. A
+    # candidate is accepted only once both readers have taken it.
     try:
-        _override_config = json.loads(_override_text)
-    except json.JSONDecodeError as exc:
-        _override_error = str(exc)
+        _candidate = json.loads(_override_text)
+        _descs = _candidate.get("descriptions", []) if isinstance(_candidate, dict) else None
+        if not isinstance(_descs, list) or not all(isinstance(d, dict) for d in _descs):
+            raise ValueError('expected a JSON object whose "descriptions" is a list of objects')
+        read_config_into_table(_candidate, series_list)
+        plan_conversion(_candidate, series_list, subject=subject, session=session)
+    except (ValueError, TypeError, KeyError, AttributeError) as exc:
+        # json.JSONDecodeError is a ValueError.
+        _override_error = str(exc) or type(exc).__name__
+    else:
+        _override_config = _candidate
 
 if _override_config is not None:
     _from_json = read_config_into_table(_override_config, series_list)

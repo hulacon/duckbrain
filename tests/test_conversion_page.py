@@ -390,6 +390,19 @@ def _override_with(at, config_dict):
     return at.run()
 
 
+@pytest.mark.parametrize(
+    "config",
+    [[], {"descriptions": [123]}, {"descriptions": [{"criteria": "nine"}]}, {"descriptions": 1}],
+)
+def test_json_that_is_valid_but_not_a_config_is_reported_not_fatal(project, config):
+    """It used to crash the page above the editor, so Revert never rendered."""
+    at = AppTest.from_file(PAGE, default_timeout=60).run()
+    at = _override_with(at, config)
+    assert not at.exception
+    assert any("hand-edited JSON is invalid" in e.value for e in at.error)
+    assert [b for b in at.button if b.key == "revert_json"]
+
+
 def test_override_reconciles_the_table_instead_of_leaving_it_stale(project):
     """With the JSON driving, the decision columns must show what the JSON says.
 
