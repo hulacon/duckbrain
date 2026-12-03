@@ -235,3 +235,26 @@ def test_a_stale_is_outlier_is_recomputed():
     ).assign(is_outlier=True)
     flagged = qc_dwi.flag_outliers(df, ["raw_neighbor_corr"])
     assert not flagged["is_outlier"].any()
+
+
+# ---- audit 261202 F-50.5 ----
+
+
+def _dwi_report():
+    cols = list(qc_dwi.MEASURE_KEYS)
+    df = pd.DataFrame(
+        [{"sub": "01", "ses": "01", "pe_dirs": "AP+PA", **{c: 1.0 for c in cols}}]
+    ).assign(is_outlier=False)
+    rows = qc_report.build_run_rows(df, qc_dwi.MODALITY, cols)
+    return qc_report.render_report(rows, qc_dwi.MODALITY, cols)
+
+
+def test_the_dwi_report_credits_qsiprep_with_its_own_columns():
+    html = _dwi_report()
+    n_qsiprep = sum(m.source == qc_dwi.QSIPREP_SOURCE for m in qc_dwi.SESSION_MEASURES)
+    assert f'class="src src-qsiprep" colspan="{n_qsiprep}"' in html
+    assert f'colspan="{len(qc_dwi.MEASURE_KEYS)}"' not in html
+
+
+def test_the_dwi_report_states_the_rules_it_flagged_by():
+    assert "phase-encoding protocol" in _dwi_report()

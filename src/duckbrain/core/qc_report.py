@@ -496,7 +496,7 @@ def render_report(
     <div class="card card-ok">{n_signed}<span>Signed off</span></div>
     <div class="card">{n_total - n_signed}<span>Pending</span></div>
   </div>
-  {_provenance_note(fmriprep_variant, has_motion, iqr_multiplier, n_unattributed)}
+  {_provenance_note(fmriprep_variant, has_motion, iqr_multiplier, n_unattributed, modality)}
 </header>
 
 <section id="how-to-review">
@@ -510,7 +510,7 @@ def render_report(
   <h2>Run table</h2>
   {_run_table_note(report_base)}
   {_render_motion_status(motion_status)}
-  {_render_table(runs, iqm_cols, has_motion, report_base)}
+  {_render_table(runs, iqm_cols, has_motion, report_base, modality)}
 </section>
 
 <section id="iqm-distributions">
@@ -558,7 +558,11 @@ def _is_signed_off(run: RunRow) -> bool:
 
 
 def _provenance_note(
-    variant: str, has_motion: bool, iqr_multiplier: float, n_unattributed: int
+    variant: str,
+    has_motion: bool,
+    iqr_multiplier: float,
+    n_unattributed: int,
+    modality: str = "bold",
 ) -> str:
     """State what produced these numbers and what the counts above mean.
 
@@ -574,10 +578,27 @@ def _provenance_note(
     it. Stated only when it could mislead, i.e. when a NORDIC-input fMRIPrep is
     in the same table.
     """
+    if modality == qc_dwi.MODALITY:
+        # qc_dwi.flag_outliers, not one fence across the table: sessions are
+        # compared only within their phase-encoding protocol, and NDC takes
+        # its own two rules.
+        fence = (
+            f"Outliers are judged only against sessions of the same "
+            f"phase-encoding protocol. Neighbouring-DWI correlations are flagged "
+            f"below the median minus {qc_dwi.NDC_MAD_FENCE:g}&times; the scaled MAD, "
+            f"or more than {qc_dwi.NDC_WITHIN_SUBJECT_DROP:g} below the same "
+            f"participant&#39;s best session; every other measure takes a "
+            f"{iqr_multiplier}&times; IQR fence. A within-dataset comparison, not "
+            f"an absolute threshold."
+        )
+    else:
+        fence = (
+            f"Outliers are values outside a {iqr_multiplier}&times; IQR fence computed "
+            f"across the runs shown — a within-dataset comparison, not an absolute "
+            f"threshold. Most IQMs have no defensible absolute cutoff."
+        )
     bits = [
-        f"Outliers are values outside a {iqr_multiplier}&times; IQR fence computed "
-        f"across the runs shown — a within-dataset comparison, not an absolute "
-        f"threshold. Most IQMs have no defensible absolute cutoff.",
+        fence,
         "&quot;Signed off&quot; counts only decisions carrying a named reviewer.",
     ]
     if n_unattributed:
@@ -637,18 +658,50 @@ def _render_motion_status(motion_status: tuple[str, str] | None) -> str:
     return f'<p class="source-note {klass}">{sentence}</p>'
 
 
-def _render_source_row(n_identity: int, n_iqms: int, n_motion: int) -> str:
+#: Which tool each diffusion session measure comes from. Every other
+#: modality's measures are all MRIQC's.
+_DWI_SOURCES = {m.key: m.source for m in qc_dwi.SESSION_MEASURES}
+
+_SOURCE_TITLES = {
+    MRIQC_SOURCE: (
+        "Image quality metrics read from derivatives/mriqc/*.json. "
+        "MRIQC always grades the raw BIDS acquisition."
+    ),
+    qc_dwi.QSIPREP_SOURCE: (
+        f"Read from QSIPrep&#39;s {qc_dwi.IMAGE_QC_GLOB}, i.e. from the "
+        "preprocessed series rather than the raw acquisition."
+    ),
+}
+
+
+def _iqm_source(column: str, modality: str) -> str:
+    """The tool a measure column was read from."""
+    if modality == qc_dwi.MODALITY:
+        return _DWI_SOURCES.get(column, MRIQC_SOURCE)
+    return MRIQC_SOURCE
+
+
+def _render_source_row(n_identity: int, iqm_sources: list[str], n_motion: int) -> str:
     """The spanning row that says which tool each block of columns came from.
 
     Sits above the column names so the attribution is read before the numbers
     are, rather than in a paragraph above the table that the eye skips.
     """
     cells = [f'<th class="src-none" colspan="{n_identity}"></th>']
-    cells.append(
-        f'<th class="src src-mriqc" colspan="{n_iqms}" '
-        f'title="Image quality metrics read from derivatives/mriqc/*.json. '
-        f'MRIQC always grades the raw BIDS acquisition.">{MRIQC_SOURCE}</th>'
-    )
+    # One span per run of adjacent columns from the same tool. A diffusion
+    # table mixes QSIPrep and MRIQC measures, and one MRIQC span over all of
+    # them credited MRIQC with QSIPrep's numbers.
+    spans: list[tuple[str, int]] = []
+    for source in iqm_sources:
+        if spans and spans[-1][0] == source:
+            spans[-1] = (source, spans[-1][1] + 1)
+        else:
+            spans.append((source, 1))
+    for source, width in spans:
+        cells.append(
+            f'<th class="src src-{source.lower()}" colspan="{width}" '
+            f'title="{_SOURCE_TITLES.get(source, "")}">{_esc(source)}</th>'
+        )
     if n_motion:
         cells.append(
             f'<th class="src src-fmriprep" colspan="{n_motion}" '
@@ -694,7 +747,11 @@ def _report_cell(run: RunRow, report_base: str | None) -> str:
 
 
 def _render_table(
-    runs: list[RunRow], iqm_cols: list[str], has_motion: bool, report_base: str | None
+    runs: list[RunRow],
+    iqm_cols: list[str],
+    has_motion: bool,
+    report_base: str | None,
+    modality: str = "bold",
 ) -> str:
     if not runs:
         return "<p>No runs.</p>"
@@ -736,7 +793,9 @@ def _render_table(
             f"<td>{'YES' if r['is_outlier'] else ''}</td>",
         ]
         for m in iqm_cols:
-            klass = "col-mriqc" + (" cell-flagged" if m in r["flagged_metrics"] else "")
+            klass = f"col-{_iqm_source(m, modality).lower()}" + (
+                " cell-flagged" if m in r["flagged_metrics"] else ""
+            )
             cells.append(f'<td class="{klass}">{_fmt(r["iqms"].get(m))}</td>')
         if has_motion:
             motion = r.get("motion") or {}
@@ -759,7 +818,9 @@ def _render_table(
         klass = ("row-outlier " if r["is_outlier"] else "") + f"border-{label}"
         body.append(f'<tr class="{klass}">{"".join(cells)}</tr>')
 
-    source_row = _render_source_row(len(identity), len(iqm_cols), len(motion_cols))
+    source_row = _render_source_row(
+        len(identity), [_iqm_source(m, modality) for m in iqm_cols], len(motion_cols)
+    )
     return (
         '<table class="qc-table">'
         f"<thead>{source_row}<tr>{_render_header_cells(headers)}</tr></thead>"
@@ -1058,7 +1119,9 @@ h2 { font-size: 1.2rem; margin: 1.5rem 0 0.75rem;
 .src-none { background: #fff; border-bottom: 1px solid #e2e8f0; }
 .src-mriqc { background: #eef2ff; color: #3730a3; border-bottom: 2px solid #6366f1; }
 .src-fmriprep { background: #ecfdf5; color: #065f46; border-bottom: 2px solid #10b981; }
+.src-qsiprep { background: #fff7ed; color: #9a3412; border-bottom: 2px solid #f97316; }
 .col-mriqc { background: #fafaff; }
+.col-qsiprep { background: #fffbf5; }
 .col-fmriprep { background: #f6fefb; }
 .cell-absent { color: #cbd5e1; text-align: center; }
 .source-note { font-size: 0.8rem; max-width: 90ch; padding: 0.5rem 0.7rem;
