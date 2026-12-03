@@ -296,7 +296,6 @@ def build_task_run_mapping(
     # under one name is three runs, and keyed on the name alone every SBRef bound
     # to the last of them and collided on its filename.
     by_base: dict[str, list[tuple[int, str, int | None]]] = {}
-    counters: dict[str, int] = {}
     lookup = _rule_lookup(rules)
 
     func = sorted(
@@ -308,6 +307,7 @@ def build_task_run_mapping(
         parsed[s.series_number] = parse_task_run(s.description, template)
     shared = _shared_task_stems(parsed)
 
+    resolved: list[tuple[SeriesInfo, str, int | None]] = []
     for s in func:
         # A rule overrides only the task; the run still comes from the name token
         # (else acquisition-order counting), so repeats never collide.
@@ -322,9 +322,27 @@ def build_task_run_mapping(
             task, run_token = shared[s.series_number]
         else:
             task = parsed_task
+        resolved.append((s, task, run_token))
+
+    # Counted runs share one numbering with explicit ones, per (task as it will
+    # be written, acq). Keyed on the raw task, 'rest_task' and 'rest-task'
+    # counted apart and both wrote task-restTask_run-1. An explicit run-1 was
+    # not reserved, so a counted series took it too. And nd_duplicates="both"
+    # keeps two reconstructions told apart by acq-nd/acq-dis, which counted
+    # them run-1 and run-2 instead of both run-1.
+    reserved: dict[tuple[str, str], set[int]] = {}
+    for s, task, run_token in resolved:
+        if run_token is not None:
+            reserved.setdefault((sanitize_task_label(task), s.acq_label), set()).add(run_token)
+    counted: dict[tuple[str, str], int] = {}
+
+    for s, task, run_token in resolved:
         if run_token is None:
-            counters[task] = counters.get(task, 0) + 1
-            run = counters[task]
+            key = (sanitize_task_label(task), s.acq_label)
+            run = counted.get(key, 0) + 1
+            while run in reserved.get(key, ()):
+                run += 1
+            counted[key] = run
         else:
             run = run_token
         by_base.setdefault(s.description.lower(), []).append((s.series_number, task, run))

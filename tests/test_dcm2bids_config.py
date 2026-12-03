@@ -829,3 +829,37 @@ def test_a_name_that_matches_several_reacquisitions_takes_the_nearest():
     assert _assign_fmap_group("encoding", 3, fmaps, {}, series_time=40000.0) == "encoding-2"
     # No time on the run: the first match, as before.
     assert _assign_fmap_group("encoding", 4, fmaps, {}) == "encoding"
+
+
+# ---- audit 261202 F-48.4: run counting ----
+
+
+def _runs(series):
+    return {e.series_number: (e.task, e.run) for e in build_task_run_mapping(series)}
+
+
+def test_a_counted_run_does_not_take_an_explicit_runs_number():
+    series = [_series(5, "rest", "func"), _series(9, "rest_run1", "func")]
+    runs = _runs(series)
+    assert runs[9][1] == 1
+    assert runs[5][1] != 1
+
+
+def test_rule_tasks_that_sanitize_alike_share_one_count():
+    """A rule's task is not sanitized (a parsed one already is): rules naming
+    'rest_task' and 'rest-task' both counted run-1 and both wrote
+    task-restTask_run-1."""
+    from duckbrain.core.dcm2bids_config import TaskRule
+
+    series = [_series(5, "a1", "func"), _series(9, "b1", "func")]
+    rules = [TaskRule("a1", "rest_task"), TaskRule("b1", "rest-task")]
+    entries = build_task_run_mapping(series, rules=rules)
+    assert sorted(e.run for e in entries) == [1, 2]
+
+
+def test_both_reconstructions_of_one_run_share_its_number():
+    """nd_duplicates="both" tells the twins apart by acq-nd/acq-dis; counting
+    them as two runs wrote run-1 and run-2."""
+    a, b = _series(5, "rest", "func"), _series(6, "rest", "func")
+    a.acq_label, b.acq_label = "dis", "nd"
+    assert sorted(run for _, run in _runs([a, b]).values()) == [1, 1]
