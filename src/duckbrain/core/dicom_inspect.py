@@ -223,6 +223,10 @@ _CLASSIFICATION_PATTERNS = [
 # would be a cycle. Pinned by `test_a_diffusion_series_named_like_a_fieldmap_is_not_paired`.
 EMITTED_CLASSIFICATIONS = frozenset({"anat", "func", "sbref", "fmap", "dwi"})
 
+#: What the classifier leaves when nothing placed a series: the only verdicts the
+#: fieldmap name fallback in :func:`detect_fieldmaps` may overrule.
+_UNCLASSIFIED = frozenset({"", "unknown"})
+
 
 def list_series(dicom_session_dir: str | Path, read_headers: bool = True) -> list[SeriesInfo]:
     """Enumerate all Series_NN_description/ dirs in a DICOM session.
@@ -746,17 +750,20 @@ def detect_fieldmaps(series_list: list[SeriesInfo]) -> FieldmapDetection:
     FieldmapDetection
         Detected fieldmap strategy, groups, and any warnings.
     """
-    # The name fallback rescues a fieldmap the classifier missed — but only from a
-    # classification that writes nothing. A series duckbrain already emits is not
-    # a missed fieldmap, and claiming it here would write it *twice*: a diffusion
-    # run named `dwi_topup_ap` (the DIFFUSION token classifies it `dwi`, the name
-    # matches `topup`) would land in both `dwi/` and `fmap/`, and the collision
-    # check cannot see it because the two paths differ.
+    # The name fallback rescues a fieldmap the classifier missed, and so only a
+    # series the classifier left *unclassified*. A series duckbrain already emits
+    # is not a missed fieldmap, and claiming it here would write it *twice*: a
+    # diffusion run named `dwi_topup_ap` (the DIFFUSION token classifies it
+    # `dwi`, the name matches `topup`) would land in both `dwi/` and `fmap/`, and
+    # the collision check cannot see it because the two paths differ. Nor is a
+    # series deliberately dropped: the `_ND` twin `_resolve_nd_duplicates`
+    # demoted to `derived` came straight back as a second fieldmap group, and a
+    # `se_epi_ap_PhysioLog` or `MoCoSeries_distortion_ap` became a fieldmap.
     fmap_series = [
         s
         for s in series_list
         if s.classification == "fmap"
-        or (_is_fieldmap(s.description) and s.classification not in EMITTED_CLASSIFICATIONS)
+        or (_is_fieldmap(s.description) and s.classification in _UNCLASSIFIED)
     ]
 
     if not fmap_series:

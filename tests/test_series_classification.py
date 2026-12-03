@@ -280,6 +280,34 @@ def test_the_corrected_pair_wins_when_it_is_populated():
     assert list(detection.groups.values()) == [{"magnitude": 28, "phasediff": 29}]
 
 
+@pytest.mark.parametrize(
+    "extra",
+    [
+        [(5, "se_epi_ap_ND"), (6, "se_epi_pa_ND")],  # the demoted ND twins
+        [(9, "se_epi_ap_PhysioLog")],
+        [(9, "MoCoSeries_distortion_ap")],
+    ],
+    ids=["nd_twin", "physio", "moco"],
+)
+def test_a_deliberately_dropped_series_named_like_a_fieldmap_stays_dropped(extra):
+    """detect_fieldmaps is handed the whole session, as conversion and the
+    Conversion page call it. Its name fallback pulled `derived` and `physio`
+    series back in: the ND pair the resolver had just dropped came back as a
+    second `nd` fieldmap group."""
+    series = _series((3, "se_epi_ap"), (4, "se_epi_pa"), *extra)
+    detection = dicom_inspect.detect_fieldmaps(series)
+    assert list(detection.groups.values()) == [{"ap": 3, "pa": 4}]
+
+
+def test_an_unclassified_series_named_like_a_fieldmap_is_still_rescued():
+    """The fallback's purpose: a name the classifier patterns miss but the
+    fieldmap name test catches (``spinecho…field``)."""
+    series = _series((3, "spinecho_field_ap"), (4, "spinecho_field_pa"))
+    assert {s.classification for s in series} == {"unknown"}
+    detection = dicom_inspect.detect_fieldmaps(series)
+    assert list(detection.groups.values()) == [{"ap": 3, "pa": 4}]
+
+
 def test_a_repeated_description_does_not_collapse_the_twin_lookup():
     """Series 28 and 29 share a description; a dict keyed on it keeps only one.
 
