@@ -1163,3 +1163,65 @@ def test_no_version_pin_and_no_stamp_is_not_complete(tmp_path):
     _staged_complete_recon(recon)
     (recon / "scripts" / "build-stamp.txt").unlink()
     assert not recon_complete({"freesurfer": {"version": ""}}, recon)
+
+
+# ---- audit 261202 F-53 ----
+
+
+@pytest.mark.parametrize(
+    "typed, expected",
+    [
+        ("~/duckbrain", "{home}/duckbrain"),
+        ("/gpfs/%{ENV:USER}/duckbrain", "/gpfs/someone/duckbrain"),
+        ("/gpfs/$USER/x", "/gpfs/someone/x"),
+        ("/gpfs/${HOME}/x", "/gpfs/{home}/x"),
+        ("/gpfs/two  spaces/x", "/gpfs/two  spaces/x"),
+        ('/gpfs/it\'s "quoted"/x', '/gpfs/it\'s "quoted"/x'),
+        ("/gpfs/$(touch {marker})/x", "/gpfs/$(touch {marker})/x"),
+    ],
+)
+def test_the_ondemand_form_path_is_read_as_data(typed, expected, tmp_path):
+    """script.sh.erb used `eval echo` on the form value: spaces collapsed, a
+    quote broke the line, and a $(...) ran."""
+    import subprocess
+    from pathlib import Path
+
+    home, marker = tmp_path / "home", tmp_path / "ran"
+    typed = typed.replace("{marker}", str(marker))
+    expected = expected.replace("{home}", str(home)).replace("{marker}", str(marker))
+    text = (Path(__file__).resolve().parent.parent / "ondemand/template/script.sh.erb").read_text()
+    head = text.split('echo "=== duckbrain OOD session ==="')[0]
+    script = head.replace("<%= context.duckbrain_dir %>", typed) + 'printf "%s" "$DUCKBRAIN_DIR"\n'
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(home), "USER": "someone"}
+    out = subprocess.run(
+        ["bash", "-c", script], capture_output=True, text=True, env=env, cwd=tmp_path, check=False
+    )
+    assert out.stdout == expected
+    assert not marker.exists(), "a command typed into the form ran"
+
+
+def test_the_recon_all_path_is_one_shell_word():
+    ctx = build_context(
+        _cfg(),
+        "freesurfer_recon",
+        **{**_TEMPLATE_DEFAULTS["freesurfer_recon"], "fs_bin_dir": "/opt/free surfer/bin"},
+    )
+    assert "'/opt/free surfer/bin/recon-all' \\\n" in render_sbatch("freesurfer_recon", ctx)
+
+
+def test_a_patch_bind_is_echoed_as_data():
+    ctx = build_context(
+        _cfg(),
+        "qsiprep",
+        **{**_TEMPLATE_DEFAULTS["qsiprep"], "patch_binds": ["/x/$(id) y:/z:ro"]},
+    )
+    assert "echo \"duckbrain patch mounted:\" '/x/$(id) y:/z:ro'\n" in render_sbatch("qsiprep", ctx)
+
+
+def test_a_sessionless_nordic_input_job_has_no_trailing_separator():
+    ctx = build_context(
+        _cfg(), "nordic_bids_input", **{**_TEMPLATE_DEFAULTS["nordic_bids_input"], "session": ""}
+    )
+    script = render_sbatch("nordic_bids_input", ctx)
+    assert "#SBATCH --job-name=nordic_bids_04\n" in script
+    assert 'echo "=== NORDIC BIDS input tree: sub-04 ==="\n' in script

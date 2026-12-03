@@ -11,12 +11,30 @@ set -x
 # are read-only to everyone else on the project.
 umask 0002
 
-# Resolve the install dir at runtime so shell tokens in the form value expand.
-# Handles the legacy `%{ENV:USER}` default (which OOD does NOT interpolate),
-# plus $USER / ${USER} / ~ in whatever the user typed.
-RAW_DUCKBRAIN_DIR="<%= context.duckbrain_dir %>"
-RAW_DUCKBRAIN_DIR="${RAW_DUCKBRAIN_DIR//%\{ENV:USER\}/$USER}"
-DUCKBRAIN_DIR=$(eval echo "${RAW_DUCKBRAIN_DIR}")
+# Resolve the install dir at runtime so shell tokens in the form value expand:
+# the legacy `%{ENV:USER}` default (which OOD does NOT interpolate), plus $USER,
+# ${USER}, $HOME, ${HOME} and a leading ~ in whatever the user typed. Nothing
+# else: this used `eval echo`, which broke on a space or a quote and ran any
+# $(...) typed into the form. The form value is read through a quoted heredoc,
+# so ERB's text reaches the shell as data, not as shell syntax.
+expand_form_path() {
+    local p="$1"
+    p="${p//%\{ENV:USER\}/$USER}"
+    p="${p//\$\{USER\}/$USER}"
+    p="${p//\$USER/$USER}"
+    p="${p//\$\{HOME\}/$HOME}"
+    p="${p//\$HOME/$HOME}"
+    case "$p" in
+        "~") p="$HOME" ;;
+        "~/"*) p="$HOME/${p#\~/}" ;;
+    esac
+    printf '%s' "$p"
+}
+RAW_DUCKBRAIN_DIR=$(cat <<'DUCKBRAIN_FORM_VALUE'
+<%= context.duckbrain_dir %>
+DUCKBRAIN_FORM_VALUE
+)
+DUCKBRAIN_DIR=$(expand_form_path "${RAW_DUCKBRAIN_DIR}")
 
 echo "=== duckbrain OOD session ==="
 echo "Node: $(hostname)"
@@ -50,9 +68,12 @@ fi
 export DUCKBRAIN_CONFIG_DIR="${DUCKBRAIN_DIR}/config"
 
 # Optionally pre-select a project directory (expand $USER / ~ at runtime)
-RAW_PROJECT_DIR="<%= context.project_dir %>"
+RAW_PROJECT_DIR=$(cat <<'DUCKBRAIN_FORM_VALUE'
+<%= context.project_dir %>
+DUCKBRAIN_FORM_VALUE
+)
 if [ -n "${RAW_PROJECT_DIR}" ]; then
-    export DUCKBRAIN_PROJECT_DIR=$(eval echo "${RAW_PROJECT_DIR}")
+    export DUCKBRAIN_PROJECT_DIR=$(expand_form_path "${RAW_PROJECT_DIR}")
     echo "duckbrain project dir: ${DUCKBRAIN_PROJECT_DIR}"
 fi
 

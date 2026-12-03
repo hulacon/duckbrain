@@ -1,5 +1,5 @@
 #!/bin/bash
-#SBATCH --job-name=nordic_bids_{{ subject }}_{{ session }}
+#SBATCH --job-name=nordic_bids_{{ subject }}{% if session %}_{{ session }}{% endif %}
 #SBATCH --comment={{ job_comment }}
 #SBATCH --partition={{ slurm.partition }}
 #SBATCH --time=01:00:00
@@ -14,7 +14,7 @@
    is read-only to the project's other members. The first command, right after
    the #SBATCH block (sbatch stops reading directives at the first command). #}
 umask 0002
-echo "=== NORDIC BIDS input tree: sub-{{ subject }} ses-{{ session }} ==="
+echo "=== NORDIC BIDS input tree: sub-{{ subject }}{% if session %} ses-{{ session }}{% endif %} ==="
 echo "Started: $(date)"
 echo "Node: $(hostname)"
 

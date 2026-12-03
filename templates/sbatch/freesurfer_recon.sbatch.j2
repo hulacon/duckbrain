@@ -92,7 +92,7 @@ else
     export FS_LICENSE={{ fs_license_file | sh }}
     export APPTAINERENV_FS_LICENSE={{ fs_license_file | sh }}
 
-    {{ fs_bin_dir }}/recon-all \
+    {{ (fs_bin_dir ~ '/recon-all') | sh }} \
         -s sub-{{ subject }} \
         -sd "$SUBJECTS_DIR_STAGING" \
 {% for t1 in t1w_files %}        -i {{ t1 | sh }} \

@@ -17,7 +17,7 @@ umask 0002
 echo "=== QSIPrep: sub-{{ subject }}{% if session %} ses-{{ session }}{% endif %} ==="
 echo "Started: $(date)"
 echo "Node: $(hostname)"
-{% for bind in patch_binds | default([]) %}echo "duckbrain patch mounted: {{ bind }}"
+{% for bind in patch_binds | default([]) %}echo "duckbrain patch mounted:" {{ bind | sh }}
 {% endfor %}
 {# Paths carry `| sh` — one interpolation, one shell argument. Expansions of the
    variables assigned here need their own quotes ("$WORK_DIR"); the filter only
