@@ -320,3 +320,17 @@ def test_a_damaged_gzip_is_unreadable_not_a_crash(tmp_path, damage):
     path.write_bytes(blob)
     (result,) = sweep(tmp_path)
     assert result.verdict == "unreadable"
+
+
+def test_an_n_a_dropout_does_not_shorten_the_onset_period():
+    """audit 261202 F-49.5: onsets were indexed into the finite samples, so a
+    dropout took no time and the interval across it came out short."""
+    from duckbrain.core.physio import measure
+
+    pulse = np.tile([1.0] + [0.0] * 9, 20)  # one onset every 10 samples
+    # A dropout in every low stretch: one alone moves a single interval, which
+    # neither the median nor the IQR notices.
+    pulse.reshape(20, 10)[:, 3:8] = np.nan
+    m = measure(pulse, sampling_frequency=10.0, name="trigger")
+    assert m.onset_period_s == 1.0
+    assert m.onset_period_dispersion == 0.0

@@ -313,7 +313,12 @@ def measure(values: np.ndarray, sampling_frequency: float | None, name: str = ""
         onsets = np.flatnonzero(np.diff(high.astype(np.int8)) == 1)
         measures["n_onsets"] = int(onsets.size)
         if onsets.size >= MIN_ONSETS_FOR_PERIOD and sampling_frequency:
-            intervals = np.diff(onsets) / sampling_frequency
+            # Each onset's first high sample at its position in the file. Indexed
+            # into the finite samples, an n/a dropout took no time, so every
+            # interval spanning one came out short and the period and its
+            # dispersion described a recording that never happened.
+            at = np.flatnonzero(np.isfinite(values))[onsets + 1]
+            intervals = np.diff(at) / sampling_frequency
             median = float(np.median(intervals))
             iqr = float(np.percentile(intervals, 75) - np.percentile(intervals, 25))
             measures["onset_period_s"] = median
