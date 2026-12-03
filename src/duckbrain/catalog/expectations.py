@@ -22,7 +22,7 @@ its own tables/views, never ``files``/``datasets``).
 from __future__ import annotations
 
 import pathlib
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 import duckdb
@@ -119,25 +119,37 @@ def expand_exceptions(decl: Mapping[str, Any]) -> list[dict[str, Any]]:
     return rows
 
 
+def _sql_str(value: object) -> str:
+    """*value* as a single-quoted SQL string literal.
+
+    The declaration is a dataset-owned TOML file, and its values are spliced
+    into a view definition. Unescaped, one apostrophe in a label ended the
+    literal, which at best failed the build with a ParserException.
+    """
+    return "'" + str(value).replace("'", "''") + "'"
+
+
+def _sql_list(values: Iterable[object]) -> str:
+    return ", ".join(_sql_str(v) for v in values)
+
+
 def scope_predicate(scopes: list[Mapping[str, Any]]) -> str:
-    """One OR-branch per scoped dataset, over the observed ``files`` table."""
+    """One OR-branch per scoped dataset, over the observed ``files`` table.
+
+    An empty inclusion list matches nothing (``FALSE``) and an empty exclusion
+    list excludes nothing, because SQL has no ``IN ()``. No scopes at all
+    observe nothing.
+    """
     branches = []
     for sc in scopes:
-        conds = [f"dataset_relpath = '{sc['dataset']}'", "ext != '.json'"]
-        if "datatypes" in sc:
-            vals = ", ".join(f"'{v}'" for v in sc["datatypes"])
-            conds.append(f"datatype IN ({vals})")
-        if "suffixes" in sc:
-            vals = ", ".join(f"'{v}'" for v in sc["suffixes"])
-            conds.append(f"suffix IN ({vals})")
-        if "descs" in sc:
-            vals = ", ".join(f"'{v}'" for v in sc["descs"])
-            conds.append(f'"desc" IN ({vals})')
-        if "exclude_suffixes" in sc:
-            vals = ", ".join(f"'{v}'" for v in sc["exclude_suffixes"])
-            conds.append(f"suffix NOT IN ({vals})")
+        conds = [f"dataset_relpath = {_sql_str(sc['dataset'])}", "ext != '.json'"]
+        for key, column in (("datatypes", "datatype"), ("suffixes", "suffix"), ("descs", '"desc"')):
+            if key in sc:
+                conds.append(f"{column} IN ({_sql_list(sc[key])})" if sc[key] else "FALSE")
+        if sc.get("exclude_suffixes"):
+            conds.append(f"suffix NOT IN ({_sql_list(sc['exclude_suffixes'])})")
         branches.append("(" + " AND ".join(conds) + ")")
-    return " OR ".join(branches)
+    return " OR ".join(branches) if branches else "FALSE"
 
 
 def run_expectations(
@@ -158,13 +170,16 @@ def run_expectations(
     # -- canonical session metadata (the BIDS-tree sub-*_sessions.tsv win;
     # acquisition-time copies elsewhere are scratch) --
     if sorted(root.glob("sub-*/sub-*_sessions.tsv")):
-        con.execute(f"""
+        con.execute(
+            """
             CREATE OR REPLACE TABLE sessions AS
             SELECT regexp_extract(filename, 'sub-([0-9a-zA-Z]+)_sessions', 1) AS sub,
                    replace(session_id, 'ses-', '') AS ses, *
-            FROM read_csv('{root}/sub-*/sub-*_sessions.tsv', delim='\t',
+            FROM read_csv(?, delim='\t',
                           header=true, union_by_name=true, all_varchar=true,
-                          filename=true)""")
+                          filename=true)""",
+            [f"{root}/sub-*/sub-*_sessions.tsv"],
+        )
     else:
         # A dataset with no session TSVs still gets the table, empty — a
         # missing table reads as "tier not built", which would be a lie here.
@@ -174,12 +189,15 @@ def run_expectations(
     # participant x instrument, columns unioned across instruments; the JSON
     # data dictionaries stay on disk, visible via files_supplemental) --
     if sorted(root.glob("phenotype/*.tsv")):
-        con.execute(f"""
+        con.execute(
+            """
             CREATE OR REPLACE TABLE phenotype AS
             SELECT regexp_extract(filename, '([^/]+)\\.tsv$', 1) AS instrument,
                    replace(participant_id, 'sub-', '') AS sub, *
-            FROM read_csv('{root}/phenotype/*.tsv', delim='\t', header=true,
-                          union_by_name=true, all_varchar=true, filename=true)""")
+            FROM read_csv(?, delim='\t', header=true,
+                          union_by_name=true, all_varchar=true, filename=true)""",
+            [f"{root}/phenotype/*.tsv"],
+        )
     else:
         con.execute("CREATE OR REPLACE TABLE phenotype (instrument VARCHAR, sub VARCHAR)")
 

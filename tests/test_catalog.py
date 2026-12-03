@@ -506,6 +506,54 @@ def test_scope_predicate_spells_each_clause() -> None:
     assert "suffix NOT IN ('stim')" in pred
 
 
+def _matches(pred: str, rows: list[tuple[str, str, str, str]]) -> list[str]:
+    """Run *pred* over a throwaway ``files`` table; return the matched suffixes."""
+    db = duckdb.connect()
+    db.execute(
+        "CREATE TABLE files (dataset_relpath VARCHAR, ext VARCHAR, datatype VARCHAR,"
+        ' suffix VARCHAR, "desc" VARCHAR)'
+    )
+    db.executemany("INSERT INTO files VALUES (?, ?, ?, ?, NULL)", rows)
+    return [r[0] for r in db.execute(f"SELECT suffix FROM files WHERE {pred}").fetchall()]
+
+
+def test_scope_predicate_escapes_quotes_in_declared_values() -> None:
+    """A declaration value is data, never SQL: an apostrophe used to end the
+    string literal (ParserException at best, an extra statement at worst)."""
+    hostile = "x'); DROP TABLE files; --"
+    pred = expectations.scope_predicate(
+        [{"dataset": "derivatives/o'brien", "suffixes": ["bold", hostile]}]
+    )
+    rows = [
+        ("derivatives/o'brien", ".nii.gz", "func", "bold"),
+        ("derivatives/o'brien", ".nii.gz", "func", hostile),
+        ("derivatives/other", ".nii.gz", "func", "bold"),
+    ]
+    assert sorted(_matches(pred, rows)) == sorted(["bold", hostile])
+
+
+def test_scope_predicate_empty_lists_and_scopes_are_valid_sql() -> None:
+    rows = [(".", ".nii.gz", "func", "bold"), (".", ".nii.gz", "anat", "T1w")]
+    # an empty inclusion list includes nothing; an empty exclusion excludes nothing
+    assert _matches(expectations.scope_predicate([{"dataset": ".", "datatypes": []}]), rows) == []
+    both = expectations.scope_predicate([{"dataset": ".", "exclude_suffixes": []}])
+    assert sorted(_matches(both, rows)) == ["T1w", "bold"]
+    assert _matches(expectations.scope_predicate([]), rows) == []
+
+
+def test_rebuild_succeeds_under_a_root_with_an_apostrophe(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    """The session and phenotype globs are bound parameters: spliced into a
+    quoted literal, an apostrophe in the BIDS root broke the expectations tier."""
+    root = tmp_path_factory.mktemp("catalog") / "o'brien lab"
+    _build_tree(root)
+    assert catalog_main.main(["rebuild", "--root", str(root)]) == 0
+    db = duckdb.connect(str(root / "inventory" / "catalog.duckdb"), read_only=True)
+    sessions = db.execute("SELECT sub, ses FROM sessions").fetchall()
+    assert ("01", "01") in sessions
+
+
 # ---- qc decisions -----------------------------------------------------------
 
 
