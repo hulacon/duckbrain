@@ -480,13 +480,41 @@ def _nd_twin_groups(series_list: list[SeriesInfo]) -> list[_NDGroup]:
             continue
         buckets.setdefault((base, s.classification, s.suffix_hint), []).append(s)
 
+    # An empty series has no header, so no suffix_hint, and its role cannot
+    # match the populated twin's: an empty corrected T2w is ("anat", "") beside
+    # a populated ND ("anat", "T2w"). The resolver exists for exactly that pair
+    # (an empty preferred copy degrades to the populated one), and left
+    # unmatched the empty directory was never demoted and halted conversion as
+    # an empty source. So an empty, hint-less twin of the same classification
+    # fills a role that has fewer exact twins than ND members. It never
+    # displaces an exact match: the empty corrected magnitude of a GRE pair must
+    # twin the ND magnitude, not the ND phase.
+    exact: dict[tuple[str, str, str], list[SeriesInfo]] = {
+        key: [
+            t
+            for t in by_name.get(key[0].lower(), [])
+            if (t.classification, t.suffix_hint) == (key[1], key[2])
+        ]
+        for key in buckets
+    }
+    used = {id(t) for twins in exact.values() for t in twins}
+    for (base, classification, _), nd_members in buckets.items():
+        twins = exact[(base, classification, _)]
+        for t in by_name.get(base.lower(), []):
+            if len(twins) >= len(nd_members):
+                break
+            if (
+                id(t) not in used
+                and t.classification == classification
+                and not t.suffix_hint
+                and not t.file_count
+            ):
+                twins.append(t)
+                used.add(id(t))
+
     groups: dict[str, _NDGroup] = {}
     for (base, classification, suffix_hint), nd_members in buckets.items():
-        candidates = [
-            t
-            for t in by_name.get(base.lower(), [])
-            if (t.classification, t.suffix_hint) == (classification, suffix_hint)
-        ]
+        candidates = exact[(base, classification, suffix_hint)]
         if not candidates:
             continue
         nd_members.sort(key=lambda s: s.series_number)
@@ -704,17 +732,25 @@ def _detect_gre_fieldmaps(
     claimed: set[int] = set()
     used_phase: set[int] = set()
 
+    # Paired from the phase side: each phase takes the nearest unused magnitude
+    # of its description acquired before it (at SeriesNumber - 1 in 32 of 32
+    # corpus cases). Pairing each magnitude with the first later phase instead
+    # let an aborted magnitude (no phase of its own) take the next pair's phase
+    # and orphan that pair's real magnitude.
+    partner_of: dict[int, SeriesInfo] = {}
+    for phase in sorted(phases, key=lambda s: s.series_number):
+        before = [
+            m
+            for m in magnitudes
+            if m.series_number < phase.series_number
+            and m.series_number not in partner_of
+            and m.description.lower() == phase.description.lower()
+        ]
+        if before:
+            partner_of[max(before, key=lambda m: m.series_number).series_number] = phase
+
     for magnitude in sorted(magnitudes, key=lambda s: s.series_number):
-        partner = next(
-            (
-                p
-                for p in sorted(phases, key=lambda s: s.series_number)
-                if p.series_number not in used_phase
-                and p.series_number > magnitude.series_number
-                and p.description.lower() == magnitude.description.lower()
-            ),
-            None,
-        )
+        partner = partner_of.get(magnitude.series_number)
         if partner is None:
             warnings.append(
                 f"Series_{magnitude.series_number}_{magnitude.description} looks like "

@@ -256,6 +256,38 @@ def test_an_nd_magnitude_is_not_demoted_by_a_phase_sibling_of_the_same_name():
     assert list(detection.groups.values()) == [{"magnitude": 27, "phasediff": 30}]
 
 
+def test_an_empty_corrected_magnitude_with_no_header_still_twins():
+    """A real empty directory has no DICOM to read, so no header and no
+    suffix_hint, and its role could not match the ND magnitude's. It was never
+    demoted and halted conversion as an empty source (audit 261202 F-26)."""
+    series = _lcni_nd_fieldmap(corrected_magnitude_files=0)
+    series[1].header = None  # series 28: what an empty directory really reads as
+    dicom_inspect.classify_series(series)
+    by_num = {s.series_number: s for s in series}
+    assert by_num[28].classification == by_num[29].classification == "derived"
+    detection = dicom_inspect.detect_fieldmaps(series)
+    assert list(detection.groups.values()) == [{"magnitude": 27, "phasediff": 30}]
+
+
+def test_an_empty_corrected_t2w_degrades_to_its_nd_twin():
+    from duckbrain.core.dicom_header import SeriesHeader
+
+    tse = SeriesHeader(
+        modality="MR",
+        image_type=("ORIGINAL", "PRIMARY", "M", "ND", "NORM"),
+        mr_acquisition_type="2D",
+        is_epi=False,
+        is_spin_echo=True,
+        dialect="classic",
+    )
+    series = [
+        SeriesInfo(7, "t2_tse_cor", Path("/nonexistent"), 0),  # empty, no header
+        SeriesInfo(8, "t2_tse_cor_ND", Path("/nonexistent"), 30, header=tse),
+    ]
+    dicom_inspect.classify_series(series)
+    assert [s.classification for s in series] == ["derived", "anat"]
+
+
 def test_the_nd_decision_is_taken_across_the_whole_pair_never_split():
     """A magnitude and a phase from different reconstructions is worse than either.
 
@@ -1303,3 +1335,32 @@ def test_a_populated_source_is_not_flagged():
     config = dcm2bids_config.generate_config(series, detection, subject="X", session="")
     plan = plan_conversion(config, series, subject="X", session="")
     assert not any(w.kind == "empty-source" for w in plan_warnings(plan, detection))
+
+
+def test_an_aborted_gre_magnitude_does_not_take_the_next_pairs_phase():
+    """Series 5 is a magnitude whose phase was never acquired; 15/16 are a full
+    pair. Pairing each magnitude with the first later phase gave 5 the phase 16
+    and orphaned 15 (audit 261202 F-26)."""
+    from duckbrain.core.dicom_header import SeriesHeader
+
+    def gre(image_type, echoes):
+        return SeriesHeader(
+            modality="MR",
+            image_type=image_type,
+            mr_acquisition_type="2D",
+            is_epi=False,
+            is_spin_echo=False,
+            echo_numbers=echoes,
+            dialect="classic",
+        )
+
+    magnitude, phase = ("ORIGINAL", "PRIMARY", "M", "ND"), ("ORIGINAL", "PRIMARY", "P", "ND")
+    series = [
+        SeriesInfo(5, "gre_field_mapping", Path("/x"), 88, header=gre(magnitude, (1, 2))),
+        SeriesInfo(15, "gre_field_mapping", Path("/x"), 88, header=gre(magnitude, (1, 2))),
+        SeriesInfo(16, "gre_field_mapping", Path("/x"), 44, header=gre(phase, (2,))),
+    ]
+    dicom_inspect.classify_series(series)
+    detection = dicom_inspect.detect_fieldmaps(series)
+    assert list(detection.groups.values()) == [{"magnitude": 15, "phasediff": 16}]
+    assert any("Series_5_" in w for w in detection.warnings)
