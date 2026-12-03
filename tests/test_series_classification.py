@@ -1364,3 +1364,22 @@ def test_an_aborted_gre_magnitude_does_not_take_the_next_pairs_phase():
     detection = dicom_inspect.detect_fieldmaps(series)
     assert list(detection.groups.values()) == [{"magnitude": 15, "phasediff": 16}]
     assert any("Series_5_" in w for w in detection.warnings)
+
+
+# ---- audit 261202 F-59 ----
+
+
+@pytest.mark.parametrize("nd_name", ["ND_mprage", "mprage_ND"])
+def test_an_nd_twin_is_found_whether_the_token_leads_or_trails(nd_name):
+    """'ND_mprage' stripped to '_mprage', which never matched 'mprage'."""
+    series = _series((3, "mprage"), (4, nd_name))
+    dicom_inspect.classify_series(series)
+    by_num = {s.series_number: s for s in series}
+    assert by_num[4].classification == "derived"
+    assert by_num[3].classification != "derived"
+
+
+def test_a_bold_reference_parses_to_its_bolds_task():
+    assert dicom_inspect.parse_task_run("rest_bold_SBRef") == dicom_inspect.parse_task_run(
+        "rest_bold"
+    )

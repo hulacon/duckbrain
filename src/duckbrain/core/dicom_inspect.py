@@ -376,7 +376,10 @@ def classify_series(
 # Distortion correction) added to the name. Converting both puts two images on
 # one BIDS filename.
 _ND_TOKEN = re.compile(r"(?<![A-Za-z0-9])ND(?=[_-]|$)")
-_ND_STRIP = re.compile(r"[_-]?(?<![A-Za-z0-9])ND(?=[_-]|$)")
+# The token and one separator: the one before it when it trails or sits inside
+# ('mprage_ND', 'a_ND_b'), the one after it when it leads ('ND_mprage' became
+# '_mprage', which never bucketed with its corrected twin 'mprage').
+_ND_STRIP = re.compile(r"[_-]ND(?=[_-]|$)|(?<![A-Za-z0-9])ND(?:[_-]|$)")
 
 # Siemens' complement of ND: the distortion correction the *corrected* copy
 # advertises. Read only as a contradiction of an `_ND` name — presence says "this
@@ -1161,9 +1164,11 @@ _RUN_SUFFIX = re.compile(r"[_-](?:run|r)[-_]?(\d+)$", re.IGNORECASE)
 _TASK_NOISE = [
     re.compile(r"cmrr_mbep2d_bold", re.IGNORECASE),
     re.compile(r"mbep2d", re.IGNORECASE),
+    # sbref before bold: 'rest_bold_SBRef' must lose both, as its BOLD
+    # 'rest_bold' does, or the reference is labelled task 'restBold'.
+    re.compile(r"[_-]?sbref$", re.IGNORECASE),
     re.compile(r"^bold[_-]?", re.IGNORECASE),
     re.compile(r"[_-]?bold$", re.IGNORECASE),
-    re.compile(r"[_-]?sbref$", re.IGNORECASE),
 ]
 
 # Acquisition parameters that sites append to the console protocol name —
