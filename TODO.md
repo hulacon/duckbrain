@@ -15,7 +15,7 @@ row: a comment citing `#17.4` is answered by the `#17` ledger line, which covers
 `#17.1`–`#17.10`. `★` is the provenance/consistency item, closed 2026-07-16.
 
 **Open items, in priority order:**
-[`#49`](#49) — the 2026-12-02 code audit (59 findings); the audit's "immediate" tranche is fixed (10 findings), and the cluster/pipeline tranche is next ·
+[`#49`](#49) — the 2026-12-02 code audit (59 findings); the audit's "immediate" tranche is fixed, plus F-07 and F-09 (12 findings); the rest of the cluster/pipeline tranche is next ·
 [`#43`](#43) — running duckbrain on mmmdata; an ordering over five
 existing capability items, not new work of its own. **Adopted for production
 conversion 2026-10-07**; `#43.4` is bridged, `#7.9` and `#10` are next ·
@@ -94,8 +94,8 @@ correctness, then conversion accuracy, then GUI state and catalog edges.
 
 **Found while fixing, not in the audit:**
 - mmmdata's own `scripts/nordic_denoise.sbatch` uses the same
-  `matlab -r "...; exit;"` and so has F-02's exit-0 failure mode. That is
-  mmmdata's code, so it is fixed there, not here.
+  `matlab -r "...; exit;"` and so has F-02's exit-0 failure mode. Fixed there,
+  in hulacon/mmmdata#78.
 - `catalog.expectations`' `resolution` view aggregates `exception_notes` with
   `string_agg(DISTINCT …)` and no `ORDER BY`. The note order therefore varies
   between rebuilds of identical inputs, and so does any hash of that column.
@@ -126,9 +126,18 @@ claims did not stand.**
   - *Did not stand:* a nested `st.expander` does not raise on Streamlit
     1.61.1.
 
-**Next: the cluster/pipeline tranche, in the audit's order.**
-- F-07 `--bids-filter-file` bind.
-- F-09, F-10, F-11: the rest of NORDIC.
+**Cluster/pipeline tranche, started.**
+- F-07: the filter file is bound read-only at its own path, in both
+  templates and in `build_fmriprep_command`. The test's first version passed
+  against the old code, because the shared test defaults bind `/` as the
+  license dir; it now uses a realistic one.
+- F-09: the NORDIC run list is rendered from `get_bold_runs`, replacing the
+  bash `ls`. The tests run the script with a stub `matlab`. On Talapas they
+  must also clear Lmod's `BASH_ENV`, or the script's `module load` brings
+  back the real MATLAB.
+
+**Next:**
+- F-10 and F-11: `magnitude_only` and `part-phase`; partial NORDIC output.
 - F-08, F-15 to F-19, F-35.
 
 <a id="43"></a>
