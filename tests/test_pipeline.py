@@ -2100,3 +2100,27 @@ def test_an_na_nordic_satisfies_fmriprep_but_an_na_ingest_does_not_open_conversi
     assert stage_runnable(row, "fmriprep", on) is True
     # An external-BIDS project ingests nothing; that must not offer dcm2bids.
     assert stage_runnable({**row, "converted": "missing"}, "converted", on) is False
+
+
+# ---- audit 261202 F-46.1: the submissions log ---------------------------------
+
+
+def test_an_empty_log_gets_a_header_and_keeps_its_first_row(tmp_path):
+    cfg = _config(tmp_path)
+    log = tmp_path / "code" / "logs" / "submissions.tsv"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    log.write_text("")
+    record_submission(cfg, "fmriprep", "01", "", "J1", tool="fmriprep")
+    record_submission(cfg, "fmriprep", "02", "", "J2", tool="fmriprep")
+    assert list(read_submissions(cfg)["job_id"]) == ["J1", "J2"]
+
+
+def test_an_undecodable_byte_neither_hides_the_log_nor_stops_logging(tmp_path):
+    cfg = _config(tmp_path)
+    record_submission(cfg, "fmriprep", "01", "", "J1", tool="fmriprep")
+    log = tmp_path / "code" / "logs" / "submissions.tsv"
+    with open(log, "ab") as f:
+        f.write(b"2026-01-01\t02\t\tfmriprep\tJ2\xff\n")
+    assert "J1" in list(read_submissions(cfg)["job_id"])
+    record_submission(cfg, "fmriprep", "03", "", "J3", tool="fmriprep")
+    assert "J3" in list(read_submissions(cfg)["job_id"])

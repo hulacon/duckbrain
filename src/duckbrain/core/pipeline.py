@@ -1260,7 +1260,9 @@ def _migrate_log_header(path: Path) -> None:
     if not path.exists():
         return
     try:
-        text = path.read_text()
+        # errors="replace": one undecodable byte (a pasted note, a foreign
+        # editor) must not stop every later launch from being logged.
+        text = path.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return
     raw_header = text.splitlines()[0].split("\t") if text.strip() else []
@@ -1272,7 +1274,7 @@ def _migrate_log_header(path: Path) -> None:
     _, rows = _parse_log_rows(text)
     tmp = path.with_suffix(path.suffix + ".migrating")
     try:
-        with open(tmp, "w") as f:
+        with open(tmp, "w", encoding="utf-8") as f:
             f.write("\t".join(_SUBMISSION_COLUMNS) + "\n")
             for row in rows:
                 f.write("\t".join(row.get(c, "") for c in _SUBMISSION_COLUMNS) + "\n")
@@ -1414,10 +1416,13 @@ def _log_lock(path: Path) -> AbstractContextManager[None]:
 def _append_submission(path: Path, fields: list[str]) -> Path:
     """Append one row (after the timestamp) under an up-to-date header."""
     _migrate_log_header(path)
-    write_header = not path.exists()
+    # An empty file needs the header as much as an absent one: written without
+    # it, the first row became the header the next append's migration read, and
+    # that row was dropped.
+    write_header = not path.exists() or path.stat().st_size == 0
     ts = datetime.now().isoformat(timespec="seconds")
     row = [ts, *fields]
-    with open(path, "a") as f:
+    with open(path, "a", encoding="utf-8") as f:
         if write_header:
             f.write("\t".join(_SUBMISSION_COLUMNS) + "\n")
         f.write("\t".join(row) + "\n")
@@ -1440,11 +1445,14 @@ def read_submissions(config: Config, limit: int | None = None) -> pd.DataFrame:
     if not path.exists():
         return pd.DataFrame(columns=_SUBMISSION_COLUMNS)
     try:
-        df = pd.read_csv(path, sep="\t", dtype=str).fillna("")
+        df = pd.read_csv(
+            path, sep="\t", dtype=str, encoding="utf-8", encoding_errors="replace"
+        ).fillna("")
         df = df.rename(columns=_SUBMISSION_RENAMES)
     except (ValueError, OSError, pd.errors.ParserError):
         try:
-            _, rows = _parse_log_rows(path.read_text())  # renames on the way in
+            # renames on the way in; errors="replace" as in the migration
+            _, rows = _parse_log_rows(path.read_text(encoding="utf-8", errors="replace"))
         except OSError:
             return pd.DataFrame(columns=_SUBMISSION_COLUMNS)
         df = pd.DataFrame(rows, dtype=str).fillna("")
