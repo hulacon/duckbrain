@@ -269,6 +269,35 @@ actual checkout (e.g. `v0.1.0-3-gabc1234`), not the release number below — see
 - **Report embed:** single-quoted references are served. JavaScript strings
   are left alone, `HTTPS://` counts as remote, and queries and fragments
   are kept.
+- **Catalog:**
+  - A DOI-only `SourceDatasets` entry is no longer recorded as the dataset
+    being its own source.
+  - Two datasets can no longer write the same parquet file.
+  - `auto-stub` decisions count as automated, and an empty decision file
+    is no row.
+  - `python -m duckbrain.catalog qc` runs on a dataset with no
+    `inventory/` yet.
+  - Top-level links at the raw root are listed, and `sub-`/`ses-` match
+    only whole entities.
+- **QC pages:** with no MRIQC, the Overview lists the runs read from
+  fMRIPrep's figures. A small diffusion batch's NDC flags keep their
+  column.
+- **Conversion page:**
+  - A broken `dicom/` link is reported instead of crashing.
+  - A cleared task cell stops the page with a message instead of writing
+    `task-None`.
+  - A config that cannot be saved says how to fix it.
+  - A dcm2niix timeout is no longer remembered until the server restarts.
+- **Ingestion page:** a cleared subject cell is treated as empty, and an
+  invalid label is no longer reported as a collision.
+- **Project Status:** bulk-run headroom counts your own jobs, not your
+  labmates'.
+- **Project Status and Preprocessing:** a bad memory setting, a
+  non-numeric QSIPrep resolution or an uncreatable log directory is now a
+  message, not a crash.
+- **Project Setup:**
+  - Containers named `name_version.sif` are found.
+  - A project override is reported even when the shared setting is unset.
 
 - **Saving settings no longer deletes the comments in a config file.**
   Every GUI save (Setup, task and fieldmap mappings, expectations, series

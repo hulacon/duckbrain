@@ -266,7 +266,17 @@ on `main` since 5209390).
 - Part 6: all five shapes are real in the code but **absent** from a sample
   of mmmdata's MRIQC, fMRIPrep and QSIPrep reports. Fixed anyway.
 
-**Next: F-51 onward**, then F-20 and F-21.
+**Medium findings F-51 and F-52: fixed. The Medium tier, F-01 to F-52, is
+done.**
+- F-51.4: real in the code but absent on mmmdata: no top-level links, and
+  none of its 404,285 supplemental paths changes attribution.
+- F-52.1: "an iqr_multiplier outside 1 to 3 crashes the slider" **does not
+  stand**. Under the pinned Streamlit (>=1.60) st.slider accepts it.
+- F-52.4: the Preprocessing page still creates `log_dir` on load, which a
+  test pins. A failure is now a warning rather than the eager mkdir being
+  removed.
+
+**Next: the Low findings, F-53 onward**, then F-20 and F-21.
 
 <a id="43"></a>
 ## #43 — Running duckbrain on mmmdata
