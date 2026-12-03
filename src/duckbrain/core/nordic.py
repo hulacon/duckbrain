@@ -105,8 +105,14 @@ def _is_stale(item: _Item) -> bool:
         s = item.src.stat()
     except OSError:
         return False  # source vanished mid-build; the prune pass will deal with it
-    if item.link:
-        return d.st_ino != s.st_ino
+    if item.link and (d.st_dev, d.st_ino) == (s.st_dev, s.st_ino):
+        return False  # the same file: nothing can differ
+    # A link that fell back to a copy (another filesystem, or a GPFS that
+    # refuses hardlinks) never shares an inode with its source. Judged by
+    # inode alone it read as stale on every launch, and the multi-GB copy was
+    # redone each time. copy2 keeps the source's mtime, so size and mtime
+    # tell a current copy from an outdated one, as they do for sidecars.
+    # (st_dev joins the inode test: inode numbers repeat across filesystems.)
     return s.st_size != d.st_size or s.st_mtime_ns > d.st_mtime_ns
 
 
@@ -315,7 +321,12 @@ def build_nordic_bids_input(
     # Deliberately NOT pruned: the dataset root files and other units' scans.tsv,
     # which are shared and additive — pruning there would be one unit deleting the
     # dataset out from under another.
-    owned = [out_func, out_fmap] + [i.dest.parent for i in anat_items]
+    # Every staged anat dir of the subject, not only those with a raw source
+    # left: a raw anat dir emptied or deleted has no items, so it used to be
+    # owned by nobody and its staged T1w was served to fMRIPrep indefinitely.
+    staged_sub = output_bids_input_dir / sub
+    staged_anat = [staged_sub / "anat", *staged_sub.glob("ses-*/anat")]
+    owned = [out_func, out_fmap] + [i.dest.parent for i in anat_items] + staged_anat
     _prune(owned, {i.dest for i in items})
 
     return out_sub_ses
@@ -395,7 +406,12 @@ def write_nordic_sidecars(
     out_dir = nordic_output_dir(derivatives_dir, subject, session)
     written: list[Path] = []
     for bold in get_bold_runs(bids_dir, subject, session):
-        if (out_dir / bold.name).exists():
+        # The output is always .nii.gz, whatever the raw spelling; the sbatch's
+        # own skip check normalises the same way. Checked under the raw name, a
+        # bare-.nii run never "existed", and its sidecar was restamped with the
+        # current toolbox over the output an older one had produced.
+        out_name = bold.name + ".gz" if bold.name.endswith(".nii") else bold.name
+        if (out_dir / out_name).exists():
             continue  # the sbatch will skip it; its sidecar already describes it
         out_dir.mkdir(parents=True, exist_ok=True)
         path = out_dir / (bold.name.split(".")[0] + ".json")  # .nii-safe; see above

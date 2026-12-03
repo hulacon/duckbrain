@@ -488,3 +488,61 @@ def test_staged_tree_excludes_an_uncompressed_raw_bold(tmp_path):
 
     assert (out / "func" / "sub-04_task-y_bold.nii.gz").read_bytes() == b"denoised"
     assert not (out / "func" / "sub-04_task-y_bold.nii").exists()
+
+
+# ---- audit 261202 F-39 ------------------------------------------------------
+
+
+def test_an_uncompressed_raw_bold_with_output_is_not_restamped(tmp_path):
+    """The output is always .nii.gz. Checked under the raw `.nii` name it never
+    existed, so its sidecar was restamped with the current toolbox."""
+    bids, deriv = tmp_path / "bids", tmp_path / "derivatives"
+    func = bids / "sub-01" / "func"
+    func.mkdir(parents=True)
+    (func / "sub-01_task-x_bold.nii").write_text("nii")
+    out = nordic_output_dir(deriv, "01")
+    out.mkdir(parents=True)
+    (out / "sub-01_task-x_bold.nii.gz").write_text("denoised by an older toolbox")
+    (out / "sub-01_task-x_bold.json").write_text('{"made": "by the older toolbox"}')
+
+    assert write_nordic_sidecars(bids, deriv, "01", provenance=_PROV) == []
+    assert json.loads((out / "sub-01_task-x_bold.json").read_text()) == {
+        "made": "by the older toolbox"
+    }
+
+
+def test_a_deleted_raw_anat_dir_is_pruned_from_the_staged_tree(tmp_path):
+    """A raw anat dir with nothing left in it contributed no items, so the
+    staged copy was owned by nobody and fMRIPrep kept being served its T1w."""
+    import shutil
+
+    deriv = _seed_raw_and_nordic(tmp_path, "sub-04/ses-02", anat_ss="sub-04/ses-01")
+    _build(tmp_path, "04", "02", deriv)
+    staged = deriv / "nordic" / "bids_format" / "sub-04" / "ses-01" / "anat"
+    assert (staged / "sub-04_T1w.nii.gz").exists(), "fixture sanity"
+
+    shutil.rmtree(tmp_path / "sub-04" / "ses-01" / "anat")
+    _build(tmp_path, "04", "02", deriv)
+    assert not list(staged.iterdir())
+
+
+def test_a_copy_made_for_a_refused_link_is_not_redone_every_launch(tmp_path, monkeypatch):
+    """A copy never shares its source's inode, so judged by inode alone it read
+    as stale on every launch and the multi-GB file was copied again."""
+    import errno
+
+    import duckbrain.core.nordic as N
+
+    deriv = _seed_raw_and_nordic(tmp_path, "sub-04")
+
+    def refuse(src, dst, **kw):
+        raise OSError(errno.EXDEV, "cross-device")
+
+    monkeypatch.setattr(os, "link", refuse)
+    _build(tmp_path, "04", "", deriv)
+
+    made = []
+    real = N._materialize
+    monkeypatch.setattr(N, "_materialize", lambda item: made.append(item.dest.name) or real(item))
+    _build(tmp_path, "04", "", deriv)
+    assert made == []
