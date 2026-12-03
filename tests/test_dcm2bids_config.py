@@ -1,6 +1,7 @@
 """Tests for the task/run mapping + dcm2bids config generation."""
 
 import re
+from pathlib import Path
 
 import pytest
 
@@ -735,3 +736,23 @@ def test_anat_and_diffusion_disambiguate_independently():
     }
 
     assert entities == {1: "run-1", 2: "run-2", 3: "dir-AP_run-1", 4: "dir-AP_run-2"}
+
+
+@pytest.mark.parametrize(
+    "description, suffix",
+    [
+        ("t2_flair_sag", "FLAIR"),  # Siemens' own FLAIR name: T2-weighted, but FLAIR
+        ("T2w_FLAIR", "FLAIR"),
+        ("t2_spc_sag", "T2w"),
+        ("t1_mprage_sag", "T1w"),
+        ("t1_flair_tra", "T1w"),  # a T1-FLAIR keeps the T1w it had
+    ],
+)
+def test_a_flair_named_t2_is_written_as_flair(description, suffix):
+    """Testing T2 before FLAIR labelled every `t2_flair_*` T2w, where it then
+    collided with the session's real T2w (audit 261202 F-25)."""
+    from duckbrain.core.dcm2bids_config import anat_suffix_for
+
+    series = SeriesInfo(5, description, Path("/x"), 176)
+    series.classification = "anat"
+    assert anat_suffix_for(series) == suffix

@@ -840,12 +840,16 @@ def _anat_description(series: SeriesInfo) -> Description | None:
     # Token-anchored for the same reason as the classifier's vocabulary: a bare
     # ``"t1_" in desc`` also fires on 'BART1_…' and 'SST2_…'. The two must agree,
     # or a series routes here as anat and then picks the wrong suffix.
+    #
+    # FLAIR before T2: Siemens names its FLAIR `t2_flair_…` (it is T2-weighted),
+    # and testing T2 first labelled every one of them T2w, colliding with the
+    # session's real T2w. T1 stays first, so a T1-FLAIR keeps the T1w it had.
     if _ANAT_T1.search(desc_lower) or "mprage" in desc_lower:
         suffix = "T1w"
-    elif _ANAT_T2.search(desc_lower):
-        suffix = "T2w"
     elif "flair" in desc_lower:
         suffix = "FLAIR"
+    elif _ANAT_T2.search(desc_lower):
+        suffix = "T2w"
     else:
         suffix = _BIDS_ANAT_SUFFIXES.get((series.suffix_hint or "").lower())
         if not suffix:
