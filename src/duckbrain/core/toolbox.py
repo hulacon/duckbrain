@@ -131,7 +131,7 @@ def code_url(repo: str | Path) -> str:
     slug = _normalize_remote(url)
     if not slug or "/" not in slug:
         return ""
-    host = "github.com"
+    host = ""  # a local-path remote has no host; it is not github.com
     if "://" in url:
         host = url.split("://", 1)[1].split("/", 1)[0]
     elif "@" in url and ":" in url:

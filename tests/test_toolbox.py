@@ -8,6 +8,8 @@ the *current directory's* repo.
 
 import subprocess
 
+import pytest
+
 from duckbrain.core import toolbox as T
 
 
@@ -139,3 +141,10 @@ def test_git_timeout_degrades_quietly(tmp_path, monkeypatch):
 
     monkeypatch.setattr(T.subprocess, "run", boom)
     assert T.describe(repo) == ""
+
+
+@pytest.mark.parametrize("remote", ["/srv/git/lab/nordic.git", "../lab/nordic"])
+def test_code_url_has_none_for_a_local_path_remote(tmp_path, remote):
+    """audit 261202 F-46.5: the host defaulted to github.com, so a local
+    remote became https://github.com/srv/git/lab/nordic/tree/<sha>."""
+    assert T.code_url(_repo(tmp_path / "r", remote=remote)) == ""
