@@ -149,6 +149,8 @@ t1w_rec = ""
 output_spaces = ["MNI152NLin2009cAsym:res-2", "fsaverage6", "func", "T1w", "fsnative"]
 
 [nordic]
+# Magnitude-only is the only mode nordic_denoise.m runs. `false` is refused at
+# launch rather than ignored: complex (magnitude + phase) NORDIC is not built.
 magnitude_only = true
 matlab_module = "matlab/R2024a"
 excluded_nodes = ""

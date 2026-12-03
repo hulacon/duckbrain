@@ -230,6 +230,29 @@ def test_nordic_refuses_a_toolbox_dir_without_nifti_nordic(monkeypatch, tmp_path
     assert not (tmp_path / "derivatives" / "nordic").exists()
 
 
+def test_nordic_refuses_magnitude_only_false(monkeypatch, tmp_path):
+    """The setting was read by nothing: `false` silently ran magnitude-only."""
+    import duckbrain.core.nordic as N
+
+    monkeypatch.setattr(N, "get_bold_runs", lambda bids, sub, ses: [tmp_path / "a_bold.nii.gz"])
+    cfg = _with_toolbox(_config(tmp_path), tmp_path)
+    cfg["nordic"] = {"magnitude_only": False}
+    with pytest.raises(PipelineError, match="magnitude_only"):
+        advance_one(cfg, "nordic", "008", "")
+
+
+def test_nordic_refuses_phase_bold_runs(monkeypatch, tmp_path):
+    import duckbrain.core.nordic as N
+
+    runs = [tmp_path / "sub-008_task-x_part-mag_bold.nii.gz"]
+    runs.append(tmp_path / "sub-008_task-x_part-phase_bold.nii.gz")
+    monkeypatch.setattr(N, "get_bold_runs", lambda bids, sub, ses: runs)
+    monkeypatch.setattr(P, "submit_job", lambda *a, **k: pytest.fail("submitted"))
+    cfg = _with_toolbox(_config(tmp_path), tmp_path)
+    with pytest.raises(PipelineError, match="part-phase"):
+        advance_one(cfg, "nordic", "008", "")
+
+
 def test_nordic_launch_stamps_derivative_provenance(monkeypatch, tmp_path):
     import json
 
@@ -864,8 +887,11 @@ def test_stage_runnable_use_nordic_gates_fmriprep_on_nordic():
     assert stage_runnable(row2, "fmriprep", {"nordic": {"use_nordic": True}}) is True
 
 
-def _patch_fmriprep_deps(monkeypatch, tmp_path, denoised):
-    """Stub fMRIPrep + NORDIC deps; capture the rendered context. Returns cap dict."""
+def _patch_fmriprep_deps(monkeypatch, tmp_path, denoised, raw=None):
+    """Stub fMRIPrep + NORDIC deps; capture the rendered context. Returns cap dict.
+
+    *raw* is what the raw BIDS tree holds; by default the same runs as *denoised*.
+    """
     import duckbrain.core.fmriprep as F
     import duckbrain.core.nordic as N
 
@@ -875,7 +901,15 @@ def _patch_fmriprep_deps(monkeypatch, tmp_path, denoised):
     monkeypatch.setattr(F, "get_container_path", lambda cfg: "cont.simg")
     monkeypatch.setattr(F, "find_fs_license", lambda cfg: lic)
     monkeypatch.setattr(F, "write_bids_filter", lambda path, **kw: path)
-    monkeypatch.setattr(N, "get_bold_runs", lambda root, sub, ses: denoised)
+    monkeypatch.setattr(
+        N,
+        "get_bold_runs",
+        lambda root, sub, ses: (
+            denoised
+            if str(root).endswith("/derivatives/nordic")
+            else (denoised if raw is None else raw)
+        ),
+    )
     built = {}
     monkeypatch.setattr(N, "build_nordic_bids_input", lambda **kw: built.update(kw) or tmp_path)
     cap = {"built": built}
@@ -900,6 +934,31 @@ def test_fmriprep_use_nordic_without_denoised_raises(monkeypatch, tmp_path):
     cfg["nordic"] = {"use_nordic": True}
     with pytest.raises(PipelineError, match="no NORDIC-denoised"):
         advance_one(cfg, "fmriprep", "008", "")
+
+
+def test_fmriprep_use_nordic_refuses_a_partly_denoised_session(monkeypatch, tmp_path):
+    """One finished NORDIC task used to be enough to launch fMRIPrep on a
+    tree that was mostly raw sidecars without their denoised BOLDs."""
+    raw = [tmp_path / f"sub-008_task-x_run-{i}_bold.nii.gz" for i in (1, 2, 3)]
+    _patch_fmriprep_deps(monkeypatch, tmp_path, denoised=raw[:1], raw=raw)
+    cfg = _config(tmp_path)
+    cfg["nordic"] = {"use_nordic": True}
+    with pytest.raises(PipelineError, match="2 BOLD run") as e:
+        advance_one(cfg, "fmriprep", "008", "")
+    assert "run-2" in str(e.value) and "run-3" in str(e.value)
+
+
+def test_fmriprep_use_nordic_matches_an_uncompressed_raw_run(monkeypatch, tmp_path):
+    """NORDIC writes .nii.gz whatever it read, so a raw .nii run is covered."""
+    _patch_fmriprep_deps(
+        monkeypatch,
+        tmp_path,
+        denoised=[tmp_path / "sub-008_task-x_bold.nii.gz"],
+        raw=[tmp_path / "sub-008_task-x_bold.nii"],
+    )
+    cfg = _config(tmp_path)
+    cfg["nordic"] = {"use_nordic": True}
+    advance_one(cfg, "fmriprep", "008", "")
 
 
 def test_fmriprep_without_use_nordic_reads_raw_bids(monkeypatch, tmp_path):

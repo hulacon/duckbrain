@@ -272,11 +272,29 @@ def _build_fmriprep(
 
         nordic_root = f"{derivatives_dir}/nordic"
         denoised = get_bold_runs(nordic_root, subject, session)
+        unit = f"sub-{subject}{('/ses-' + session) if session else ''}"
         if not denoised:
             raise PipelineError(
-                "use_nordic is on but no NORDIC-denoised BOLDs were found for "
-                f"sub-{subject}{('/ses-' + session) if session else ''}. "
+                f"use_nordic is on but no NORDIC-denoised BOLDs were found for {unit}. "
                 "Run the NORDIC stage first."
+            )
+
+        # Every raw run, not just one: launched while the NORDIC array was still
+        # running (or after a task failed), fMRIPrep used to get a tree holding
+        # some denoised runs beside every raw run's sidecar and events.
+        # NORDIC always writes .nii.gz, so names compare in that spelling.
+        def _stem(p: Path) -> str:
+            return p.name.removesuffix(".gz").removesuffix(".nii")
+
+        missing = sorted(
+            {_stem(b) for b in get_bold_runs(paths["bids_dir"], subject, session)}
+            - {_stem(d) for d in denoised}
+        )
+        if missing:
+            raise PipelineError(
+                f"use_nordic is on but {len(missing)} BOLD run(s) of {unit} have no "
+                f"NORDIC output yet: {', '.join(missing)}. Wait for the NORDIC job "
+                "to finish (or re-run it for the failed runs) before fMRIPrep."
             )
         build_nordic_bids_input(
             bids_dir=paths["bids_dir"],
@@ -399,6 +417,21 @@ def _build_nordic(
     # pointing anywhere without that function, the job fails inside MATLAB, so
     # refuse here, before the queue wait and before the provenance stamp below
     # describes a run that cannot happen.
+    # nordic_denoise.m runs magnitude-only NORDIC and nothing else. The setting
+    # used to be read by nothing, so `false` silently ran magnitude-only, and a
+    # part-phase BOLD was "denoised" as if it were a magnitude image.
+    if config.get("nordic", {}).get("magnitude_only", True) is not True:
+        raise PipelineError(
+            "[nordic] magnitude_only = false is not supported: duckbrain runs "
+            "magnitude-only NORDIC. Set it to true, or leave it out."
+        )
+    phase = [b.name for b in bolds if "_part-phase_" in b.name]
+    if phase:
+        raise PipelineError(
+            "These BOLD runs are phase images, which magnitude-only NORDIC would "
+            f"denoise as magnitude: {', '.join(phase)}. Complex NORDIC is not "
+            "supported; exclude them from this session's NORDIC run."
+        )
     toolbox = nordic_toolbox_dir(config)
     if not toolbox:
         raise PipelineError(
