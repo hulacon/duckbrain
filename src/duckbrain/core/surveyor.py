@@ -553,9 +553,15 @@ def _fmt(pattern: str, subject: str, session: str) -> str:
 def _ingested_status(config: Config, subject: str, session: str) -> Status:
     paths = config["paths"]
     dicom = Path(paths["sourcedata_dir"]) / sub_ses_relpath(subject, session) / "dicom"
-    resolved = dicom.resolve() if dicom.is_symlink() else dicom
-    if resolved.is_dir() and any(resolved.iterdir()):
-        return Status.COMPLETE
+    # One unreadable folder or symlink loop must cost its own cell, not the
+    # survey: nothing above this catches, so it used to blank the whole board.
+    # RuntimeError is what Python before 3.13 raises on a symlink loop.
+    try:
+        resolved = dicom.resolve() if dicom.is_symlink() else dicom
+        if resolved.is_dir() and any(resolved.iterdir()):
+            return Status.COMPLETE
+    except (OSError, RuntimeError):
+        pass
     return Status.MISSING
 
 
@@ -577,13 +583,16 @@ def _expected_conversion_counts(
 
     cfg = resolve_dcm2bids_config_path(paths, subject, session)
     try:
-        descriptions = json.loads(cfg.read_text()).get("descriptions", [])
+        data = json.loads(cfg.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
+    # Valid JSON is not necessarily a config: a list or a string has no .get,
+    # and that AttributeError used to end the whole survey.
+    descriptions = data.get("descriptions", []) if isinstance(data, dict) else []
     counts: dict[str, int] = {}
-    for d in descriptions:
-        datatype = d.get("datatype")
-        if datatype:
+    for d in descriptions if isinstance(descriptions, list) else []:
+        datatype = d.get("datatype") if isinstance(d, dict) else None
+        if isinstance(datatype, str) and datatype:
             counts[datatype] = counts.get(datatype, 0) + 1
     return counts or None
 

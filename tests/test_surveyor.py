@@ -6,6 +6,8 @@ and that both sessionless and multi-session layouts are handled by the same
 tracker globs.
 """
 
+import pytest
+
 from duckbrain.core.surveyor import (
     STAGES,
     Status,
@@ -1391,3 +1393,33 @@ def test_an_unconverted_unit_is_missing_not_na(tmp_path):
     _touch(tmp_path / "sourcedata" / "sub-01" / "dicom" / "0001.dcm")
     row = survey_project(_nordic_config(tmp_path)).loc[0]
     assert row["nordic"] == Status.MISSING and row["mriqc"] == Status.MISSING
+
+
+# ---- audit 261202 F-45.4: one bad folder costs its cell, not the survey -------
+
+
+def test_a_dicom_symlink_loop_does_not_end_the_survey(tmp_path):
+    unit = tmp_path / "sourcedata" / "sub-01"
+    unit.mkdir(parents=True)
+    (unit / "dicom").symlink_to(unit / "dicom")  # points at itself
+    _touch(tmp_path / "sub-02" / "anat" / "sub-02_T1w.nii.gz")
+    df = survey_project(_config(tmp_path)).set_index("subject")
+    assert df.loc["01", "ingested"] == Status.MISSING
+
+
+@pytest.mark.parametrize("text", ["[]", '"x"', '{"descriptions": ["not a dict"]}'])
+def test_a_dcm2bids_config_that_is_valid_json_but_not_a_config(tmp_path, text):
+    _touch(tmp_path / "sourcedata" / "sub-01" / "dicom" / "0001.dcm")
+    _touch(tmp_path / "sourcedata" / "sub-01" / "dcm2bids_config.json", text)
+    _touch(tmp_path / "sub-01" / "anat" / "sub-01_T1w.nii.gz")
+    df = survey_project(_config(tmp_path))
+    assert df.loc[0, "converted"] == Status.COMPLETE  # read as "no config"
+
+
+def test_a_dangling_nifti_symlink_does_not_end_the_survey(tmp_path):
+    """A guard, not a fix: nii_glob keeps files only, so the stat() after it
+    never sees a dangling link."""
+    _touch(tmp_path / "sub-01" / "anat" / "sub-01_T1w.nii.gz")
+    (tmp_path / "sub-01" / "anat" / "sub-01_T2w.nii.gz").symlink_to(tmp_path / "gone.nii.gz")
+    df = survey_project(_config(tmp_path))
+    assert df.loc[0, "converted"] == Status.COMPLETE
