@@ -12,6 +12,27 @@ actual checkout (e.g. `v0.1.0-3-gabc1234`), not the release number below — see
 
 ### Added
 
+- **The FreeSurfer recon stage can build on FastSurfer's segmentation, and
+  read its T1ws from a derivative tree.** `[freesurfer] seg_prior =
+  "fastsurfer"` (with `fastsurfer_version` pinned, image at
+  `<containers_dir>/fastsurfer-cpu-v<version>.sif`) runs recon-all in two
+  calls: autorecon1, then FastSurfer's `--seg_only` segmentation of
+  recon-all's own `orig.mgz` replaces `aseg.auto_noCCseg.mgz`, then
+  autorecon2 + autorecon3. The job refuses to import the recon unless the
+  segmentation is on `orig.mgz`'s grid, the resumed call ran no labeller of
+  its own, and the final file is FastSurfer's byte for byte.
+  `[freesurfer] t1w_dir` points recon-all at a derivative tree (a denoised
+  copy, say; relative paths are under the derivatives dir). Each raw T1w must
+  have exactly one counterpart there, matched on its name with any `desc-`
+  entity removed, and a missing one is refused rather than skipped.
+  Defaults are unchanged (`synthseg`, raw T1ws).
+- **Every recon records how it was built** (`scripts/duckbrain-recon.txt`:
+  segmentation prior, T1w source, inputs, job). The stage's status, its
+  import, and fMRIPrep's `--fs-no-resume` gate now require the record to
+  match `[freesurfer]`: a complete SynthSeg recon of the raw T1ws is no
+  longer imported into a project that asks for FastSurfer on denoised T1ws.
+  Refusals name the difference. A recon from before the record is taken as
+  built the default way, so existing projects grade as before.
 - **A project's Status board shows every member's jobs.** Every job now
   carries the project's tag as its Slurm comment
   (`#SBATCH --comment=duckbrain:<project>-<hash>`). When the project config

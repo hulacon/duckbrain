@@ -1901,6 +1901,101 @@ def test_fmriprep_without_external_fs_never_passes_fs_no_resume(monkeypatch, tmp
     assert "--fs-no-resume" not in _fmriprep_script(monkeypatch, tmp_path, _config(tmp_path))
 
 
+# ---- the recon stage's seg_prior and t1w_dir ---------------------------------
+
+
+def _fastsurfer_config(tmp_path, **extra):
+    """_fs_config asking for FastSurfer, with the image on disk."""
+    cfg = _fs_config(tmp_path, seg_prior="fastsurfer", fastsurfer_version="2.6.0", **extra)
+    containers = tmp_path / "containers"
+    containers.mkdir(exist_ok=True)
+    (containers / "fastsurfer-cpu-v2.6.0.sif").write_bytes(b"x")
+    cfg["paths"]["containers_dir"] = str(containers)
+    return cfg
+
+
+def _yado_t1w(root, subject="008", session="01", desc="yado"):
+    anat = root / "derivatives" / "yado" / f"sub-{subject}" / f"ses-{session}" / "anat"
+    anat.mkdir(parents=True, exist_ok=True)
+    (anat / f"sub-{subject}_ses-{session}_desc-{desc}_T1w.nii.gz").write_bytes(b"x")
+
+
+def _recon_ctx(monkeypatch, cfg):
+    cap = {}
+    monkeypatch.setattr(P, "render_sbatch", lambda template, ctx: cap.update(ctx=ctx) or "s")
+    monkeypatch.setattr(P, "submit_job", lambda s, n, scripts_dir=None: "J")
+    advance_one(cfg, "freesurfer", "008", "")
+    return cap["ctx"]
+
+
+def test_freesurfer_default_build_is_synthseg_from_raw(monkeypatch, tmp_path):
+    _license(monkeypatch, tmp_path)
+    _t1w(tmp_path)
+    ctx = _recon_ctx(monkeypatch, _fs_config(tmp_path))
+    assert ctx["seg_prior"] == "synthseg"
+    assert ctx["t1w_dir"] == ""
+    assert ctx["fastsurfer_container"] == ""
+
+
+@pytest.mark.parametrize(
+    "extra, match",
+    [
+        (dict(seg_prior="fastsurfr"), "must be one of synthseg, fastsurfer"),
+        (dict(seg_prior="fastsurfer"), "fastsurfer_version is not set"),
+        (dict(seg_prior="fastsurfer", fastsurfer_version="9.9.9"), "FastSurfer 9.9.9 image not found"),
+        (dict(t1w_dir="yado"), "does not exist"),
+    ],
+)
+def test_freesurfer_refuses_a_build_it_cannot_do(monkeypatch, tmp_path, extra, match):
+    _license(monkeypatch, tmp_path)
+    _t1w(tmp_path)
+    with pytest.raises(PipelineError, match=match):
+        advance_one(_fs_config(tmp_path, **extra), "freesurfer", "008", "")
+
+
+def test_freesurfer_fastsurfer_on_derived_t1ws(monkeypatch, tmp_path):
+    _license(monkeypatch, tmp_path)
+    _t1w(tmp_path, session="01")
+    _t1w(tmp_path, session="02")
+    _yado_t1w(tmp_path, session="01")
+    _yado_t1w(tmp_path, session="02")
+    ctx = _recon_ctx(monkeypatch, _fastsurfer_config(tmp_path, t1w_dir="yado"))
+    assert ctx["seg_prior"] == "fastsurfer"
+    assert ctx["fastsurfer_version"] == "2.6.0"
+    assert ctx["fastsurfer_container"].endswith("fastsurfer-cpu-v2.6.0.sif")
+    assert ctx["t1w_dir"].endswith("derivatives/yado")
+    assert [Path(p).name for p in ctx["t1w_files"]] == [
+        "sub-008_ses-01_desc-yado_T1w.nii.gz",
+        "sub-008_ses-02_desc-yado_T1w.nii.gz",
+    ]
+
+
+def test_freesurfer_refuses_a_derived_tree_missing_a_scan(monkeypatch, tmp_path):
+    _license(monkeypatch, tmp_path)
+    _t1w(tmp_path, session="01")
+    _t1w(tmp_path, session="02")
+    _yado_t1w(tmp_path, session="01")
+    with pytest.raises(PipelineError, match="sub-008_ses-02_T1w"):
+        advance_one(_fs_config(tmp_path, t1w_dir="yado"), "freesurfer", "008", "")
+
+
+def test_freesurfer_existing_recon_built_otherwise_is_refused_with_why(monkeypatch, tmp_path):
+    _license(monkeypatch, tmp_path)
+    _t1w(tmp_path)
+    _recon_on_disk(tmp_path)  # complete FS8, no record: SynthSeg from raw
+    with pytest.raises(PipelineError, match="built with seg_prior 'synthseg'"):
+        advance_one(_fastsurfer_config(tmp_path), "freesurfer", "008", "")
+
+
+def test_fmriprep_refuses_a_recon_built_otherwise_and_says_how(monkeypatch, tmp_path):
+    """A complete SynthSeg recon must not be imported into a project that asked
+    for FastSurfer: by every other test it is a finished FS 8.2.0 recon."""
+    cfg = _fastsurfer_config(tmp_path, use_external=True)
+    _recon_on_disk(tmp_path)
+    with pytest.raises(PipelineError, match="it was built with seg_prior 'synthseg'"):
+        _fmriprep_script(monkeypatch, tmp_path, cfg)
+
+
 # ---- one output directory, two possible inputs: the clobber guard -----------
 #
 # fMRIPrep writes to derivatives/fmriprep whether use_nordic is on or off; the

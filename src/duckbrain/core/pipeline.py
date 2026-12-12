@@ -378,15 +378,22 @@ def _build_fmriprep(
     # recon_complete — done-marker plus build-stamp version — holds.
     fs_no_resume = False
     if _use_external_fs(config):
-        from .freesurfer import fs_version, recon_complete, subject_import_dir
+        from .freesurfer import (
+            fs_version,
+            recon_complete,
+            recon_inputs_mismatch,
+            subject_import_dir,
+        )
 
         recon_dir = subject_import_dir(derivatives_dir, subject)
         if not recon_complete(config, recon_dir):
+            built = recon_inputs_mismatch(config, recon_dir) if recon_dir.is_dir() else ""
             raise PipelineError(
                 f"[freesurfer] use_external is on, but sub-{subject} has no complete "
-                f"FreeSurfer {fs_version(config)} recon at {recon_dir}. Run the "
-                "freesurfer stage first — submitting now would let fMRIPrep build "
-                "or resume a recon with its own bundled FreeSurfer instead."
+                f"FreeSurfer {fs_version(config)} recon at {recon_dir}"
+                + (f" built the way [freesurfer] asks (it was built with {built})" if built else "")
+                + ". Run the freesurfer stage first — submitting now would let fMRIPrep "
+                "build or resume a recon with its own bundled FreeSurfer instead."
             )
         fs_no_resume = True
 
@@ -550,16 +557,25 @@ def _build_freesurfer(
     from .anat import AnatSelectionError, select_t1ws
     from .fmriprep import find_fs_license
     from .freesurfer import (
+        SEG_PRIORS,
+        T1wSourceError,
         build_stamp,
         container_visible,
+        derived_t1ws,
+        expected_recon_inputs,
+        fastsurfer_container,
+        fastsurfer_version,
         fs_bin_dir,
         fs_version,
         import_subjects_dir,
         recon_complete,
+        recon_inputs_mismatch,
+        seg_prior,
         staging_subjects_dir,
         stamp_version,
         subject_import_dir,
         t1w_inputs,
+        t1w_source_dir,
         t2w_inputs,
     )
 
@@ -582,6 +598,37 @@ def _build_freesurfer(
     if not fs_license:
         raise PipelineError("FreeSurfer license not found. Set it in Project Setup.")
 
+    # How the recon is built (core/freesurfer.py, "How the recon was built").
+    # Checked before the existing-recon test so a typo is named as one, not
+    # reported as a mismatch with the recon on disk.
+    prior = seg_prior(config)
+    if prior not in SEG_PRIORS:
+        raise PipelineError(
+            f"[freesurfer] seg_prior is {prior!r}; it must be one of "
+            f"{', '.join(SEG_PRIORS)}."
+        )
+    fastsurfer_sif = None
+    if prior == "fastsurfer":
+        if not fastsurfer_version(config):
+            raise PipelineError(
+                '[freesurfer] seg_prior is "fastsurfer" but fastsurfer_version is not '
+                'set. Pin the FastSurfer release (e.g. fastsurfer_version = "2.6.0").'
+            )
+        fastsurfer_sif = fastsurfer_container(config)
+        if not fastsurfer_sif.exists():
+            raise PipelineError(
+                f"FastSurfer {fastsurfer_version(config)} image not found at "
+                f"{fastsurfer_sif}. Pull it there (apptainer pull "
+                f"docker://deepmi/fastsurfer:cpu-v{fastsurfer_version(config)}) or fix "
+                "[freesurfer] fastsurfer_version."
+            )
+    source_dir = t1w_source_dir(config)
+    if source_dir is not None and not source_dir.is_dir():
+        raise PipelineError(
+            f"[freesurfer] t1w_dir is {source_dir}, which does not exist. Produce the "
+            "derived T1ws there first, or clear t1w_dir to recon from the raw T1ws."
+        )
+
     final = subject_import_dir(derivatives_dir, subject)
     if final.is_dir():
         # Never clobber an existing recon, whatever produced it. A complete
@@ -595,10 +642,12 @@ def _build_freesurfer(
                 f"{final} — nothing to do."
             )
         stamped = stamp_version(build_stamp(final)) or "unknown version"
+        built = recon_inputs_mismatch(config, final)
         raise PipelineError(
             f"A FreeSurfer recon already exists at {final} ({stamped}, incomplete or "
-            f"not matching the pinned {version}). Move it away to re-recon, or set "
-            "[freesurfer] version to match it."
+            f"not matching the pinned {version}"
+            + (f"; built with {built}" if built else "")
+            + "). Move it away to re-recon, or set [freesurfer] to match it."
         )
 
     t1ws = t1w_inputs(paths["bids_dir"], subject)
@@ -613,7 +662,15 @@ def _build_freesurfer(
         t1ws = select_t1ws(config, t1ws, subject)
     except AnatSelectionError as e:
         raise PipelineError(str(e)) from None
+    # The selection is made on the raw tree, whose labels are the dataset's;
+    # the derived tree only supplies each selected scan's counterpart.
+    if source_dir is not None:
+        try:
+            t1ws = derived_t1ws(t1ws, source_dir, subject)
+        except T1wSourceError as e:
+            raise PipelineError(str(e)) from None
     t2ws = t2w_inputs(paths["bids_dir"], subject)
+    inputs = expected_recon_inputs(config)
 
     ctx = build_context(
         config,
@@ -629,6 +686,10 @@ def _build_freesurfer(
         # recon-all takes a single -T2; the first (lexicographically earliest
         # session's) is the deterministic choice when several exist.
         t2w_file=container_visible(t2ws[0]) if t2ws else "",
+        seg_prior=inputs["seg_prior"],
+        t1w_dir=inputs["t1w_dir"],
+        fastsurfer_container=container_visible(fastsurfer_sif) if fastsurfer_sif else "",
+        fastsurfer_version=fastsurfer_version(config),
     )
     return "freesurfer_recon", ctx
 

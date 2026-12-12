@@ -56,16 +56,29 @@ recon_ok() {
         grep -qE -- {{ ("-v?" ~ (fs_version | replace(".", "\\.")) ~ "([-[:space:]]|$)") | sh }} "$1/scripts/build-stamp.txt" 2>/dev/null &&
         [ -f "$1/surf/lh.white" ] && [ -f "$1/surf/rh.white" ] &&
         [ -f "$1/surf/lh.pial" ] && [ -f "$1/surf/rh.pial" ] &&
-        [ -f "$1/mri/aparc+aseg.mgz" ]
+        [ -f "$1/mri/aparc+aseg.mgz" ] &&
+        if [ -e "$1/scripts/duckbrain-recon.txt" ]; then
+            grep -qxF {{ ("seg_prior=" ~ (seg_prior | default("synthseg"))) | sh }} "$1/scripts/duckbrain-recon.txt" &&
+                grep -qxF {{ ("t1w_dir=" ~ (t1w_dir | default(""))) | sh }} "$1/scripts/duckbrain-recon.txt"
+        else
+            {% if seg_prior | default("synthseg") == "synthseg" and not t1w_dir | default("") %}true{% else %}false{% endif %}
+        fi
 }
+# The last test above: how the recon was built must match what this job asks
+# for, as core.freesurfer.recon_inputs_mismatch requires, because a complete
+# SynthSeg recon of the raw T1ws passes every other test. The record is
+# scripts/duckbrain-recon.txt (core.freesurfer.RECON_INPUTS_FILE); a recon
+# without one predates it and was built the default way.
+RECON_INPUTS=scripts/duckbrain-recon.txt
 
 if [ -d "$FINAL" ]; then
     if recon_ok "$FINAL"; then
         echo "Complete FreeSurfer {{ fs_version }} recon already imported at $FINAL"
         exit 0
     fi
-    echo "ERROR: $FINAL exists but is not a complete FreeSurfer {{ fs_version }} recon."
-    echo "Move it away to re-recon, or set [freesurfer] version to match it."
+    echo "ERROR: $FINAL exists but is not a complete FreeSurfer {{ fs_version }} recon"
+    echo "built as this job asks (seg_prior={{ seg_prior | default("synthseg") }}, t1w_dir={{ t1w_dir | default("") or "raw BIDS" }}; see $FINAL/$RECON_INPUTS)."
+    echo "Move it away to re-recon, or set [freesurfer] to match it."
     exit 1
 fi
 
@@ -92,7 +105,87 @@ else
     export FS_LICENSE={{ fs_license_file | sh }}
     export APPTAINERENV_FS_LICENSE={{ fs_license_file | sh }}
 
-    {{ (fs_bin_dir ~ '/recon-all') | sh }} \
+{% set recon_all = (fs_bin_dir ~ '/recon-all') | sh %}
+{% if seg_prior | default("synthseg") == "fastsurfer" %}
+    # seg_prior = "fastsurfer": two recon-all calls with FastSurfer's
+    # segmentation swapped in between (core/freesurfer.py, "How the recon was
+    # built"). -T2 also turns on the T2 pial refinement, which FS8 would run
+    # inside autorecon1 before any surface exists, so it is held to the second
+    # call (-noT2pial now, -T2pial then): the anat pilot's route, 60/60 recons.
+    {{ recon_all }} \
+        -s sub-{{ subject }} \
+        -sd "$SUBJECTS_DIR_STAGING" \
+{% for t1 in t1w_files %}        -i {{ t1 | sh }} \
+{% endfor %}{% if t2w_file %}        -T2 {{ t2w_file | sh }} -noT2pial \
+{% endif %}        -autorecon1 \
+        -threads {{ slurm.cpus }}
+    EXIT_CODE=$?
+    echo "recon-all -autorecon1 exit code: $EXIT_CODE"
+    if [ "$EXIT_CODE" -ne 0 ]; then
+        echo "recon-all failed; staged tree kept for inspection at $STAGED"
+        exit "$EXIT_CODE"
+    fi
+
+    # FastSurfer {{ fastsurfer_version }} segments recon-all's own orig.mgz, so
+    # its output is on the grid the swap needs; checked anyway, because a
+    # segmentation on another grid would be read as if it were aligned. It runs
+    # in the staging dir, which goes away with the import.
+    FSD="$SUBJECTS_DIR_STAGING/.fastsurfer"
+    rm -rf "${FSD:?}"
+    mkdir -p "$FSD"
+    apptainer exec {{ container_flags }} {{ fastsurfer_container | sh }} \
+        /fastsurfer/run_fastsurfer.sh \
+        --t1 "$STAGED/mri/orig.mgz" --sid sub-{{ subject }} --sd "$FSD" \
+        --seg_only --no_cereb --no_hypothal \
+        --device cpu --threads {{ slurm.cpus }} \
+        --fs_license {{ fs_license_file | sh }}
+    EXIT_CODE=$?
+    NEW="$FSD/sub-{{ subject }}/mri/aseg.auto_noCCseg.mgz"
+    if [ "$EXIT_CODE" -ne 0 ] || [ ! -s "$NEW" ]; then
+        echo "ERROR: FastSurfer exited $EXIT_CODE and wrote no $NEW; staged tree kept at $STAGED"
+        exit 1
+    fi
+    apptainer exec {{ container_flags }} {{ fastsurfer_container | sh }} python3 -c '
+import sys, nibabel as nib, numpy as np
+a, b = nib.load(sys.argv[1]), nib.load(sys.argv[2])
+ok = a.shape == b.shape and np.allclose(a.affine, b.affine, atol=1e-4)
+print("grid match:", ok, a.shape, b.shape)
+sys.exit(0 if ok else 1)' "$STAGED/mri/orig.mgz" "$NEW"
+    if [ $? -ne 0 ]; then
+        echo "ERROR: FastSurfer's segmentation is not on orig.mgz's grid; not swapping it in."
+        exit 1
+    fi
+    # Under v8 the file is a symlink to synthseg.rca.mgz: a plain cp would write
+    # through it and leave the link. rm, then copy.
+    rm -f "$STAGED/mri/aseg.auto_noCCseg.mgz"
+    cp "$NEW" "$STAGED/mri/aseg.auto_noCCseg.mgz" || exit 1
+    FS_MD5=$(md5sum "$NEW" | cut -d' ' -f1)
+    LOGLINES=$(wc -l < "$STAGED/scripts/recon-all.log")
+
+    {{ recon_all }} \
+        -s sub-{{ subject }} \
+        -sd "$SUBJECTS_DIR_STAGING" \
+        -autorecon2 -autorecon3 \
+{% if t2w_file %}        -T2pial \
+{% endif %}        -threads {{ slurm.cpus }}
+    EXIT_CODE=$?
+    echo "recon-all -autorecon2 -autorecon3 exit code: $EXIT_CODE"
+    if [ "$EXIT_CODE" -ne 0 ]; then
+        echo "recon-all failed; staged tree kept for inspection at $STAGED"
+        exit "$EXIT_CODE"
+    fi
+    # The swap held only if the resumed call ran no labeller of its own and the
+    # surfaces were built from FastSurfer's file, byte for byte.
+    LABELLERS=$(tail -n +"$((LOGLINES + 1))" "$STAGED/scripts/recon-all.log" | grep -c -E '^ *(mri_synthseg|mri_ca_label) ' || true)
+    FINAL_MD5=$(md5sum "$STAGED/mri/aseg.auto_noCCseg.mgz" | cut -d' ' -f1)
+    if [ "$LABELLERS" != 0 ] || [ "$FINAL_MD5" != "$FS_MD5" ]; then
+        echo "ERROR: the FastSurfer segmentation did not survive autorecon2/3"
+        echo "(labeller calls after the swap: $LABELLERS; aseg md5 $FINAL_MD5 vs FastSurfer $FS_MD5)."
+        echo "Not importing; staged tree kept at $STAGED"
+        exit 1
+    fi
+{% else %}
+    {{ recon_all }} \
         -s sub-{{ subject }} \
         -sd "$SUBJECTS_DIR_STAGING" \
 {% for t1 in t1w_files %}        -i {{ t1 | sh }} \
@@ -106,9 +199,22 @@ else
         echo "recon-all failed; staged tree kept for inspection at $STAGED"
         exit "$EXIT_CODE"
     fi
+{% endif %}
+    # The record recon_ok and core.freesurfer.recon_inputs read back. Written
+    # only after recon-all succeeded, so a failed run leaves none.
+    {
+        echo {{ ("seg_prior=" ~ (seg_prior | default("synthseg"))) | sh }}
+        echo {{ ("t1w_dir=" ~ (t1w_dir | default(""))) | sh }}
+{% if seg_prior | default("synthseg") == "fastsurfer" %}        echo {{ ("fastsurfer_version=" ~ fastsurfer_version) | sh }}
+        echo {{ ("fastsurfer_container=" ~ fastsurfer_container) | sh }}
+        echo "fastsurfer_aseg_md5=$FS_MD5"
+{% endif %}{% for t1 in t1w_files %}        echo {{ ("t1w=" ~ t1) | sh }}
+{% endfor %}        echo "job=${SLURM_JOB_ID:-}"
+    } > "$STAGED/$RECON_INPUTS"
     if ! recon_ok "$STAGED"; then
-        echo "ERROR: recon-all exited 0 but $STAGED lacks recon-all.done or a"
-        echo "build-stamp naming {{ fs_version }} — not importing an unverified recon."
+        echo "ERROR: recon-all exited 0 but $STAGED lacks recon-all.done, a"
+        echo "build-stamp naming {{ fs_version }} or a matching $RECON_INPUTS record —"
+        echo "not importing an unverified recon."
         exit 1
     fi
 fi

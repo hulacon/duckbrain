@@ -77,6 +77,10 @@ _TEMPLATE_DEFAULTS = {
         import_dir="/projects/study/derivatives/fmriprep/sourcedata/freesurfer",
         t1w_files=["/projects/study/sub-04/ses-01/anat/sub-04_ses-01_T1w.nii.gz"],
         t2w_file="",
+        seg_prior="synthseg",
+        t1w_dir="",
+        fastsurfer_container="",
+        fastsurfer_version="",
     ),
 }
 
@@ -1225,3 +1229,184 @@ def test_a_sessionless_nordic_input_job_has_no_trailing_separator():
     script = render_sbatch("nordic_bids_input", ctx)
     assert "#SBATCH --job-name=nordic_bids_04\n" in script
     assert 'echo "=== NORDIC BIDS input tree: sub-04 ==="\n' in script
+
+
+# ---- freesurfer_recon: seg_prior, t1w_dir and the recon's record -------------
+
+_RECORDS = {
+    "none": None,
+    "default": "seg_prior=synthseg\nt1w_dir=\n",
+    "fastsurfer-yado": "seg_prior=fastsurfer\nt1w_dir=/projects/p/derivatives/yado\n",
+    "fastsurfer-raw": "seg_prior=fastsurfer\nt1w_dir=\n",
+}
+_ASKS = {
+    "default": dict(),
+    "fastsurfer-yado": dict(seg_prior="fastsurfer", t1w_dir="yado"),
+    "fastsurfer-raw": dict(seg_prior="fastsurfer"),
+}
+
+
+@pytest.mark.parametrize("record", sorted(_RECORDS))
+@pytest.mark.parametrize("ask", sorted(_ASKS))
+def test_the_jobs_inputs_check_agrees_with_recon_complete(tmp_path, record, ask):
+    """The job's gate and the launcher's must give one answer on how a recon
+    was built, or a recon the job imports is one fMRIPrep's launch refuses."""
+    import re
+
+    from duckbrain.core.freesurfer import RECON_INPUTS_FILE, expected_recon_inputs, recon_complete
+
+    recon = tmp_path / "sub-04"
+    recon.mkdir()
+    _staged_complete_recon(recon)
+    if _RECORDS[record] is not None:
+        (recon / RECON_INPUTS_FILE).write_text(_RECORDS[record] + "t1w=/x\njob=1\n")
+    cfg = {
+        "paths": {"derivatives_dir": "/gpfs/projects/p/derivatives"},
+        "freesurfer": {"version": "8.2.0", **_ASKS[ask]},
+    }
+    want = expected_recon_inputs(cfg)
+    script = _recon_script(seg_prior=want["seg_prior"], t1w_dir=want["t1w_dir"])
+    func = re.search(r"^recon_ok\(\) \{.*?^\}", script, re.S | re.M).group(0)
+    job = subprocess.run(
+        ["bash", "-c", f'{func}\nrecon_ok "$1"', "-", str(recon)],
+        env={"PATH": "/usr/bin:/bin"},
+    )
+    assert (job.returncode == 0) == recon_complete(cfg, recon)
+    # And the grid is not vacuous: matching pairs pass.
+    if record == ask or (record == "none" and ask == "default"):
+        assert job.returncode == 0
+
+
+def test_recon_synthseg_route_is_one_call_and_writes_its_record():
+    script = _recon_script()
+    assert "        -all \\\n" in script
+    assert "-autorecon1" not in script and "run_fastsurfer.sh" not in script
+    assert "echo seg_prior=synthseg" in script
+    assert "echo t1w_dir=" in script
+
+
+def _fastsurfer_script(**extra):
+    return _recon_script(
+        seg_prior="fastsurfer",
+        t1w_dir="/projects/study/derivatives/yado",
+        fastsurfer_container="/projects/c/fastsurfer-cpu-v2.6.0.sif",
+        fastsurfer_version="2.6.0",
+        **extra,
+    )
+
+
+def test_recon_fastsurfer_route_splits_around_the_swap():
+    script = _fastsurfer_script(t2w_file="/p/c_T2w.nii.gz")
+    a1, swap, a23 = (
+        script.index("-autorecon1"),
+        script.index('cp "$NEW" "$STAGED/mri/aseg.auto_noCCseg.mgz"'),
+        script.index("-autorecon2 -autorecon3"),
+    )
+    assert a1 < swap < a23
+    # The link is removed first: a cp through it would leave the symlink.
+    assert script.index('rm -f "$STAGED/mri/aseg.auto_noCCseg.mgz"') < swap
+    # The T2 pial step waits for surfaces: off in autorecon1, on after.
+    assert "-T2 /p/c_T2w.nii.gz -noT2pial" in script
+    assert script.index("-T2pial \\") > a23
+    assert "        -all \\\n" not in script
+    assert "--seg_only" in script and "--device cpu" in script
+    assert "echo seg_prior=fastsurfer" in script
+    assert "echo t1w_dir=/projects/study/derivatives/yado" in script
+
+
+# A recon-all that does what FS8 v8 does to the files this route touches, and
+# an apptainer that stands in for FastSurfer. LABEL_LINE makes the resumed
+# call log a labeller; GRID_EXIT makes the grid check fail.
+_STUB_RECON_ALL = r"""#!/bin/bash
+while [ $# -gt 0 ]; do
+    case "$1" in -s) S=$2; shift 2;; -sd) SD=$2; shift 2;;
+    -autorecon1) A1=1; shift;; -autorecon2) A2=1; shift;; *) shift;; esac
+done
+D="$SD/$S"
+if [ -n "$A1" ]; then
+    mkdir -p "$D/mri" "$D/scripts"
+    echo orig > "$D/mri/orig.mgz"
+    echo synthseg > "$D/mri/synthseg.rca.mgz"
+    ln -s synthseg.rca.mgz "$D/mri/aseg.auto_noCCseg.mgz"
+    echo "#@# autorecon1" >> "$D/scripts/recon-all.log"
+    exit 0
+fi
+if [ -n "$A2" ]; then
+    echo "${LABEL_LINE:-#@# autorecon2}" >> "$D/scripts/recon-all.log"
+    mkdir -p "$D/surf"
+    for f in lh.white rh.white lh.pial rh.pial; do echo x > "$D/surf/$f"; done
+    echo x > "$D/mri/aparc+aseg.mgz"
+    echo "END_TIME now" > "$D/scripts/recon-all.done"
+    echo "freesurfer-linux-x86_64-8.2.0" > "$D/scripts/build-stamp.txt"
+    exit 0
+fi
+exit 2
+"""
+_STUB_APPTAINER = r"""#!/bin/bash
+for a in "$@"; do case "$a" in */run_fastsurfer.sh) FS=1;; python3) PY=1;; esac; done
+if [ -n "$FS" ]; then
+    while [ $# -gt 0 ]; do
+        case "$1" in --sd) SDIR=$2; shift 2;; --sid) SID=$2; shift 2;; *) shift;; esac
+    done
+    mkdir -p "$SDIR/$SID/mri"
+    echo fastsurfer-seg > "$SDIR/$SID/mri/aseg.auto_noCCseg.mgz"
+    exit 0
+fi
+[ -n "$PY" ] && exit "${GRID_EXIT:-0}"
+exit 3
+"""
+
+
+def _run_fastsurfer_route(tmp_path, **env):
+    import stat
+
+    bins = tmp_path / "bin"
+    bins.mkdir()
+    for name, text in (("recon-all", _STUB_RECON_ALL), ("apptainer", _STUB_APPTAINER)):
+        (bins / name).write_text(text)
+        (bins / name).chmod((bins / name).stat().st_mode | stat.S_IEXEC)
+    staging, import_dir = tmp_path / "staging", tmp_path / "import"
+    script = tmp_path / "recon.sbatch"
+    script.write_text(
+        _fastsurfer_script(
+            subjects_dir=str(staging), import_dir=str(import_dir), fs_bin_dir=str(bins)
+        )
+    )
+    done = subprocess.run(
+        ["bash", str(script)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        env={"PATH": f"{bins}:/usr/bin:/bin", **env},
+    )
+    return done, import_dir / "sub-04"
+
+
+def test_recon_fastsurfer_route_runs_and_imports_fastsurfers_segmentation(tmp_path):
+    from duckbrain.core.freesurfer import RECON_INPUTS_FILE
+
+    done, final = _run_fastsurfer_route(tmp_path)
+    assert done.returncode == 0, done.stdout + done.stderr
+    aseg = final / "mri" / "aseg.auto_noCCseg.mgz"
+    assert not aseg.is_symlink()
+    assert aseg.read_text() == "fastsurfer-seg\n"
+    assert (final / "mri" / "synthseg.rca.mgz").read_text() == "synthseg\n"  # not written through
+    record = (final / RECON_INPUTS_FILE).read_text().splitlines()
+    assert "seg_prior=fastsurfer" in record
+    assert "t1w_dir=/projects/study/derivatives/yado" in record
+    assert "fastsurfer_version=2.6.0" in record
+    assert any(line.startswith("fastsurfer_aseg_md5=") and len(line) > 30 for line in record)
+
+
+@pytest.mark.parametrize(
+    "env, says",
+    [
+        (dict(LABEL_LINE=" mri_ca_label -relabel_unlikely x"), "did not survive"),
+        (dict(GRID_EXIT="1"), "not on orig.mgz's grid"),
+    ],
+)
+def test_recon_fastsurfer_route_never_imports_a_failed_swap(tmp_path, env, says):
+    done, final = _run_fastsurfer_route(tmp_path, **env)
+    assert done.returncode != 0
+    assert says in done.stdout
+    assert not final.exists()

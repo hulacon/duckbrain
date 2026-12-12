@@ -210,6 +210,25 @@ use_external = false
 # container. Pinned rather than trusting whatever `recon-all` is on PATH.
 version = "8.2.0"
 install_root = "/packages/freesurfer"
+# seg_prior — the volumetric segmentation recon-all builds its surfaces on.
+# "synthseg" is FreeSurfer 8's own (its default v8 mode runs SynthSeg inside
+# autorecon1). "fastsurfer" runs recon-all in two calls with FastSurfer's
+# --seg_only segmentation of recon-all's orig.mgz swapped in between, and
+# checks the swap survived. Every recon records how it was built
+# (scripts/duckbrain-recon.txt); a recon built another way than this asks is
+# not imported and does not grade complete. core/freesurfer.py has the record.
+seg_prior = "synthseg"
+# FastSurfer release for seg_prior = "fastsurfer", read as
+# <containers_dir>/fastsurfer-cpu-v<version>.sif. No default on purpose: it is
+# the segmentation every surface rests on, so it is pinned by the project.
+fastsurfer_version = ""
+# t1w_dir — read recon-all's T1ws from this derivative tree (a denoised copy,
+# say) instead of the raw BIDS ones; relative paths are under derivatives_dir.
+# Same layout as BIDS; each raw T1w must have exactly one counterpart, matched
+# on its name with any desc- entity removed (sub-01_ses-01_desc-x_T1w for
+# sub-01_ses-01_T1w). A missing one is refused, never skipped. fMRIPrep's own
+# T1w template still comes from the raw BIDS T1ws; only the surfaces change.
+t1w_dir = ""
 
 [qc]
 # Quality-control thresholds. core/qc_guidance.py carries, per measure, why it

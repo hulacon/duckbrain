@@ -192,7 +192,12 @@ def recon_complete(config: Config, subject_dir: str | Path) -> bool:
       launch-gate message states the two ways out);
     * the surfaces and segmentation fMRIPrep's import consumes
       (``_REQUIRED_ARTIFACTS``) — the ``--fs-no-resume`` contract puts their
-      presence on us, and no marker semantics can fake them.
+      presence on us, and no marker semantics can fake them;
+    * the recon was built the way the config asks: the same ``seg_prior`` and
+      ``t1w_dir`` (:func:`recon_inputs_mismatch`). A SynthSeg recon of the raw
+      T1ws is a complete FS 8.2.0 recon by every test above, and would be
+      imported without a word into a project that asked for FastSurfer on
+      denoised T1ws.
     """
     subject_dir = Path(subject_dir)
     if not done_marks_success(subject_dir):
@@ -203,6 +208,8 @@ def recon_complete(config: Config, subject_dir: str | Path) -> bool:
     # No pin is no answer. With none, a missing stamp also read as "", the two
     # compared equal, and a recon of unknown version graded complete.
     if not want or stamp_version(build_stamp(subject_dir)) != want:
+        return False
+    if recon_inputs_mismatch(config, subject_dir):
         return False
     return all((subject_dir / rel).is_file() for rel in _REQUIRED_ARTIFACTS)
 
@@ -230,8 +237,9 @@ def t1w_inputs(bids_dir: str | Path, subject: str) -> list[Path]:
 
     Subject-wide on purpose: the stage matches fMRIPrep 25's default
     *subject-level* anatomical reference, which merges every session's T1w into
-    one anatomical. Raw BIDS always — NORDIC denoises func only, so
-    ``use_nordic`` never redirects this. A ``sessionwise`` variant is a
+    one anatomical. *bids_dir* is the raw tree, or a derivative tree of the same
+    layout (``[freesurfer] t1w_dir``, :func:`derived_t1ws`). ``use_nordic`` never
+    redirects this: NORDIC denoises func only. A ``sessionwise`` variant is a
     re-preprocessing-campaign design question, not a latent option here.
     """
     return nii_glob(bids_dir, f"sub-{subject}/**/anat/sub-{subject}*_T1w")
@@ -240,3 +248,166 @@ def t1w_inputs(bids_dir: str | Path, subject: str) -> list[Path]:
 def t2w_inputs(bids_dir: str | Path, subject: str) -> list[Path]:
     """All of sub-*subject*'s T2w images, across sessions, sorted."""
     return nii_glob(bids_dir, f"sub-{subject}/**/anat/sub-{subject}*_T2w")
+
+
+# ---- How the recon was built: segmentation prior and T1w source ---------------
+#
+# Two settings change what recon-all builds its surfaces on without changing a
+# single file name, so neither can be judged from the recon's shape:
+#
+# * ``seg_prior`` — the volumetric segmentation recon-all's autorecon2/3 start
+#   from. FreeSurfer 8 in its default v8 mode runs SynthSeg inside autorecon1
+#   and links ``mri/aseg.auto_noCCseg.mgz`` to its output (``synthseg``). With
+#   ``fastsurfer`` the recon runs in two calls: autorecon1, then FastSurfer's
+#   ``--seg_only`` segmentation of recon-all's own ``orig.mgz`` replaces that
+#   file, then autorecon2 + autorecon3. In v8 mode autorecon2 skips
+#   ``mri_ca_label``, so the replacement survives (read in FS 8.2's recon-all,
+#   2026-11-10; under ``-no-v8`` autorecon2 would overwrite it). Validated on
+#   60 pilot recons, where the resumed call ran no labeller and the final file
+#   was FastSurfer's byte for byte; the sbatch checks both on every run.
+# * ``t1w_dir`` — a derivative tree (a denoised copy, say) whose T1ws recon-all
+#   reads instead of the raw BIDS ones. Each selected raw T1w must have exactly
+#   one counterpart there, matched on its name with any ``desc-`` entity
+#   removed; a missing one is refused, never skipped, because recon-all
+#   averages whatever it is given and a recon of three scans out of four looks
+#   like any other.
+#
+# The recon records both in RECON_INPUTS_FILE, and recon_complete requires them
+# to match the config. A recon with no record predates the file and was built
+# the default way (SynthSeg, raw T1ws), which is what it is taken to be.
+
+SEG_PRIORS = ("synthseg", "fastsurfer")
+
+#: Written by the recon sbatch into every recon it builds. ``key=value`` lines,
+#: so the sbatch's own gate can read it with grep.
+RECON_INPUTS_FILE = "scripts/duckbrain-recon.txt"
+
+_DEFAULT_INPUTS = {"seg_prior": "synthseg", "t1w_dir": ""}
+
+
+class T1wSourceError(ValueError):
+    """``[freesurfer] t1w_dir`` cannot supply the T1ws the recon needs."""
+
+
+def seg_prior(config: Config) -> str:
+    """``[freesurfer] seg_prior`` as configured (``synthseg`` when unset).
+
+    Returned as written, not validated: an unknown value then matches no
+    recon's record, so a recon reads incomplete rather than crashing the board.
+    The launch refuses it with the choices named (``pipeline._build_freesurfer``).
+    """
+    return str(fs_config(config).get("seg_prior", "") or "synthseg").strip()
+
+
+def fastsurfer_version(config: Config) -> str:
+    """Pinned FastSurfer release for ``seg_prior = "fastsurfer"``, e.g. ``2.6.0``."""
+    return str(fs_config(config).get("fastsurfer_version", "") or "").strip()
+
+
+def fastsurfer_container(config: Config) -> Path:
+    """The FastSurfer image under ``[paths] containers_dir`` for the pinned version.
+
+    The CPU build first: recon jobs run on CPU partitions, and the GPU image is
+    several GB larger for nothing there. Returns the first spelling that exists,
+    else the CPU spelling (so the refusal names a path).
+    """
+    root = Path(str(config.get("paths", {}).get("containers_dir", "") or ""))
+    v = fastsurfer_version(config)
+    names = (
+        f"fastsurfer-cpu-v{v}.sif",
+        f"fastsurfer-v{v}.sif",
+        f"fastsurfer-{v}.sif",
+        f"fastsurfer_{v}.sif",
+    )
+    for name in names:
+        if (root / name).exists():
+            return root / name
+    return root / names[0]
+
+
+def t1w_source_dir(config: Config) -> Path | None:
+    """``[freesurfer] t1w_dir`` resolved, or ``None`` for the raw BIDS T1ws.
+
+    A relative value is taken under ``[paths] derivatives_dir`` (``"denoised"`` is
+    ``<derivatives>/denoised``), so the setting moves with the project.
+    """
+    raw = str(fs_config(config).get("t1w_dir", "") or "").strip()
+    if not raw:
+        return None
+    p = Path(raw)
+    if not p.is_absolute():
+        p = Path(str(config.get("paths", {}).get("derivatives_dir", ""))) / p
+    return p
+
+
+_DESC = re.compile(r"_desc-[A-Za-z0-9]+")
+
+
+def _t1w_key(path: Path) -> str:
+    """The name that pairs a derived T1w with its raw one: no extension, no ``desc-``."""
+    name = path.name.removesuffix(".gz").removesuffix(".nii")
+    return _DESC.sub("", name)
+
+
+def derived_t1ws(raw: list[Path], source_dir: str | Path, subject: str) -> list[Path]:
+    """The counterpart in *source_dir* of each raw T1w in *raw*, in the same order.
+
+    Raises :class:`T1wSourceError` when a raw T1w has no counterpart, or more
+    than one. Derived T1ws with no raw counterpart are not used and not an
+    error: the selection (``[anat] t1w_rec``) may have left their raw out.
+    """
+    by_key: dict[str, list[Path]] = {}
+    for p in t1w_inputs(source_dir, subject):
+        by_key.setdefault(_t1w_key(p), []).append(p)
+    missing = [r.name for r in raw if _t1w_key(r) not in by_key]
+    doubled = [k for k in (_t1w_key(r) for r in raw) if len(by_key.get(k, ())) > 1]
+    if missing:
+        raise T1wSourceError(
+            f"[freesurfer] t1w_dir is {source_dir}, but it has no counterpart for "
+            f"{', '.join(missing)}. Produce the missing image(s) there first, or clear "
+            "t1w_dir to recon from the raw T1ws. A recon of fewer scans than the "
+            "subject has would not say so."
+        )
+    if doubled:
+        names = "; ".join(" and ".join(p.name for p in by_key[k]) for k in doubled)
+        raise T1wSourceError(
+            f"[freesurfer] t1w_dir {source_dir} holds more than one image for one raw "
+            f"T1w ({names}). Leave one per raw T1w."
+        )
+    return [by_key[_t1w_key(r)][0] for r in raw]
+
+
+def expected_recon_inputs(config: Config) -> dict[str, str]:
+    """What the config asks a recon to have been built from, as the record spells it."""
+    src = t1w_source_dir(config)
+    return {
+        "seg_prior": seg_prior(config),
+        "t1w_dir": container_visible(src) if src is not None else "",
+    }
+
+
+def recon_inputs(subject_dir: str | Path) -> dict[str, str]:
+    """The recon's own record of how it was built; the defaults when it has none."""
+    try:
+        text = (Path(subject_dir) / RECON_INPUTS_FILE).read_text()
+    except OSError:
+        return dict(_DEFAULT_INPUTS)
+    got: dict[str, str] = {}
+    for line in text.splitlines():
+        key, sep, value = line.partition("=")
+        if sep and key.strip() in _DEFAULT_INPUTS and key.strip() not in got:
+            got[key.strip()] = value.strip()
+    return {**_DEFAULT_INPUTS, **got}
+
+
+def recon_inputs_mismatch(config: Config, subject_dir: str | Path) -> str:
+    """Why the recon at *subject_dir* was built differently from the config, or ``""``."""
+    want, got = expected_recon_inputs(config), recon_inputs(subject_dir)
+    diffs = [
+        f"{k} {got[k] or '(raw BIDS)'!s} where the config asks for {want[k] or '(raw BIDS)'!s}"
+        if k == "t1w_dir"
+        else f"{k} {got[k]!r} where the config asks for {want[k]!r}"
+        for k in _DEFAULT_INPUTS
+        if got[k] != want[k]
+    ]
+    return "; ".join(diffs)

@@ -230,3 +230,114 @@ def test_rec_label_reads_the_entity_not_a_lookalike():
     assert rec_label("sub-04_ses-1_rec-robustfov_T1w.nii.gz") == "robustfov"
     assert rec_label("sub-04_ses-1_T1w.nii.gz") == ""
     assert rec_label("sub-04_acq-rec_T1w.nii.gz") == ""
+
+
+# ---- how the recon was built: seg_prior, t1w_dir, and the record --------------
+
+from duckbrain.core.freesurfer import (  # noqa: E402
+    RECON_INPUTS_FILE,
+    T1wSourceError,
+    derived_t1ws,
+    fastsurfer_container,
+    recon_inputs,
+    recon_inputs_mismatch,
+    seg_prior,
+    t1w_source_dir,
+)
+
+
+def _record(subject_dir: Path, **fields) -> None:
+    (subject_dir / RECON_INPUTS_FILE).write_text(
+        "".join(f"{k}={v}\n" for k, v in fields.items()) + "t1w=/x/a_T1w.nii.gz\njob=1\n"
+    )
+
+
+def test_seg_prior_defaults_to_synthseg_and_is_returned_as_written():
+    assert seg_prior(_cfg()) == "synthseg"
+    assert seg_prior(_cfg(seg_prior="")) == "synthseg"
+    # Not validated here: a typo must read as "no recon matches", not crash the board.
+    assert seg_prior(_cfg(seg_prior="fastsurfr")) == "fastsurfr"
+
+
+def test_t1w_dir_relative_is_under_derivatives_absolute_is_kept():
+    cfg = {"paths": {"derivatives_dir": "/p/derivatives"}, "freesurfer": {"t1w_dir": "yado"}}
+    assert t1w_source_dir(cfg) == Path("/p/derivatives/yado")
+    cfg["freesurfer"]["t1w_dir"] = "/elsewhere/yado"
+    assert t1w_source_dir(cfg) == Path("/elsewhere/yado")
+    cfg["freesurfer"]["t1w_dir"] = ""
+    assert t1w_source_dir(cfg) is None
+
+
+def test_fastsurfer_container_finds_the_spelling_on_disk(tmp_path):
+    cfg = {"paths": {"containers_dir": str(tmp_path)}, "freesurfer": {"fastsurfer_version": "2.6.0"}}
+    assert fastsurfer_container(cfg) == tmp_path / "fastsurfer-cpu-v2.6.0.sif"  # named when absent
+    (tmp_path / "fastsurfer-v2.6.0.sif").write_bytes(b"x")
+    assert fastsurfer_container(cfg) == tmp_path / "fastsurfer-v2.6.0.sif"
+
+
+def _derived(root: Path, *names: str) -> None:
+    for n in names:
+        sub, ses = n.split("_")[:2]
+        d = root / sub / ses / "anat"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / n).write_bytes(b"x")
+
+
+def test_derived_t1ws_pair_on_the_name_without_desc(tmp_path):
+    raw = _anat(tmp_path / "raw", "sub-04_ses-01_run-01_T1w.nii.gz", "sub-04_ses-28_T1w.nii.gz")
+    _derived(
+        tmp_path / "yado",
+        "sub-04_ses-01_run-01_desc-yado_T1w.nii.gz",
+        "sub-04_ses-28_desc-yado_T1w.nii.gz",
+        "sub-04_ses-30_desc-yado_T1w.nii.gz",  # no raw counterpart: unused, not an error
+    )
+    got = derived_t1ws(raw, tmp_path / "yado", "04")
+    assert [p.name for p in got] == [
+        "sub-04_ses-01_run-01_desc-yado_T1w.nii.gz",
+        "sub-04_ses-28_desc-yado_T1w.nii.gz",
+    ]
+
+
+def test_derived_t1ws_refuse_a_missing_counterpart_rather_than_skip_it(tmp_path):
+    raw = _anat(tmp_path / "raw", "sub-04_ses-01_T1w.nii.gz", "sub-04_ses-28_T1w.nii.gz")
+    _derived(tmp_path / "yado", "sub-04_ses-01_desc-yado_T1w.nii.gz")
+    with pytest.raises(T1wSourceError, match="sub-04_ses-28_T1w.nii.gz"):
+        derived_t1ws(raw, tmp_path / "yado", "04")
+
+
+def test_derived_t1ws_refuse_two_counterparts_for_one_scan(tmp_path):
+    raw = _anat(tmp_path / "raw", "sub-04_ses-01_T1w.nii.gz")
+    _derived(
+        tmp_path / "yado",
+        "sub-04_ses-01_desc-yado_T1w.nii.gz",
+        "sub-04_ses-01_desc-other_T1w.nii.gz",
+    )
+    with pytest.raises(T1wSourceError, match="more than one"):
+        derived_t1ws(raw, tmp_path / "yado", "04")
+
+
+def test_a_recon_without_a_record_was_built_the_default_way(tmp_path):
+    recon = _recon(tmp_path / "sub-04")
+    assert recon_inputs(recon) == {"seg_prior": "synthseg", "t1w_dir": ""}
+    assert recon_complete(_cfg(version="8.2.0"), recon)
+    # ...so it is not what a project asking for FastSurfer gets.
+    assert not recon_complete(_cfg(version="8.2.0", seg_prior="fastsurfer"), recon)
+    assert "seg_prior 'synthseg'" in recon_inputs_mismatch(
+        _cfg(version="8.2.0", seg_prior="fastsurfer"), recon
+    )
+
+
+def test_recon_complete_requires_the_record_to_match_the_config(tmp_path):
+    recon = _recon(tmp_path / "sub-04")
+    yado = "/projects/p/derivatives/yado"
+    _record(recon, seg_prior="fastsurfer", t1w_dir=yado)
+    asked = {
+        "paths": {"derivatives_dir": "/gpfs/projects/p/derivatives"},
+        "freesurfer": {"version": "8.2.0", "seg_prior": "fastsurfer", "t1w_dir": "yado"},
+    }
+    # The record holds the container spelling; the config's /gpfs one matches it.
+    assert recon_complete(asked, recon)
+    assert not recon_complete(_cfg(version="8.2.0"), recon)  # default asks SynthSeg + raw
+    raw_t1 = {**asked, "freesurfer": {**asked["freesurfer"], "t1w_dir": ""}}
+    assert not recon_complete(raw_t1, recon)
+    assert "t1w_dir" in recon_inputs_mismatch(raw_t1, recon)
