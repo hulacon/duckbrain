@@ -26,6 +26,11 @@ actual checkout (e.g. `v0.1.0-3-gabc1234`), not the release number below — see
   have exactly one counterpart there, matched on its name with any `desc-`
   entity removed, and a missing one is refused rather than skipped.
   Defaults are unchanged (`synthseg`, raw T1ws).
+- **fMRIPrep's `--bold-coreg-level subject` is refused for a per-session
+  launch.** It builds one BOLD reference from every run the job sees, and a
+  duckbrain job sees one session, so each session would silently get a
+  one-session "subject" reference. `session` and `run` pass; a sessionless
+  study's job sees every run and passes too.
 - **Every recon records how it was built** (`scripts/duckbrain-recon.txt`:
   segmentation prior, T1w source, inputs, job). The stage's status, its
   import, and fMRIPrep's `--fs-no-resume` gate now require the record to

@@ -137,3 +137,24 @@ def test_the_mriqc_builder_bounds_threads_as_the_template_does(tmp_path):
 
     qc = build_mriqc_command(tmp_path, tmp_path / "q", tmp_path / "w", "m.sif", "001", nprocs=6)
     assert qc[qc.index("--omp-nthreads") + 1] == "6"
+
+
+# ---- fMRIPrep 26 --bold-coreg-level under per-session jobs -------------------
+
+
+@pytest.mark.parametrize("flags", ["--bold-coreg-level subject", "--bold-coreg-level=subject"])
+def test_a_subject_level_bold_reference_is_refused_for_a_session_job(flags):
+    """It would not crash: each session's job would quietly build a one-session
+    "subject" reference, so the refusal is the only place it is ever said."""
+    from duckbrain.core.fmriprep import session_tracking_conflict
+
+    assert "--bold-coreg-level session" in session_tracking_conflict(flags, "01")
+    # A sessionless study's one job sees every run: subject level means what it says.
+    assert session_tracking_conflict(flags, "") == ""
+
+
+@pytest.mark.parametrize("level", ["session", "run"])
+def test_session_and_run_bold_references_pass_for_a_session_job(level):
+    from duckbrain.core.fmriprep import session_tracking_conflict
+
+    assert session_tracking_conflict(f"--bold-coreg-level {level}", "01") == ""

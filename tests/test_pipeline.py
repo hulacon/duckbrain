@@ -2289,3 +2289,11 @@ def test_concurrent_submissions_of_one_unit_each_submit_their_own(tmp_path, monk
     assert "# A" in archived_script_path(scripts, "fmriprep_04", "1").read_text()
     assert "# B" in archived_script_path(scripts, "fmriprep_04", "2").read_text()
     assert not list(scripts.glob(".fmriprep_04.*.sbatch")), "a staged copy was left behind"
+
+
+def test_fmriprep_refuses_a_subject_level_bold_reference_per_session(monkeypatch, tmp_path):
+    """Wired at the launch, not only in the helper: the session reaches the check."""
+    cfg = _config(tmp_path)
+    cfg["fmriprep"] = {"extra_flags": "--bold-coreg-level subject"}
+    with pytest.raises(PipelineError, match="ses-01"):
+        _fmriprep_script(monkeypatch, tmp_path, cfg, session="01")

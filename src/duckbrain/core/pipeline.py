@@ -266,7 +266,7 @@ def _build_fmriprep(
                 f"[slurm.overrides.fmriprep] {slurm_key} instead."
             )
     extra_flags = _operator_flags(params, fp_cfg, "fmriprep")
-    conflict = session_tracking_conflict(extra_flags)
+    conflict = session_tracking_conflict(extra_flags, session)
     if conflict:
         raise PipelineError(conflict)
 

@@ -49,15 +49,37 @@ def tracks_sessions(version: str) -> bool:
     return not m or (int(m.group(1)), int(m.group(2))) >= _TRACKING_SINCE
 
 
-def session_tracking_conflict(extra_flags: str) -> str:
+def session_tracking_conflict(extra_flags: str, session: str = "") -> str:
     """Why the operator's *extra_flags* cannot run beside duckbrain's session handling.
 
     Returns the refusal text, or ``""`` when there is none. Session tracking,
     ``sessionwise`` anatomy and ``--session-label`` each hand fMRIPrep a session
     list of its own, which the per-session filter then contradicts — the run
     would die at workflow build, after its queue wait.
+
+    ``--bold-coreg-level subject`` (fMRIPrep 26) is refused for a session-scoped
+    launch (*session* given) for the opposite reason: it would *not* die. It
+    builds one BOLD reference from every run the job sees and registers that to
+    the anatomy once; a job here sees one session, so each session's job would
+    build a "subject" reference from its own runs alone, which is
+    ``--bold-coreg-level session`` under a name that says otherwise. ``session``
+    and ``run`` mean what they say under a per-session job and pass.
     """
     tokens = shlex.split(extra_flags or "")
+    coreg_subject = any(
+        t == "--bold-coreg-level=subject"
+        or (t == "--bold-coreg-level" and tokens[i + 1 : i + 2] == ["subject"])
+        for i, t in enumerate(tokens)
+    )
+    if coreg_subject and session:
+        return (
+            "Refusing to launch fMRIPrep: extra_flags sets --bold-coreg-level subject, "
+            "which builds one BOLD reference from all of a subject's runs. duckbrain "
+            f"runs one session per job (this one: ses-{session}), so each job would "
+            "build its 'subject' reference from that session's runs alone. Use "
+            "--bold-coreg-level session, or run the subject's sessions together in "
+            "one fMRIPrep job outside duckbrain."
+        )
     sessionwise = any(
         t == "--subject-anatomical-reference=sessionwise"
         or (t == "--subject-anatomical-reference" and tokens[i + 1 : i + 2] == ["sessionwise"])
