@@ -31,6 +31,9 @@ actual checkout (e.g. `v0.1.0-3-gabc1234`), not the release number below — see
   - The 26.x job points `TEMPLATEFLOW_HOME` at the templates inside the image.
     The image leaves it unset, so under Apptainer each job would otherwise
     download them into `~/.cache/templateflow`.
+  - 26.1.1 needs far more memory for long BOLD runs, and the default 32 GB is
+    too little above roughly 250 volumes of a 124 x 124 x 69 grid. Raise
+    `[slurm.overrides.mriqc] memory` first; `config/base.toml` has the rule.
 - **The FreeSurfer recon stage can build on FastSurfer's segmentation, and
   read its T1ws from a derivative tree.** `[freesurfer] seg_prior =
   "fastsurfer"` (with `fastsurfer_version` pinned, image at
