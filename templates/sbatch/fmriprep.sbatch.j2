@@ -75,7 +75,16 @@ touch "$ATTEMPT_STAMP"
 # write its outputs.
 mkdir -p {{ output_dir | sh }}
 
-singularity run {{ container_flags }} \
+{% if gnc_map is defined and gnc_map %}# The gradient correction mounts patched copies of five files over the image's.
+# They were made from one build of it, so check this image holds that build: over
+# any other they would swap in older modules without an error.
+singularity exec {{ container_flags }} -B {{ (gnc_checksums ~ ":" ~ gnc_checksums ~ ":ro") | sh }} \
+  {{ container_path | sh }} sha256sum --check --quiet {{ gnc_checksums | sh }} || {
+  echo "ERROR: this fMRIPrep image is not the build the gradient-correction patch was made for" >&2
+  exit 1
+}
+
+{% endif %}singularity run {{ container_flags }} \
   -B {{ (bids_dir ~ ":" ~ bids_dir ~ ":ro") | sh }} \
   -B {{ (output_dir ~ ":" ~ output_dir) | sh }} \
   -B "$WORK_DIR:$WORK_DIR" \
@@ -84,6 +93,8 @@ singularity run {{ container_flags }} \
 {% endif %}{# The filter file lives in the project's log dir, which no bind above
    covers (and under use_nordic, bids_dir is the nordic input tree, not the
    project), so it is bound by itself, read-only, at its own path. #}{% if filter_file %}  -B {{ (filter_file ~ ":" ~ filter_file ~ ":ro") | sh }} \
+{% endif %}{% if gnc_map is defined and gnc_map %}{% for bind in gnc_binds %}  -B {{ bind | sh }} \
+{% endfor %}  --env {{ ("FMRIPREP_GNC_MAP=" ~ gnc_map) | sh }} \
 {% endif %}  {{ container_path | sh }} \
   {{ bids_dir | sh }} {{ output_dir | sh }} participant \
   --participant-label {{ subject | sh }} \

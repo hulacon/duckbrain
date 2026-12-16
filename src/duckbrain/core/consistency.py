@@ -274,7 +274,9 @@ def _links_to_nordic(raw_link: str) -> bool:
       (``nordic.nordic_bids_input_dir``);
     - a tree one level inside ``derivatives/nordic/``, such as mmmdata's
       ``derivatives/nordic/bids_input``;
-    - ``derivatives/nordic`` itself.
+    - ``derivatives/nordic`` itself;
+    - the gradient-corrected tree made from NORDIC output
+      (``gnc.gnc_bids_input_dir``), whose BOLD is denoised too.
 
     The old test, ``"/nordic/" in r``, matched any ancestor. A project under
     ``/projects/<lab>/nordic/<study>`` then read its raw fMRIPrep tree as
@@ -286,7 +288,35 @@ def _links_to_nordic(raw_link: str) -> bool:
         parts[-2:] == ("nordic", "bids_format")
         or parts[-2:] == ("derivatives", "nordic")
         or parts[-3:-1] == ("derivatives", "nordic")
+        or parts[-2:] == ("gnc-nordic", "bids_format")
     )
+
+
+def _links_to_gnc(raw_link: str) -> bool:
+    """True when a ``DatasetLinks.raw`` value points at a gradient-corrected tree."""
+    parts = PurePosixPath(raw_link.strip().rstrip("/")).parts
+    return parts[-1:] == ("bids_format",) and parts[-2:-1] in (("gnc-raw",), ("gnc-nordic",))
+
+
+def input_arm(*, nordic: bool, gnc: bool) -> str:
+    """Name of an fMRIPrep input: ``raw`` or ``nordic``, with ``+gnc`` when corrected.
+
+    One spelling for what config asks for, what a tree records and what the
+    submission log says, so the three can be compared as strings.
+    """
+    return ("nordic" if nordic else "raw") + ("+gnc" if gnc else "")
+
+
+def recorded_arm(raw_link: str) -> str:
+    """The :func:`input_arm` a tree's recorded input names."""
+    return input_arm(nordic=_links_to_nordic(raw_link), gnc=_links_to_gnc(raw_link))
+
+
+def configured_arm(config: Config) -> str:
+    """The :func:`input_arm` the next fMRIPrep launch of this project would read."""
+    from .gnc import use_gnc
+
+    return input_arm(nordic=_use_nordic(config), gnc=use_gnc(config))
 
 
 def _use_nordic(config: Config) -> bool:
@@ -337,6 +367,22 @@ def _check_config_vs_provenance(config: Config) -> list[ConsistencyIssue]:
                     "Project config has use_nordic off, but the fMRIPrep derivative "
                     f"was generated from a NORDIC tree (DatasetLinks.raw = {prov.raw_link}). "
                     "Turn use_nordic on, or re-run fMRIPrep on raw data."
+                ),
+            )
+        ]
+    wanted, recorded = configured_arm(config), recorded_arm(prov.raw_link)
+    if wanted != recorded:
+        want_gnc = wanted.endswith("+gnc")
+        return [
+            ConsistencyIssue(
+                "config-vs-provenance",
+                stage="fmriprep",
+                message=(
+                    f"Project config has [gnc] use_gnc {'on' if want_gnc else 'off'}, "
+                    "but the fMRIPrep derivative was generated "
+                    f"{'without' if want_gnc else 'with'} the gradient correction "
+                    f"(DatasetLinks.raw = {prov.raw_link}). Set use_gnc to match the tree, or "
+                    "re-run fMRIPrep."
                 ),
             )
         ]

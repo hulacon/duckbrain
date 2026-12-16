@@ -160,6 +160,25 @@ excluded_nodes = ""
 # pure producer regardless; this only redirects fMRIPrep's input.
 use_nordic = false
 
+[gnc]
+# Gradient-nonlinearity correction, for EPIs the scanner saved uncorrected
+# (NonlinearGradientCorrection: false in their sidecars). When on, the `gnc`
+# stage unwarps every BOLD, SBRef and fieldmap of a session, and a patched
+# fMRIPrep folds the warp into its one resampling instead of interpolating
+# twice. fMRIPrep then depends on `gnc`. Needs an fMRIPrep version duckbrain has
+# a patch for (patches/fmriprep/). core/gnc.py has the account.
+use_gnc = false
+# The scanner's gradient coefficient file (Siemens: coeff.grad). The vendor's
+# property: keep it group-readable only, and out of repositories and shares.
+coefficients = ""
+# Where the unwarped images go. About the size of the raw BOLD as 32-bit floats;
+# rebuildable, so scratch; read from other nodes, so not node-local.
+unwarped_dir = ""
+# gradient_unwarp.py, in an environment built from gradunwarp's master branch.
+# The PyPI release has its grid off by one and the job refuses it.
+gradunwarp = ""
+fsl_module = "fsl"
+
 [qsiprep]
 # The diffusion branch (docs/pipeline-extras.md §1). Orthogonal to the BOLD
 # pipeline: it reads raw dwi/ and shares nothing with fMRIPrep — not even the
@@ -292,6 +311,13 @@ memory = "32G"
 # that OOM-killed 9 of a beta user's 14 runs at this default. Re-measure the
 # image's OMP_NUM_THREADS before assuming any of this on a newer one.
 cpus = "4"
+
+[slurm.overrides.gnc]
+# One array task per BOLD run, single-threaded. Measured on 120x120x84 runs:
+# 12 min and under 4 GB for 542 volumes.
+time = "02:00:00"
+memory = "16G"
+cpus = "1"
 
 [slurm.overrides.nordic]
 time = "02:00:00"

@@ -101,6 +101,13 @@ with tab_fmriprep:
             "requires the NORDIC stage to be complete for each subject first."
         )
 
+    if config.get("gnc", {}).get("use_gnc", False):
+        st.info(
+            ":material/grid_on: **use_gnc** is on for this project — fMRIPrep runs on "
+            "gradient-corrected images and requires the Gradient correction stage "
+            "to be complete for each session first. Launch it from Project Status."
+        )
+
     col1, col2 = st.columns(2)
     with col1:
         fp_subjects = st.multiselect("Subjects", subjects, key="fp_subjects")

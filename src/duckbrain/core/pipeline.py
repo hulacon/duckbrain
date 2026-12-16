@@ -291,7 +291,14 @@ def _build_fmriprep(
     # self-contained bids_format tree (denoised BOLDs + anat/fmap/sidecars + root
     # files) and read that instead.
     fmriprep_input = paths["bids_dir"]
-    if _use_nordic(config):
+    gnc_args: dict[str, Any] = {}
+    if _use_gnc(config):
+        # The gradient-corrected tree replaces NORDIC's: it is made from the
+        # denoised runs when use_nordic is on, and refuses unless every raw run
+        # has been through both.
+        gnc_args = _gnc_fmriprep_args(config, subject, session)
+        fmriprep_input = gnc_args.pop("bids_dir")
+    elif _use_nordic(config):
         from .nordic import build_nordic_bids_input, get_bold_runs, nordic_bids_input_dir
 
         nordic_root = f"{derivatives_dir}/nordic"
@@ -427,12 +434,111 @@ def _build_fmriprep(
         ),
         fs_no_resume=fs_no_resume,
         mem_gb=mem_gb,
+        **gnc_args,
     )
     # Both GUI knobs land on the allocation, and the template reads its `--nprocs`
     # and `--mem-mb` from there — so a raised knob moves the #SBATCH directive and
     # the tool flag together, which is the whole point of routing them through here.
     ctx["slurm"] = {**ctx["slurm"], "cpus": str(cpus), "memory": f"{alloc_gb}G"}
     return "fmriprep", ctx
+
+
+def _gnc_fmriprep_args(config: Config, subject: str, session: str) -> dict[str, Any]:
+    """fMRIPrep's input and extra mounts when the gradient correction is on."""
+    from .gnc import GncError, build_fmriprep_input, gnc_dir, patch_binds, patch_checksums
+
+    paths = config["paths"]
+    try:
+        # The version check first: it is a config error, and staging the tree
+        # for a launch that cannot happen would bury it.
+        binds = patch_binds(config)
+        checksums = patch_checksums(config)
+        tree, gnc_map = build_fmriprep_input(config, subject, session)
+    except GncError as exc:
+        raise PipelineError(str(exc)) from exc
+    # What the map names: the warps, and the series from before unwarping.
+    source_root = (
+        f"{paths['derivatives_dir']}/nordic" if _use_nordic(config) else str(paths["bids_dir"])
+    )
+    return {
+        "bids_dir": str(tree),
+        "gnc_map": str(gnc_map),
+        "gnc_binds": [*binds, *(f"{d}:{d}:ro" for d in (gnc_dir(config), source_root))],
+        "gnc_checksums": str(checksums),
+    }
+
+
+def _build_gnc(
+    config: Config, subject: str, session: str, log_dir: str, params: JobParams
+) -> tuple[str, TemplateContext]:
+    """The gradient-nonlinearity correction. ``core/gnc.py`` is the design record."""
+    from .gnc import (
+        CURRENT,
+        GncError,
+        check_images,
+        coefficient_file,
+        file_sha256,
+        gnc_images,
+        gradunwarp_path,
+        image_state,
+        plan_tasks,
+        write_plan,
+    )
+
+    unit = f"sub-{subject}{('/ses-' + session) if session else ''}"
+    repo = Path(__file__).resolve().parents[3]
+    try:
+        coefficients = coefficient_file(config)
+        gradunwarp = gradunwarp_path(config)
+        images = gnc_images(config, subject, session)
+        if not any(i.warp_prefix for i in images):
+            raise PipelineError(f"No BOLD runs found for {unit}.")
+        check_images(images)
+        sha = file_sha256(coefficients)
+        tasks = plan_tasks([i for i in images if image_state(i, sha) != CURRENT])
+    except GncError as exc:
+        raise PipelineError(str(exc)) from exc
+    if not tasks:
+        raise PipelineError(
+            f"Every image of {unit} is already corrected with these coefficients — nothing to do."
+        )
+    plan_file = write_plan(
+        Path(log_dir) / f"gnc_plan_{tag_for(subject, session)}.json",
+        tasks,
+        coefficients=str(coefficients),
+        gradunwarp=str(gradunwarp),
+        unwarp_script=str(repo / "scripts" / "gnc" / "unwarp_series.sh"),
+    )
+    ctx = build_context(
+        config,
+        "gnc",
+        subject=subject,
+        session=session,
+        tasks=[[i.key for i in t] for t in tasks],
+        plan_file=str(plan_file),
+        fsl_module=str(config.get("gnc", {}).get("fsl_module") or "fsl"),
+        src_dir=str(repo / "src"),
+        python_cmd=sys.executable,
+    )
+    return "gnc", ctx
+
+
+def _stamp_gnc_provenance(config: Config, subject: str, session: str) -> None:
+    """Write ``derivatives/gnc``'s dataset description. Guarded, as NORDIC's is."""
+    try:
+        from .bids_metadata import write_derivative_description
+        from .gnc import gnc_dir
+
+        prov = run_provenance(config, "gnc")
+        write_derivative_description(
+            gnc_dir(config),
+            "gnc",
+            tool=prov["tool"],
+            tool_version=prov["code_source"] or prov["tool_version"],
+            source_dataset=config["paths"]["bids_dir"],
+        )
+    except Exception:
+        pass
 
 
 def _build_nordic(
@@ -604,8 +710,7 @@ def _build_freesurfer(
     prior = seg_prior(config)
     if prior not in SEG_PRIORS:
         raise PipelineError(
-            f"[freesurfer] seg_prior is {prior!r}; it must be one of "
-            f"{', '.join(SEG_PRIORS)}."
+            f"[freesurfer] seg_prior is {prior!r}; it must be one of {', '.join(SEG_PRIORS)}."
         )
     fastsurfer_sif = None
     if prior == "fastsurfer":
@@ -888,6 +993,9 @@ STAGE_SPECS: dict[str, StageSpec] = {
     "nordic": StageSpec(
         "nordic", "nordic", "converted", build=_build_nordic, after_submit=_stamp_nordic_provenance
     ),
+    "gnc": StageSpec(
+        "gnc", "gnc", "converted", build=_build_gnc, after_submit=_stamp_gnc_provenance
+    ),
     "freesurfer": StageSpec(
         "freesurfer", "freesurfer", "converted", build=_build_freesurfer, unit="subject"
     ),
@@ -902,6 +1010,16 @@ SLURM_STAGES = tuple(s for s, spec in STAGE_SPECS.items() if spec.is_slurm)
 def _use_nordic(config: Config) -> bool:
     """Whether this project routes fMRIPrep through NORDIC (TODO #5b Case 1)."""
     return bool(config.get("nordic", {}).get("use_nordic", False))
+
+
+def _use_gnc(config: Config) -> bool:
+    """Whether fMRIPrep reads gradient-corrected images and folds the warp in."""
+    from .gnc import GncError, use_gnc
+
+    try:
+        return use_gnc(config)
+    except GncError as exc:
+        raise PipelineError(str(exc)) from exc
 
 
 def _use_external_fs(config: Config) -> bool:
@@ -920,6 +1038,8 @@ def effective_dependencies(config: Config, stage: str) -> tuple[str, ...]:
     ``use_nordic`` on — the denoised tree must exist first — and the external
     FreeSurfer recon joins as a second producer when ``use_external`` is on.
     NORDIC and the recon stage stay pure ``converted`` producers regardless.
+    The gradient correction (``use_gnc``) slots between the two: it reads what
+    fMRIPrep would have read, and fMRIPrep then waits for it instead.
 
     A tuple, not a string, since the fMRIPrep case above forced the question
     (TODO ``#5b``): two config-conditional dependencies on one stage is the
@@ -946,8 +1066,11 @@ def effective_dependencies(config: Config, stage: str) -> tuple[str, ...]:
     spec = STAGE_SPECS.get(stage)
     if spec is None:
         return ()
+    source = "nordic" if _use_nordic(config) else "converted"
+    if stage == "gnc":
+        return (source,)
     if stage == "fmriprep":
-        deps = ["nordic" if _use_nordic(config) else "converted"]
+        deps = ["gnc" if _use_gnc(config) else source]
         if _use_external_fs(config):
             deps.append("freesurfer")
         return tuple(deps)
@@ -1181,6 +1304,7 @@ _STAGE_TOOL = {
     "fmriprep": ("fmriprep", "fmriprep_version"),
     "mriqc": ("mriqc", "mriqc_version"),
     "nordic": ("nordic", None),
+    "gnc": ("gradunwarp", None),
     "freesurfer": ("freesurfer", None),
     "qsiprep": ("qsiprep", "qsiprep_version"),
 }
@@ -1290,7 +1414,19 @@ def run_provenance(config: Config, stage: str) -> dict[str, str]:
             tool_version = tool_version or ""
             runtime = ""
 
+    if stage == "gnc":
+        try:
+            from .gnc import gradunwarp_path, gradunwarp_version
+
+            code_source = gradunwarp_version(gradunwarp_path(config))
+        except Exception:
+            code_source = ""
+
     if stage == "fmriprep":
+        from .consistency import configured_arm
+
+        input_variant = configured_arm(config)
+    elif stage == "gnc":
         input_variant = "nordic" if _use_nordic(config) else "raw"
     elif stage in ("mriqc", "nordic", "freesurfer", "qsiprep"):
         input_variant = "raw"
@@ -1773,7 +1909,7 @@ def survey_live(
 
 
 #: Dependencies whose n/a grade is per unit and means "nothing to produce".
-_NA_SATISFIES = frozenset({"nordic"})
+_NA_SATISFIES = frozenset({"nordic", "gnc"})
 
 
 def stage_runnable(row: pd.Series, stage: str, config: Config | None = None) -> bool:

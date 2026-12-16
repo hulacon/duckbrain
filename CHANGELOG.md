@@ -12,6 +12,21 @@ actual checkout (e.g. `v0.1.0-3-gabc1234`), not the release number below — see
 
 ### Added
 
+- **Gradient-nonlinearity correction, folded into fMRIPrep's one resampling.**
+  For scanners that save EPIs uncorrected (`NonlinearGradientCorrection: false`),
+  `[gnc] use_gnc = true` adds a Gradient correction stage between conversion (or
+  NORDIC) and fMRIPrep. It unwarps every BOLD, SBRef and fieldmap of a session
+  with gradunwarp and FSL, one array task per run, into `[gnc] unwarped_dir`, and
+  keeps the warps in `derivatives/gnc`. fMRIPrep estimates everything on the
+  unwarped images, and a patch mounted over five of its files
+  (`patches/fmriprep/`, 26.0.0 only) resamples the original series with the
+  warp included, as the HCP pipelines do, instead of interpolating twice.
+  Refused: an image whose sidecar does not say `false`; multi-echo, phase and
+  non-EPI-fieldmap data; another fMRIPrep version, or an image of 26.0.0 whose
+  files are not the ones the patch was made from; and an fMRIPrep launch while
+  any image is uncorrected, or corrected from an older source or other
+  coefficients. A tree built without the correction is not overwritten by a run
+  with it. The coefficient file is the vendor's and is only ever read in place.
 - **The FreeSurfer recon stage can build on FastSurfer's segmentation, and
   read its T1ws from a derivative tree.** `[freesurfer] seg_prior =
   "fastsurfer"` (with `fastsurfer_version` pinned, image at

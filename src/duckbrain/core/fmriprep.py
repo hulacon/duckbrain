@@ -224,29 +224,39 @@ def output_arm_conflict(config: Config) -> str:
     deliberately not consulted: it records *submissions*, cancelled and failed
     ones included, so it can claim an input the tree never received.
     """
+    from .consistency import configured_arm
     from .qc_report import fmriprep_input_variant, resolve_fmriprep_dir
 
     on_disk = fmriprep_input_variant(config)
     if on_disk == "unknown":
         return ""
-    want_nordic = bool(config.get("nordic", {}).get("use_nordic", False))
-    wanted = "nordic" if want_nordic else "raw"
+    wanted = configured_arm(config)
     if on_disk == wanted:
         return ""
     tree = resolve_fmriprep_dir(config)
     described = {
         "raw": "raw BIDS data",
         "nordic": "the NORDIC-denoised tree",
+        "raw+gnc": "the gradient-corrected tree made from raw data",
+        "nordic+gnc": "the gradient-corrected tree made from NORDIC output",
     }
+    # Name the setting that disagrees; both, when both do.
+    settings = []
+    if on_disk.startswith("nordic") != wanted.startswith("nordic"):
+        settings.append(("use_nordic", wanted.startswith("nordic")))
+    if on_disk.endswith("+gnc") != wanted.endswith("+gnc"):
+        settings.append(("[gnc] use_gnc", wanted.endswith("+gnc")))
+    state = " and ".join(f"{name} is {'on' if on else 'off'}" for name, on in settings)
+    names = " and ".join(name for name, _ in settings)
     return (
         f"Refusing to launch fMRIPrep: {tree} was built from {described[on_disk]}, "
-        f"but use_nordic is {'on' if want_nordic else 'off'}, so this run would feed "
+        f"but {state}, so this run would feed "
         f"it {described[wanted]}. fMRIPrep writes to that one directory whichever "
         "input it reads, overwriting the subject's outputs and the tree's own "
-        "provenance record — the two arms cannot share it. Either set use_nordic "
+        f"provenance record — the two arms cannot share it. Either set {names} "
         "to match the tree in Project Setup, or move the existing tree aside first "
-        f"(e.g. rename it to {tree.name}_{on_disk}; the Status board reports every "
-        "fmriprep_* tree beside the canonical one) and launch into an empty "
+        f"(e.g. rename it to {tree.name}_{on_disk.replace('+', '_')}; the Status board "
+        "reports every fmriprep_* tree beside the canonical one) and launch into an empty "
         f"{tree.name}."
     )
 

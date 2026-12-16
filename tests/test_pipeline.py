@@ -69,6 +69,7 @@ def test_slurm_stages_all_have_builders():
         "converted",
         "fmriprep",
         "nordic",
+        "gnc",
         "freesurfer",
         "mriqc",
         "qsiprep",
@@ -1942,7 +1943,10 @@ def test_freesurfer_default_build_is_synthseg_from_raw(monkeypatch, tmp_path):
     [
         (dict(seg_prior="fastsurfr"), "must be one of synthseg, fastsurfer"),
         (dict(seg_prior="fastsurfer"), "fastsurfer_version is not set"),
-        (dict(seg_prior="fastsurfer", fastsurfer_version="9.9.9"), "FastSurfer 9.9.9 image not found"),
+        (
+            dict(seg_prior="fastsurfer", fastsurfer_version="9.9.9"),
+            "FastSurfer 9.9.9 image not found",
+        ),
         (dict(t1w_dir="yado"), "does not exist"),
     ],
 )

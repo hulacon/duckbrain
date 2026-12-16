@@ -107,8 +107,9 @@ def resolve_fmriprep_dir(config: Config) -> Path:
 def fmriprep_input_variant(config: Config) -> str:
     """What the fMRIPrep derivative was actually built from.
 
-    Returns ``"nordic"``, ``"raw"``, or ``"unknown"`` when there is no
-    derivative or it carries no provenance link.
+    Returns ``"nordic"`` or ``"raw"``, with ``+gnc`` appended when the gradient
+    correction was folded in (``consistency.input_arm``), or ``"unknown"`` when
+    there is no derivative or it carries no provenance link.
 
     The reviewer needs this stated. Mean FD off NORDIC-denoised data and mean FD
     off raw data are different numbers describing different images, and with one
@@ -117,12 +118,12 @@ def fmriprep_input_variant(config: Config) -> str:
     rather than the artifact — and those disagreeing is a real, already-detected
     condition (``core.consistency``'s ``config-vs-provenance`` check).
     """
-    from .consistency import _links_to_nordic, read_derivative_provenance
+    from .consistency import read_derivative_provenance, recorded_arm
 
     prov = read_derivative_provenance(config, "fmriprep")
     if not prov.exists or not prov.raw_link:
         return "unknown"
-    return "nordic" if _links_to_nordic(prov.raw_link) else "raw"
+    return recorded_arm(prov.raw_link)
 
 
 #: The run table is a join of two tools' output that reads as one table. These
@@ -610,10 +611,12 @@ def _provenance_note(
         label = {
             "nordic": "NORDIC-denoised data",
             "raw": "raw (non-NORDIC) data",
+            "nordic+gnc": "NORDIC-denoised data corrected for gradient nonlinearity",
+            "raw+gnc": "raw (non-NORDIC) data corrected for gradient nonlinearity",
             "unknown": "data of an unrecorded variant",
         }[variant]
         bits.append(f"Motion columns come from fMRIPrep confounds computed on {label}.")
-        if variant == "nordic":
+        if variant.startswith("nordic"):
             bits.append(
                 "MRIQC IQMs come from the <strong>raw</strong> BIDS data, so they "
                 "and the motion columns describe different images. MRIQC grades "
