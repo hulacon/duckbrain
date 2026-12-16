@@ -13,6 +13,7 @@ import pandas as pd
 
 from duckbrain.core import qc_domains
 from duckbrain.core.fileio import atomic_write_text, locked
+from duckbrain.core.mriqc import iqm_file, iqm_globs, read_iqms
 
 if TYPE_CHECKING:
     from ..config import Config
@@ -99,10 +100,18 @@ def load_mriqc_metrics(mriqc_dir: str | Path, modality: str = "bold") -> pd.Data
     Returns
     -------
     pd.DataFrame
-        One row per run/image with all IQMs.
+        One row per run/image with all IQMs, plus ``_mriqc_version``, the
+        version MRIQC recorded. Both output formats are read (``core.mriqc``),
+        never in one table: where a tree holds both, only the 26.x files are
+        returned, because the two versions' values are not comparable and an
+        outlier fence drawn across them would flag the version. The files left
+        out are counted in ``attrs["other_version"]``, and any that could not be
+        read are named in ``attrs["unreadable"]`` (``"<name>: <error>"`` each).
+        Both also raise a ``RuntimeWarning``.
     """
     mriqc_dir = Path(mriqc_dir)
-    rows = []
+    rows: dict[str, list[dict[str, Any]]] = {}
+    unreadable: list[str] = []
 
     # Recursive, because MRIQC's depth follows the dataset, not a fixed shape:
     # sub-XX/ses-YY/<datatype>/ when the study has sessions, sub-XX/<datatype>/
@@ -113,31 +122,47 @@ def load_mriqc_metrics(mriqc_dir: str | Path, modality: str = "bold") -> pd.Data
     # divatten_beta, which is sessionless.
     #
     # The suffix does the filtering: `*_bold.json` cannot match MRIQC's
-    # companion `*_timeseries.json`, so only IQM files are read.
+    # companion `*_timeseries.json`, nor the `*_bold+iqms.json` sidecar, so only
+    # IQM files are read.
     seen_files = set()
-    for json_path in sorted(mriqc_dir.rglob(f"*_{modality}.json")):
-        if json_path.name in seen_files:
+    for path in sorted(p for pattern in iqm_globs(modality) for p in mriqc_dir.rglob(pattern)):
+        iqms = iqm_file(path.name)
+        if iqms is None or path.name in seen_files:
             continue
-        try:
-            with open(json_path) as f:
-                data = json.load(f)
-        except (OSError, json.JSONDecodeError):
-            continue
-        if not isinstance(data, dict):  # valid JSON, but not an IQM record
-            continue
+        stem, fmt = iqms
         # Extract subject/session/task/run from filename
-        parts = parse_entities(json_path.stem)
+        parts = parse_entities(stem)
         if "sub" not in parts:
             continue
-        seen_files.add(json_path.name)
+        try:
+            data = read_iqms(path)
+        except (OSError, ValueError) as exc:
+            unreadable.append(f"{path.name}: {exc}")
+            continue
+        seen_files.add(path.name)
         data.update(parts)
-        data["_source_file"] = json_path.name
-        rows.append(data)
+        data["_source_file"] = path.name
+        rows.setdefault(fmt, []).append(data)
 
-    if not rows:
-        return pd.DataFrame()
-
-    return pd.DataFrame(rows)
+    kept = rows.get("parquet") or rows.get("json") or []
+    other_version = sum(len(r) for r in rows.values()) - len(kept)
+    if other_version:
+        warnings.warn(
+            f"{mriqc_dir} mixes two MRIQC versions: {other_version} {modality} file(s) "
+            "written before 26.0 are left out, because their values are not comparable.",
+            RuntimeWarning,
+            stacklevel=2,
+        )
+    if unreadable:
+        warnings.warn(
+            f"{len(unreadable)} MRIQC file(s) could not be read: {'; '.join(unreadable)}",
+            RuntimeWarning,
+            stacklevel=2,
+        )
+    df = pd.DataFrame(kept)
+    df.attrs["other_version"] = other_version
+    df.attrs["unreadable"] = unreadable
+    return df
 
 
 def parse_entities(stem: str) -> dict[str, str]:

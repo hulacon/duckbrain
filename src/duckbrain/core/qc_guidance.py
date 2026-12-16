@@ -1723,10 +1723,11 @@ _register(
         ),
         auto_flag=_DWI_IQR_FLAG,
         caveats=(
-            "MRIQC 24.x numbers these shells one off: its `snr_cc_shell1_*` is "
-            "the b0 again and the highest b-value shell is never reported. This "
-            "value skips the b0 copy, so on such output it is the second-highest "
-            "shell, not the highest."
+            "MRIQC before 26.1.1 numbers these shells one off: its "
+            "`snr_cc_shell1_*` is the b0 again and the highest b-value shell is "
+            "never reported. This value skips the b0 copy, so on such output it "
+            "is the second-highest shell. From 26.1.1 it is the highest, so the "
+            "same session scores lower: never compare the two versions."
         ),
         references=(_MRIQC_MEASURES, _MRIQC_PAPER),
     )

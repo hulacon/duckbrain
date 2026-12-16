@@ -45,6 +45,10 @@ dependencies = [
     # Writes config while keeping its comments (`config._dump_toml`): a project
     # config is shared and hand-annotated, and tomli-w re-serialised it bare.
     "tomlkit>=0.12",
+    # MRIQC 26 writes its metrics as parquet (core/mriqc.py). Streamlit already
+    # installs pyarrow, so no environment gains a package; like bidsschematools
+    # it is not mirrored into environment.yml. Same floor as the catalog extra.
+    "pyarrow>=25",
 ]
 
 [project.optional-dependencies]

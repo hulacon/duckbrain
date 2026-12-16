@@ -36,6 +36,7 @@ import pandas as pd
 import streamlit as st
 
 from duckbrain.core import qc, qc_domains, qc_dwi, qc_evidence, qc_guidance, qc_report
+from duckbrain.core.mriqc import iqm_globs
 from duckbrain.core.qc_domains import ReviewDomain
 from duckbrain.gui import report_route
 from duckbrain.gui.components import (
@@ -393,20 +394,37 @@ def _load_dwi_sessions(
     return qc_dwi.load_session_metrics(mriqc_dir, qsiprep_dir)
 
 
-def _fingerprint_of(root: Path, pattern: str) -> tuple[int, float]:
+def _fingerprint_of(root: Path, *patterns: str) -> tuple[int, float]:
     """(count, newest mtime) of matching files — enough to invalidate the cache.
 
-    *pattern* is the loader's own glob, so this is taken over exactly the files
+    *patterns* are the loader's own globs, so this is taken over exactly the files
     the cached call reads. The walk is affordable here in a way it is not for
     ``conversion_panels.probe_fingerprint``, which refuses one for a good reason
     that does not apply: ~3 ms warm over `divatten_beta_v2`'s 639-file MRIQC
     tree, against a load of 10 ms warm and 1.4 s cold.
     """
     try:
-        stats = [p.stat().st_mtime for p in root.rglob(pattern)]
+        stats = [p.stat().st_mtime for pattern in patterns for p in root.rglob(pattern)]
     except OSError:
         return (0, 0.0)
     return (len(stats), max(stats, default=0.0))
+
+
+def _say_what_was_left_out(metrics_df: pd.DataFrame, mriqc_dir: Path) -> None:
+    """Name the MRIQC files the loader skipped, so a short table is not a mystery."""
+    other = metrics_df.attrs.get("other_version", 0)
+    if other:
+        st.warning(
+            f"`{mriqc_dir}` mixes two MRIQC versions. {other} file(s) written before "
+            "26.0 are not shown: the two versions' values are not comparable. Re-run "
+            "MRIQC for those runs, or move the older output to its own directory."
+        )
+    unreadable = metrics_df.attrs.get("unreadable", [])
+    if unreadable:
+        st.warning(
+            f"{len(unreadable)} MRIQC file(s) could not be read, so their runs are "
+            "missing below: " + "; ".join(unreadable)
+        )
 
 
 def scope_bar(config: Config, *, with_run: bool = True) -> Scope | None:
@@ -444,14 +462,15 @@ def scope_bar(config: Config, *, with_run: bool = True) -> Scope | None:
             str(mriqc_dir),
             str(qsiprep_dir),
             (
-                _fingerprint_of(mriqc_dir, f"*_{modality}.json"),
+                _fingerprint_of(mriqc_dir, *iqm_globs(modality)),
                 _fingerprint_of(qsiprep_dir, qc_dwi.IMAGE_QC_GLOB),
             ),
         )
     else:
         metrics_df = _load_metrics(
-            str(mriqc_dir), modality, _fingerprint_of(mriqc_dir, f"*_{modality}.json")
+            str(mriqc_dir), modality, _fingerprint_of(mriqc_dir, *iqm_globs(modality))
         )
+    _say_what_was_left_out(metrics_df, mriqc_dir)
     iqm_cols = qc.iqm_columns(modality)
     iqr_multiplier = float(st.session_state.get("qc_iqr", settings["iqr_multiplier"]))
     runs: list[RunRow] = []

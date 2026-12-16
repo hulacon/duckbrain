@@ -234,7 +234,7 @@ def test_rec_label_reads_the_entity_not_a_lookalike():
 
 # ---- how the recon was built: seg_prior, t1w_dir, and the record --------------
 
-from duckbrain.core.freesurfer import (  # noqa: E402
+from duckbrain.core.freesurfer import (
     RECON_INPUTS_FILE,
     T1wSourceError,
     derived_t1ws,
@@ -269,7 +269,10 @@ def test_t1w_dir_relative_is_under_derivatives_absolute_is_kept():
 
 
 def test_fastsurfer_container_finds_the_spelling_on_disk(tmp_path):
-    cfg = {"paths": {"containers_dir": str(tmp_path)}, "freesurfer": {"fastsurfer_version": "2.6.0"}}
+    cfg = {
+        "paths": {"containers_dir": str(tmp_path)},
+        "freesurfer": {"fastsurfer_version": "2.6.0"},
+    }
     assert fastsurfer_container(cfg) == tmp_path / "fastsurfer-cpu-v2.6.0.sif"  # named when absent
     (tmp_path / "fastsurfer-v2.6.0.sif").write_bytes(b"x")
     assert fastsurfer_container(cfg) == tmp_path / "fastsurfer-v2.6.0.sif"

@@ -20,13 +20,18 @@ Per-shell measures are reduced the same way before the runs are: MRIQC writes
 registry of fixed measure names can only carry them as "worst shell". The
 per-shell values are in :func:`mriqc_runs` too.
 
-MRIQC 24.x numbers its corpus-callosum SNR one shell off. Its list of shell
-data starts with the b0 while its list of b-values does not, so
+MRIQC before 26.1.1 numbers its corpus-callosum SNR one shell off. Its list of
+shell data starts with the b0 while its list of b-values does not, so
 ``snr_cc_shell1_*`` is the b0 a second time (best equals worst),
 ``snr_cc_shell2_*`` is the lowest diffusion shell, and the highest shell is
-never reported. ``snr_dwi_min`` therefore reads shell 2 and up only: the b0
-is not a diffusion-weighted value, whatever its key says. The
-``efc_shellNN`` and ``fber_shellNN`` keys are numbered correctly (b0 first).
+never reported. ``snr_dwi_min`` therefore drops shell 1 from a run an affected
+version wrote: the b0 is not a diffusion-weighted value, whatever its key says.
+From 26.1.1 shell 1 is the lowest diffusion shell and the highest is the last,
+so every shell from 1 up is read. The same session's ``snr_dwi_min`` is
+therefore lower on 26.1.1 than on 24.x, which never saw the highest shell. The
+version is the one MRIQC recorded in each file (``core.mriqc.shell_one_is_b0``).
+The ``efc_shellNN`` and ``fber_shellNN`` keys are numbered correctly in every
+version (b0 first).
 
 Why the session key needs no new entity
 ---------------------------------------
@@ -43,8 +48,8 @@ What is deliberately *not* surfaced
 MRIQC's diffusion ``fd_*`` measures. MRIQC estimates diffusion motion by
 registering volumes across shells, where contrast differences between b-values
 read as displacement: on a real multi-shell dataset every run reported a mean
-FD of several millimetres and over 90% of volumes "high motion". Motion for
-diffusion comes from QSIPrep's eddy-based estimates instead.
+FD of several millimetres and over 90% of volumes "high motion". 26.x estimates
+it the same way. Motion for diffusion comes from QSIPrep's eddy-based estimates instead.
 
 MRIQC's ``ndc`` (neighbouring-DWI correlation). In MRIQC 24.x the function
 masks the 4D series first, which leaves a voxels-by-volumes array, and then
@@ -53,10 +58,11 @@ voxel's signal across the series. The value is therefore the correlation of a
 few voxels at the edge of the brain mask, and swings with small changes to that
 mask: on real data a correctly indexed NDC stayed within ±0.03 across three
 masks while MRIQC's moved by up to 0.27, and it flagged runs whose correctly
-computed NDC sat in the middle of the cohort. Upstream MRIQC has since fixed the
-indexing, but outputs from the affected releases carry the bad value with no
-marker, so it is not read at all. NDC for diffusion comes from QSIPrep's
-``raw_neighbor_corr`` and ``t1_neighbor_corr`` instead.
+computed NDC sat in the middle of the cohort. MRIQC 26.0 fixed the indexing, so
+a 26.x value is a real NDC. It is still not read here: QSIPrep's
+``raw_neighbor_corr`` and ``t1_neighbor_corr`` are the same measure taken on the
+session's merged series, the thing a session verdict is about, and a project
+whose MRIQC is 24.x would show a column that means something else.
 
 Why outliers are judged within a protocol
 -----------------------------------------
@@ -77,6 +83,7 @@ from pathlib import Path
 import pandas as pd
 
 from duckbrain.core import qc
+from duckbrain.core.mriqc import shell_one_is_b0
 
 #: The modality name used throughout the QC pages and decision keys.
 MODALITY = "dwi"
@@ -154,8 +161,8 @@ SESSION_MEASURES: tuple[SessionMeasure, ...] = (
     SessionMeasure("t1_dice_distance", QSIPREP_SOURCE, r"t1_dice_distance", "max"),
     # MRIQC: one row per dir- run, reduced to the worst run.
     SessionMeasure("snr_b0_min", MRIQC_SOURCE, r"snr_cc_shell0", "min"),
-    # shell1 is the b0 again in MRIQC 24.x (see the module docstring).
-    SessionMeasure("snr_dwi_min", MRIQC_SOURCE, r"snr_cc_shell(?:[2-9]|[1-9]\d+)_worst", "min"),
+    # Before 26.1.1 shell1 is the b0 again, and `_without_b0_copy` blanks it.
+    SessionMeasure("snr_dwi_min", MRIQC_SOURCE, r"snr_cc_shell[1-9]\d*_worst", "min"),
     SessionMeasure("efc_max", MRIQC_SOURCE, r"efc_shell\d+", "max"),
     SessionMeasure("fber_min", MRIQC_SOURCE, r"fber_shell\d+", "min"),
     SessionMeasure("fa_nans_max", MRIQC_SOURCE, r"fa_nans", "max"),
@@ -215,6 +222,17 @@ def qsiprep_outputs(qsiprep_dir: str | Path) -> pd.DataFrame:
     return pd.concat(frames, ignore_index=True)
 
 
+def _without_b0_copy(runs: pd.DataFrame) -> pd.DataFrame:
+    """*runs* with ``snr_cc_shell1_*`` blank where that key is the b0 again."""
+    cols = [c for c in runs.columns if c.startswith("snr_cc_shell1_")]
+    if not cols:
+        return runs
+    affected = runs["_mriqc_version"].map(shell_one_is_b0)
+    out = runs.copy()
+    out.loc[affected, cols] = float("nan")
+    return out
+
+
 def _reduce(frame: pd.DataFrame, measure: SessionMeasure) -> float | None:
     cols = measure.columns_in(list(frame.columns))
     if not cols:
@@ -239,8 +257,11 @@ def load_session_metrics(mriqc_dir: str | Path, qsiprep_dir: str | Path) -> pd.D
         key. ``pe_dirs`` is the session's ``dir-`` labels joined with ``+``
         (from MRIQC's runs; empty when only QSIPrep has run), and is what
         :func:`flag_outliers` stratifies on. Empty when neither tool has output.
+        ``attrs`` carries :func:`duckbrain.core.qc.load_mriqc_metrics`'s record
+        of the MRIQC files it left out.
     """
-    runs = mriqc_runs(mriqc_dir)
+    loaded = mriqc_runs(mriqc_dir)
+    runs = _without_b0_copy(loaded)
     outputs = qsiprep_outputs(qsiprep_dir)
 
     sessions: set[tuple[str, str]] = set()
@@ -269,12 +290,15 @@ def load_session_metrics(mriqc_dir: str | Path, qsiprep_dir: str | Path) -> pd.D
         rows.append(row)
 
     if not rows:
-        return pd.DataFrame()
+        empty = pd.DataFrame()
+        empty.attrs.update(loaded.attrs)
+        return empty
     df = pd.DataFrame(rows)
     if not df["ses"].astype(bool).any():
         # A sessionless project: drop the column so the run key has no empty
         # ``ses-`` part, exactly as a sessionless MRIQC row would.
         df = df.drop(columns="ses")
+    df.attrs.update(loaded.attrs)
     return df
 
 

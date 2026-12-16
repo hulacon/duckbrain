@@ -41,6 +41,7 @@ from typing import TYPE_CHECKING, NamedTuple
 import pandas as pd
 
 from .ingestion import sub_ses_relpath
+from .mriqc import configured_format, iqm_file
 
 if TYPE_CHECKING:
     from ..config import Config
@@ -706,12 +707,13 @@ def _fmriprep_status(
     return Status.MISSING
 
 
-#: Image suffixes MRIQC rates — it writes one IQM json per input image carrying
+#: Image suffixes MRIQC rates — it writes one IQM file per input image carrying
 #: one of these. Deliberately without ``dwi``: only MRIQC >= 23.1 rates
-#: diffusion, so expecting a dwi json would pin any dwi-holding project run with
+#: diffusion, so expecting a dwi file would pin any dwi-holding project run with
 #: an older container at PARTIAL for work its MRIQC never did. The cost is the
-#: usual bounded one (see `_fmriprep_func_keys`): a missing dwi json is never
-#: flagged, a present one is ignored rather than miscounted.
+#: usual bounded one (see `_fmriprep_func_keys`): a missing dwi file is never
+#: flagged, a present one is ignored rather than miscounted. ``FLAIR``, rated
+#: from 26.1, is left out for the same reason.
 _MRIQC_RATED_SUFFIXES = ("T1w", "T2w", "bold")
 
 
@@ -721,8 +723,8 @@ def _mriqc_key(name: str) -> str | None:
     The suffix is part of the identity here, unlike :func:`_entity_key` alone: a
     T1w and a T2w share every entity except the suffix (``sub-01_run-1_T1w`` /
     ``sub-01_run-1_T2w``), so an entity-only key would collapse them and one
-    modality's json could stand in for the other's. ``None`` filters out both
-    unrated images (MP2RAGE, sbref) and MRIQC's non-IQM jsons (``_timeseries``).
+    modality's IQMs could stand in for the other's. ``None`` filters out
+    unrated images (MP2RAGE, sbref).
     """
     suffix = name.split(".")[0].rsplit("_", 1)[-1]
     if suffix not in _MRIQC_RATED_SUFFIXES:
@@ -769,7 +771,7 @@ def _flat_listing(root: Path) -> _FlatListing:
     MRIQC's flat layout puts every unit's files side by side at the derivative
     root, so the only way to find one unit's is to match a filename prefix — and
     ``root.glob("sub-01_ses-02_*.json")`` is a full ``scandir`` of that root each
-    time it is asked. Once per unit and twice over (the json search and the
+    time it is asked. Once per unit and twice over (the IQM search and the
     subtree probe) that is O(N²) in units: ~400 scans of a directory holding
     thousands of files, per survey, at 100 subjects × 2 sessions (`#42.5`).
 
@@ -779,7 +781,7 @@ def _flat_listing(root: Path) -> _FlatListing:
 
     Cached on the directory's own mtime, which POSIX moves whenever an entry is
     created or removed. Deliberately **not** on the files' contents or sizes:
-    MRIQC creates a json and then fills it, so a listing that recorded "empty"
+    MRIQC creates a file and then fills it, so a listing that recorded "empty"
     would keep saying so after the write landed. What is cached is each entry's
     *name and type*; every caller still stats the file it is about to believe
     in. The type is safe to cache for the same reason the name is — an entry
@@ -815,18 +817,14 @@ def _flat_listing(root: Path) -> _FlatListing:
     return listing
 
 
-def _flat_matches(root: Path, prefix: str, suffix: str = "") -> list[Path]:
-    """Files at *root* named ``{prefix}_…{suffix}`` — the flat glob, listed once."""
+def _flat_matches(root: Path, prefix: str) -> list[Path]:
+    """Files at *root* named ``{prefix}_…`` — the flat glob, listed once."""
     names = _flat_listing(root).by_subject.get(prefix.split("_", 1)[0], ())
-    return [
-        root / name
-        for name in names
-        if name.startswith(f"{prefix}_") and (not suffix or name.endswith(suffix))
-    ]
+    return [root / name for name in names if name.startswith(f"{prefix}_")]
 
 
-def _mriqc_nested_jsons(root: Path, subject: str, session: str) -> list[Path]:
-    """This unit's IQM jsons in MRIQC's *nested* layout — nothing when *root* is flat.
+def _mriqc_nested_files(root: Path, subject: str, session: str) -> list[Path]:
+    """This unit's files in MRIQC's *nested* layout — nothing when *root* is flat.
 
     Globbed from the subject's own directory rather than from *root*, because a
     pattern starting ``sub-XX/`` makes Python 3.12's pathlib list *root* to
@@ -842,11 +840,11 @@ def _mriqc_nested_jsons(root: Path, subject: str, session: str) -> list[Path]:
     sub, *rest = sub_ses_relpath(subject, session).parts
     if sub not in _flat_listing(root).subdirs:
         return []
-    return list((root / sub).glob("/".join((*rest, "**", "*.json"))))
+    return list((root / sub).glob("/".join((*rest, "**", "*"))))
 
 
 def _mriqc_expected_found(config: Config, subject: str, session: str) -> tuple[set[str], set[str]]:
-    """Every image MRIQC owes this unit, and every IQM json it has written.
+    """Every image MRIQC owes this unit, and every image it has written IQMs for.
 
     The expectation is derived from the session's *own* BIDS images — its BOLDs
     plus whatever rated anat it actually holds — not from a fixed "anat + func"
@@ -861,7 +859,14 @@ def _mriqc_expected_found(config: Config, subject: str, session: str) -> tuple[s
 
     Both of MRIQC's layouts are read: nested (``sub-XX/ses-YY/…``) and flat
     filenames at the derivative root, the latter through the session-scoped
-    prefix so a sibling session's json can't satisfy — or partial-ify — this one.
+    prefix so a sibling session's file can't satisfy — or partial-ify — this one.
+
+    Only the format the configured ``mriqc_version`` writes counts (see
+    ``core.mriqc``). A 26.x run into a tree 24.x already filled leaves every old
+    json in place, so counting both would grade a run that wrote nothing
+    COMPLETE. The launch is refused and ``consistency`` names the tree, but
+    neither stops a run started outside duckbrain. A version that cannot be read
+    from the config leaves nothing to filter on, and both formats count.
 
     Shared by :func:`_mriqc_status` and :func:`run_progress` so the grade and
     the count beside it cannot disagree.
@@ -876,10 +881,14 @@ def _mriqc_expected_found(config: Config, subject: str, session: str) -> tuple[s
         for p in bids_root.glob(_fmt("{ss}/**/anat/*.nii*", subject, session)):
             if p.is_file() and p.stat().st_size > 0 and (key := _mriqc_key(p.name)):
                 expected.add(key)
-        nested = _mriqc_nested_jsons(root, subject, session)
-        flat = _flat_matches(root, _mriqc_flat_prefix(subject, session), ".json")
+        written = configured_format(config)
+        nested = _mriqc_nested_files(root, subject, session)
+        flat = _flat_matches(root, _mriqc_flat_prefix(subject, session))
         for p in (*nested, *flat):
-            if p.is_file() and p.stat().st_size > 0 and (key := _mriqc_key(p.name)):
+            iqms = iqm_file(p.name)
+            if iqms is None or (written is not None and iqms[1] != written):
+                continue
+            if p.is_file() and p.stat().st_size > 0 and (key := _mriqc_key(iqms[0])):
                 found.add(key)
     except (OSError, ValueError):
         pass
@@ -912,7 +921,7 @@ def _converted_without(
     return held
 
 
-#: Every suffix MRIQC 24 rates with its default ``--modalities``, which the job
+#: Every suffix MRIQC 24 and later rate with its default ``--modalities``, which the job
 #: does not narrow. DWI is rated by MRIQC but not graded here, so a DWI-only
 #: unit is owed a run and cannot be called n/a.
 _MRIQC_RUN_SUFFIXES = ("T1w", "T2w", "bold", "dwi")
@@ -925,7 +934,7 @@ def _mriqc_status(config: Config, subject: str, session: str) -> Status:
     root = Path(paths["derivatives_dir"]) / "mriqc"
     if not root.is_dir():
         return Status.MISSING
-    # MRIQC writes one IQM JSON per BIDS image. Grading complete on the anat json
+    # MRIQC writes one IQM file per BIDS image. Grading complete on the anat json
     # alone hid a real failure: the func synthstrip node OOM-killed after the anat
     # json had landed, so the whole func QC was missing yet the cell read green
     # (all 9 divatten_gui_beta subjects, 2026-07-10) — and counting only at the

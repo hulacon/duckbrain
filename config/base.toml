@@ -285,6 +285,13 @@ time = "06:00:00"
 # with room for the rest of the workflow. It does NOT hold two, which is what the
 # sbatch's --omp-nthreads exists to prevent — read that comment before raising
 # cpus, because on this stage cpus is a memory decision as much as a speed one.
+#
+# That is for 24.x. 26.1.1 needs more for long BOLD runs: its NiTransforms holds
+# every volume's sampling coordinates at once, about 113 bytes per voxel per
+# volume (31 GiB for 124 x 124 x 69 x 280, against 1.3 GiB on 24.0.2). Size this
+# from the project's longest run: x * y * z * volumes * 113 bytes, plus 8 GB or
+# more for the rest. An allocation too small breaks MRIQC's worker pool and the
+# job then hangs to its time limit instead of failing.
 memory = "32G"
 # --nprocs comes straight from this, and so does --omp-nthreads. MRIQC would
 # otherwise read OMP_NUM_THREADS, which the 24.0.2 image sets to 1, leaving every
