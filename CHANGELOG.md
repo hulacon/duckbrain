@@ -39,6 +39,28 @@ actual checkout (e.g. `v0.1.0-3-gabc1234`), not the release number below — see
   any image is uncorrected, or corrected from an older source or other
   coefficients. A tree built without the correction is not overwritten by a run
   with it. The coefficient file is the vendor's and is only ever read in place.
+- **MRIQC 26 output is read, beside 24.x's.** MRIQC 26 replaces each run's
+  `<stem>.json` with `<stem>+iqms.parquet`. The Status board and the QC pages
+  read both. To run it, set `mriqc_version = "26.1.1"` (the shipped default is
+  still 24.0.2) with the image at `<containers_dir>/mriqc-26.1.1.sif`.
+  The two versions' values are not comparable, so one tree holds one format:
+  - Launching is refused when `derivatives/mriqc` already holds the other
+    version's metrics. Move that tree aside first. The Status board's
+    consistency panel says so too.
+  - Only the format the configured version writes counts toward completion. A
+    26.x run that failed in a 24.x tree reads partial, not complete.
+  - The QC pages show only the 26.x files of a mixed tree, and say how many
+    they left out. A metrics file that cannot be read is now named instead of
+    skipped.
+  - Diffusion SNR follows each file's own version: up to 26.1.0 MRIQC's shell 1
+    is the b0 again and the highest shell is missing. The worst-shell value is
+    lower on 26.1.1 for that reason.
+  - The 26.x job points `TEMPLATEFLOW_HOME` at the templates inside the image.
+    The image leaves it unset, so under Apptainer each job would otherwise
+    download them into `~/.cache/templateflow`.
+  - 26.1.1 needs far more memory for long BOLD runs, and the default 32 GB is
+    too little above roughly 250 volumes of a 124 x 124 x 69 grid. Raise
+    `[slurm.overrides.mriqc] memory` first; `config/base.toml` has the rule.
 - **The FreeSurfer recon stage can build on FastSurfer's segmentation, and
   read its T1ws from a derivative tree.** `[freesurfer] seg_prior =
   "fastsurfer"` (with `fastsurfer_version` pinned, image at

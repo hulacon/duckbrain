@@ -18,6 +18,7 @@ import json
 import os
 from pathlib import Path
 
+import pandas as pd
 import pytest
 from streamlit.testing.v1 import AppTest
 
@@ -814,3 +815,41 @@ def test_sign_off_without_a_passwd_entry_records_the_uid(full, monkeypatch):
     assert not at.exception
     (written,) = _decisions_dir(full).glob("*_decision.json")
     assert json.loads(written.read_text())["decisions"][-1]["reviewer"] == f"uid-{os.getuid()}"
+
+
+# ---------------------------------------------------------------------------
+# MRIQC 26's parquet, alone and beside 24.x's json
+# ---------------------------------------------------------------------------
+
+
+def _write_mriqc_26(derivatives: Path):
+    """The same runs as ``_write_mriqc``, in the files MRIQC 26 writes."""
+    mriqc = derivatives / "mriqc"
+    mriqc.mkdir(parents=True, exist_ok=True)
+    iqms = json.loads((FIXTURES / "bold.json").read_text())
+    row = {k: v for k, v in iqms.items() if not isinstance(v, (dict, list))}
+    for sub in ("010", "011"):
+        stem = f"sub-{sub}_task-rest_run-1_bold"
+        pd.DataFrame([row]).to_parquet(mriqc / f"{stem}+iqms.parquet", index=False)
+        (mriqc / f"{stem}+iqms.json").write_text(json.dumps({"mriqc_version": "26.1.1"}))
+
+
+class TestMriqc26:
+    @pytest.mark.parametrize("page", ALL_PAGES)
+    def test_a_parquet_tree_renders_with_its_runs(self, project, page):
+        _write_fmriprep(project / "derivatives")
+        _write_mriqc_26(project / "derivatives")
+        at = _run(page)
+        assert not at.exception
+        assert not [w.value for w in at.warning if "MRIQC" in w.value]
+
+    def test_a_mixed_tree_says_what_it_left_out(self, full):
+        _write_mriqc_26(full / "derivatives")
+        at = _run(OVERVIEW)
+        assert not at.exception
+        assert any("2 file(s) written before 26.0" in w.value for w in at.warning)
+
+    def test_a_file_that_cannot_be_read_is_named(self, full):
+        (full / "derivatives" / "mriqc" / "sub-012_task-rest_run-1_bold.json").write_text("{")
+        at = _run(OVERVIEW)
+        assert any("sub-012_task-rest_run-1_bold.json" in w.value for w in at.warning)

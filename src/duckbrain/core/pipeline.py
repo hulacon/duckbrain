@@ -989,7 +989,13 @@ def _build_mriqc(
     config: Config, subject: str, session: str, log_dir: str, params: JobParams
 ) -> tuple[str, TemplateContext]:
     from ..config import get_slurm_resources, parse_mem_gb, tool_mem_gb
-    from .mriqc import get_container_path
+    from .mriqc import get_container_path, output_format_conflict, templateflow_home
+
+    # One output tree, and an exported script is one the user will sbatch by
+    # hand, so the check precedes both.
+    conflict = output_format_conflict(config)
+    if conflict:
+        raise PipelineError(conflict)
 
     container = get_container_path(config)
     mq_slurm = get_slurm_resources(config, "mriqc")
@@ -1004,6 +1010,9 @@ def _build_mriqc(
         session=session,
         container_path=str(container),
         mem_gb=tool_mem_gb(config, "mriqc", alloc_gb=alloc_gb),
+        templateflow_home=templateflow_home(
+            str(config.get("containers", {}).get("mriqc_version", "") or "")
+        ),
     )
     ctx["slurm"] = {**ctx["slurm"], "cpus": str(cpus), "memory": f"{alloc_gb}G"}
     return "mriqc", ctx

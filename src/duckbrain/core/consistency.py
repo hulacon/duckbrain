@@ -42,6 +42,9 @@ The checks, and which source each rests on:
   Compares container *identity*, never version strings — a pinned ``*_version``
   is a container tag, while ``GeneratedBy.Version`` is the tool's self-reported
   version, and the two legitimately differ.
+* **MRIQC format** (on-disk) — the MRIQC tree holds metrics in a format the
+  configured version does not write (json up to 24.x, parquet from 26.0), so a
+  run now would mix two versions' values in one tree.
 * **Toolbox drift** (on-disk, log fallback) — NORDIC's equivalent, against the
   git checkout it runs from rather than an image. Here comparing versions *is*
   sound: both sides are ``git describe`` of the same repo.
@@ -98,6 +101,7 @@ import pandas as pd
 from .bids_metadata import duckbrain_version
 from .containers import container_build_tag
 from .dcm2niix_probe import PE_FOR_DIR as _PE_FOR_DIR
+from .mriqc import output_format_conflict
 from .pipeline import (
     matlab_module,
     nordic_toolbox_dir,
@@ -1009,6 +1013,24 @@ def _check_presence(config: Config, *, survey: SurveyFn) -> list[ConsistencyIssu
     return issues
 
 
+def _check_mriqc_format(config: Config) -> list[ConsistencyIssue]:
+    """The MRIQC tree holds metrics in a format the configured version does not write.
+
+    Those files are not counted toward completion (``surveyor``), so without
+    this a finished tree reads partial and nothing on the board says why.
+    """
+    message = output_format_conflict(config)
+    if not message:
+        return []
+    return [
+        ConsistencyIssue(
+            "mriqc-format",
+            stage="mriqc",
+            message=("Files from the other MRIQC version are not counted as complete. " + message),
+        )
+    ]
+
+
 # ---- public API -------------------------------------------------------------
 
 # The expected phase-encoding direction per ``dir-`` entity is `_PE_FOR_DIR`,
@@ -1488,7 +1510,7 @@ def check_consistency(
     """Run all provenance-consistency checks; return the flagged issues.
 
     Empty list means nothing inconsistent was found. Ordering is stable (tool
-    crash record, config-vs-provenance, FS8/fMRIPrep pairing, version drift,
+    crash record, config-vs-provenance, FS8/fMRIPrep pairing, version drift, MRIQC format,
     mixed provenance, staleness, presence, fieldmap PE direction, fieldmap
     intent) so the cockpit
     renders deterministically. The crash record goes first because the panel
@@ -1513,6 +1535,7 @@ def check_consistency(
         _check_config_vs_provenance,
         _check_fs8_fmriprep_pairing,
         partial(_check_container_drift, survey=survey),
+        _check_mriqc_format,
         _check_toolbox_drift,
         _check_matlab_drift,
         _check_duckbrain_drift,

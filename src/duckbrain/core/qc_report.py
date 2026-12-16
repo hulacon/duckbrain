@@ -667,7 +667,7 @@ _DWI_SOURCES = {m.key: m.source for m in qc_dwi.SESSION_MEASURES}
 
 _SOURCE_TITLES = {
     MRIQC_SOURCE: (
-        "Image quality metrics read from derivatives/mriqc/*.json. "
+        "Image quality metrics read from derivatives/mriqc. "
         "MRIQC always grades the raw BIDS acquisition."
     ),
     qc_dwi.QSIPREP_SOURCE: (
