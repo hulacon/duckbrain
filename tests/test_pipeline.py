@@ -67,6 +67,7 @@ def test_tag_for_sessionless_and_multisession():
 def test_slurm_stages_all_have_builders():
     assert set(SLURM_STAGES) == {
         "converted",
+        "fmriprep_fit",
         "fmriprep",
         "nordic",
         "gnc",

@@ -1,11 +1,11 @@
 #!/bin/bash
-#SBATCH --job-name=fmriprep_{{ subject }}{% if session %}_{{ session }}{% endif %}
+#SBATCH --job-name=fmriprep_{% if fit is defined and fit %}fit_{% endif %}{{ subject }}{% if session %}_{{ session }}{% endif %}
 #SBATCH --comment={{ job_comment }}
 #SBATCH --partition={{ slurm.partition }}
 #SBATCH --time={{ slurm.time }}
 #SBATCH --cpus-per-task={{ slurm.cpus }}
 #SBATCH --mem={{ slurm.memory }}
-#SBATCH --output={{ paths.log_dir }}/fmriprep_%j.out
+#SBATCH --output={{ paths.log_dir }}/fmriprep_{% if fit is defined and fit %}fit_{% endif %}%j.out
 {% if slurm.email %}#SBATCH --mail-user={{ slurm.email }}
 #SBATCH --mail-type={{ slurm.mail_type }}
 {% endif %}{% if slurm.account %}#SBATCH --account={{ slurm.account }}
@@ -14,7 +14,7 @@
    is read-only to the project's other members. The first command, right after
    the #SBATCH block (sbatch stops reading directives at the first command). #}
 umask 0002
-echo "=== fMRIPrep: sub-{{ subject }}{% if session %} ses-{{ session }}{% endif %} ==="
+echo "=== fMRIPrep{% if fit is defined and fit %} fit{% endif %}: sub-{{ subject }}{% if session %} ses-{{ session }}{% endif %} ==="
 echo "Started: $(date)"
 echo "Node: $(hostname)"
 
@@ -40,6 +40,11 @@ echo "Node: $(hostname)"
    `session_tracking_args` sits just before it: duckbrain's own
    `--no-track-sessions`, a list rather than operator text (core/fmriprep.py
    says why fMRIPrep 25.2 needs it).
+
+   `fit` is the whole-subject estimation and `coreg_level` the alignment each
+   half asks for (core/subject_fit.py). `anat_view` replaces `derivatives` with a
+   directory of links to the anatomy alone, so that a session aligned on its own
+   reuses the subject's anatomy and none of its own earlier transforms.
 
    Every note about the command belongs HERE, above it. A Jinja comment parked
    between two continued lines still emits its own newline, and a blank line
@@ -75,7 +80,18 @@ touch "$ATTEMPT_STAMP"
 # write its outputs.
 mkdir -p {{ output_dir | sh }}
 
-{% if gnc_map is defined and gnc_map %}# The gradient correction mounts patched copies of five files over the image's.
+{% if anat_view is defined and anat_view %}ANAT_VIEW="$WORK_DIR/anat_view"
+rm -rf "$ANAT_VIEW"
+mkdir -p "$ANAT_VIEW"
+ln -s "$OUTPUT_DIR/dataset_description.json" "$ANAT_VIEW/"
+for anat in "$OUTPUT_DIR"/sub-{{ subject }}/anat "$OUTPUT_DIR"/sub-{{ subject }}/ses-*/anat; do
+  [ -d "$anat" ] || continue
+  dest="$ANAT_VIEW/${anat#"$OUTPUT_DIR"/}"
+  mkdir -p "$(dirname "$dest")"
+  cp -rs "$anat" "$dest"
+done
+
+{% endif %}{% if gnc_map is defined and gnc_map %}# The gradient correction mounts patched copies of five files over the image's.
 # They were made from one build of it, so check this image holds that build: over
 # any other they would swap in older modules without an error.
 singularity exec {{ container_flags }} -B {{ (gnc_checksums ~ ":" ~ gnc_checksums ~ ":ro") | sh }} \
@@ -105,7 +121,10 @@ singularity exec {{ container_flags }} -B {{ (gnc_checksums ~ ":" ~ gnc_checksum
   --mem-mb {{ mem_gb * 1024 }} \
   -w "$WORK_DIR" \
 {% if anat_only %}  --anat-only \
-{% endif %}{% if derivatives %}  --derivatives {{ derivatives | sh }} \
+{% endif %}{% if fit is defined and fit %}  --level minimal \
+{% endif %}{% if coreg_level is defined and coreg_level %}  --bold-coreg-level {{ coreg_level }} \
+{% endif %}{% if anat_view is defined and anat_view %}  --derivatives "$ANAT_VIEW" \
+{% elif derivatives %}  --derivatives {{ derivatives | sh }} \
 {% endif %}{% if fs_no_resume is defined and fs_no_resume %}  --fs-no-resume \
 {% endif %}{% if session_tracking_args is defined and session_tracking_args %}  {{ session_tracking_args | join(' ') }} \
 {% endif %}{% if extra_flags is defined and extra_flags %}  {{ extra_flags }} \

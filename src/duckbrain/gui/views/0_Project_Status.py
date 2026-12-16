@@ -70,6 +70,13 @@ if config.get("gnc", {}).get("use_gnc", False):
         "own resampling and is gated on the `gnc` stage."
     )
 
+if config.get("fmriprep", {}).get("subject_fit", False):
+    st.caption(
+        ":material/join_inner: **subject_fit** on — the fMRIPrep fit aligns all of a subject's "
+        "sessions in one job, and each session's fMRIPrep writes its data from it. Run the fit "
+        "again after adding a session."
+    )
+
 if config.get("freesurfer", {}).get("use_external", False):
     st.caption(
         ":material/neurology: **use_external** FreeSurfer on — fMRIPrep imports the external "
@@ -153,6 +160,7 @@ _STAGE_TITLES = {
     "nordic": "NORDIC",
     "gnc": "Gradient correction",
     "freesurfer": "FreeSurfer",
+    "fmriprep_fit": "fMRIPrep fit",
     "fmriprep": "fMRIPrep",
     "mriqc": "MRIQC",
     "qsiprep": "QSIPrep",

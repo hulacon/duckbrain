@@ -2116,6 +2116,12 @@ plus the `ssh -L` line it prints.
     auto on and nothing queued the board should settle to a 5-minute beat, and
     submitting a job should return it to 30 s within one tick (the switch costs
     a full page rerun, which AppTest cannot judge the feel of).
+13. **The Status board with every fMRIPrep option on.** `[gnc] use_gnc` and
+   `[fmriprep] subject_fit` add two stage columns, and both are there as n/a when
+   off. Check that the nine columns still fit a laptop width without the stage
+   names wrapping into each other, that the fit's refusals (a list of runs or
+   sessions) are legible in the cell popover, and that after a fit the unwritten
+   sessions read as not started.
 
 **Dark theme is deliberately not an entry** — it is `#8`'s, with the two specific
 traps already named there. But `#8` and this item want the same session, and that

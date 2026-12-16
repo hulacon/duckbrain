@@ -147,6 +147,16 @@ t1w_rec = ""
 # both via --derivatives reuse (mmmdata/scripts/fmriprep_t1w_backfill.sbatch).
 # `func` is the per-run scanner grid and is NOT a single subject space.
 output_spaces = ["MNI152NLin2009cAsym:res-2", "fsaverage6", "func", "T1w", "fsnative"]
+# One BOLD-to-anatomy alignment per subject (fMRIPrep 26 or later). When on, the
+# `fmriprep_fit` stage estimates every session of a subject in one job, and each
+# session's fmriprep job then writes its preprocessed series from that fit.
+# duckbrain sets --level, --bold-coreg-level and --derivatives itself.
+# core/subject_fit.py has the account.
+subject_fit = false
+# Sessions that cannot share the subject's alignment: another voxel size, or no
+# fieldmap where the rest have one. Their runs are aligned one by one. Checked
+# against the data at launch. For example: ["sub-01/ses-01"].
+run_level_sessions = []
 
 [nordic]
 # Magnitude-only is the only mode nordic_denoise.m runs. `false` is refused at
@@ -311,6 +321,13 @@ memory = "32G"
 # that OOM-killed 9 of a beta user's 14 runs at this default. Re-measure the
 # image's OMP_NUM_THREADS before assuming any of this on a newer one.
 cpus = "4"
+
+[slurm.overrides.fmriprep_fit]
+# One job holds every run of the subject. Measured on 41 runs: 1 h 14 min and
+# 67 GB at 16 CPUs. Raise the memory for a subject with many more.
+time = "24:00:00"
+memory = "128G"
+cpus = "16"
 
 [slurm.overrides.gnc]
 # One array task per BOLD run, single-threaded. Measured on 120x120x84 runs:

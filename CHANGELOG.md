@@ -12,6 +12,18 @@ actual checkout (e.g. `v0.1.0-3-gabc1234`), not the release number below — see
 
 ### Added
 
+- **One BOLD-to-anatomy alignment per subject, in jobs of one session each.**
+  fMRIPrep 26's `--bold-coreg-level subject` needs all of a subject's runs in one
+  job. `[fmriprep] subject_fit = true` splits it: a new fMRIPrep fit stage
+  estimates every session of a subject (`--level minimal`), and each session's
+  fMRIPrep job then writes its series from that fit. fMRIPrep rebuilds and
+  overwrites the subject's alignment when a job finds any run without its
+  transform, with only a warning, so a session is refused unless every one of its
+  runs is in the fit and older than it; a fit and a session of one subject are
+  never active together; and sessions written before the latest fit read partial
+  on the board. Sessions that cannot share the alignment (another voxel size, or
+  no fieldmap where the rest have one) go in `[fmriprep] run_level_sessions`,
+  which is checked against the data in both directions.
 - **Gradient-nonlinearity correction, folded into fMRIPrep's one resampling.**
   For scanners that save EPIs uncorrected (`NonlinearGradientCorrection: false`),
   `[gnc] use_gnc = true` adds a Gradient correction stage between conversion (or

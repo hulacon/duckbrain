@@ -108,6 +108,13 @@ with tab_fmriprep:
             "to be complete for each session first. Launch it from Project Status."
         )
 
+    if config.get("fmriprep", {}).get("subject_fit", False):
+        st.info(
+            ":material/join_inner: **subject_fit** is on for this project — each session is "
+            "written from its subject's fMRIPrep fit, which must be complete first. Launch the "
+            "fit from Project Status. Anat-only is refused, and the anatomy is always reused."
+        )
+
     col1, col2 = st.columns(2)
     with col1:
         fp_subjects = st.multiselect("Subjects", subjects, key="fp_subjects")

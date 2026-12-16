@@ -265,6 +265,12 @@ def test_nordic_runs_are_the_source_when_the_project_denoises(project, monkeypat
     assert "/gnc-nordic/bids_format/" in images[0].unwarped
 
 
+def test_an_unreadable_sidecar_is_refused(project, monkeypatch):
+    (Path(project["paths"]["bids_dir"]) / UNIT / f"{BOLDS[0]}.json").write_text("{")
+    with pytest.raises(PipelineError, match="run-01_bold"):
+        launch(project)
+
+
 def test_the_toggle_must_be_a_boolean(project):
     project["gnc"]["use_gnc"] = "yes"
     with pytest.raises(PipelineError, match="must be true or false"):
@@ -364,6 +370,19 @@ def test_an_unpatched_fmriprep_version_is_refused(project, monkeypatch, tmp_path
 
 
 # ---- the patch --------------------------------------------------------------
+
+
+def test_an_incomplete_patch_is_refused(project, monkeypatch, tmp_path):
+    (tmp_path / "26.0.0").mkdir()
+    monkeypatch.setattr(G, "_patches_dir", lambda: tmp_path)
+    with pytest.raises(G.GncError, match="is incomplete"):
+        G.patch_binds(project)
+
+
+def test_an_install_without_patches_is_refused(monkeypatch, tmp_path):
+    monkeypatch.setattr(G, "__file__", str(tmp_path / "duckbrain" / "core" / "gnc.py"))
+    with pytest.raises(G.GncError, match="git checkout"):
+        G._patches_dir()
 
 
 @pytest.mark.parametrize("version", sorted(G.FMRIPREP_SITE_PACKAGES))
@@ -492,3 +511,34 @@ def test_unwarp_series_refuses_bad_arguments(tmp_path):
     assert "need --in" in unwarp("--in", img)
     assert "overwrite --in" in unwarp(*common, "--out", img)
     assert "output exists" in unwarp(*common, "--out", out)
+
+
+# ---- beside the whole-subject fit ----------------------------------------------
+
+
+def test_purged_copies_are_owed_again_while_a_fit_is(project, tmp_path, monkeypatch):
+    """A fit reads every session's unwarped images, so a session finished long ago has to
+    be corrected again when its subject needs a new fit; otherwise the board would show it
+    complete, offer no launch, and the fit would refuse for want of it."""
+    import duckbrain.core.surveyor as V
+
+    images = correct_all(project, tmp_path)
+    for i in images:
+        Path(i.unwarped).unlink()
+    monkeypatch.setattr(V, "_fmriprep_status", lambda *a, **k: Status.COMPLETE)
+    assert V._gnc_coverage(project, "01", "02") == (5, 5)
+    project["fmriprep"] = {"subject_fit": True}
+    assert V._gnc_coverage(project, "01", "02") == (0, 5)
+    monkeypatch.setattr(V, "_fmriprep_fit_status", lambda *a: Status.COMPLETE)
+    assert V._gnc_coverage(project, "01", "02") == (5, 5)
+
+
+def test_the_fit_reads_the_unwarped_tree_without_the_patch(project, tmp_path, monkeypatch):
+    fmriprep_ready(project, monkeypatch, tmp_path)
+    project["fmriprep"] = {"subject_fit": True}
+    with pytest.raises(PipelineError, match="5 of 5 image"):
+        launch(project, "fmriprep_fit")
+    correct_all(project, tmp_path)
+    text = launch(project, "fmriprep_fit")
+    assert f"{G.gnc_bids_input_dir(project)} {project['paths']['derivatives_dir']}/fmriprep" in text
+    assert "FMRIPREP_GNC_MAP" not in text and "sha256sum" not in text

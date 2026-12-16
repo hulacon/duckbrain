@@ -48,7 +48,9 @@ def test_fmriprep_command_multi_session_adds_filter(tmp_path):
 
 
 def test_fmriprep_command_turns_session_tracking_off(tmp_path):
-    cmd = build_fmriprep_command(session="01", **_base_cmd_kwargs(tmp_path))
+    cmd = build_fmriprep_command(
+        session="01", fmriprep_version="25.2.5", **_base_cmd_kwargs(tmp_path)
+    )
     assert cmd.count("--no-track-sessions") == 1
     old = build_fmriprep_command(
         session="01", fmriprep_version="24.1.1", **_base_cmd_kwargs(tmp_path)
@@ -61,11 +63,11 @@ def test_fmriprep_command_turns_session_tracking_off(tmp_path):
     [
         ("25.2.5", True),
         ("25.2.0", True),
-        ("26.0.0", True),
+        ("26.0.0", False),
         ("25.1.4", False),
         ("24.1.1", False),
-        ("latest", True),
-        ("", True),
+        ("latest", False),
+        ("", False),
     ],
 )
 def test_tracks_sessions_from_the_pin(version, tracks):

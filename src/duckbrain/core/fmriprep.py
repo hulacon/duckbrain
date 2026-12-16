@@ -36,17 +36,22 @@ _SESSION_FILTER_SUFFIXES = ("bold", "sbref", "fmap")
 # there was the one that had already hit the error.
 NO_TRACK_SESSIONS_FLAG = "--no-track-sessions"
 _TRACKING_SINCE = (25, 2)
+# 26.0 made subject-level anatomy the default again: the flag only warns there,
+# and 27 removes it.
+_TRACKING_UNTIL = (26, 0)
 
 
 def tracks_sessions(version: str) -> bool:
-    """Whether fMRIPrep *version* has session tracking, and so accepts the flag.
+    """Whether fMRIPrep *version* tracks sessions by default, and so needs the flag.
 
-    Older releases reject ``--no-track-sessions`` as an unknown argument, so the
-    flag is gated on the pin. A tag with no ``major.minor`` ("latest",
-    "unstable") is taken as current — those name newer images, never 24.x.
+    True for 25.2 up to, not including, 26.0. Older releases reject
+    ``--no-track-sessions`` as an unknown argument and newer ones do not track. A
+    tag with no ``major.minor`` ("latest", "unstable") is taken as current.
     """
     m = re.match(r"\s*(\d+)\.(\d+)", str(version))
-    return not m or (int(m.group(1)), int(m.group(2))) >= _TRACKING_SINCE
+    if not m:
+        return False
+    return _TRACKING_SINCE <= (int(m.group(1)), int(m.group(2))) < _TRACKING_UNTIL
 
 
 def session_tracking_conflict(extra_flags: str, session: str = "") -> str:
@@ -77,8 +82,8 @@ def session_tracking_conflict(extra_flags: str, session: str = "") -> str:
             "which builds one BOLD reference from all of a subject's runs. duckbrain "
             f"runs one session per job (this one: ses-{session}), so each job would "
             "build its 'subject' reference from that session's runs alone. Use "
-            "--bold-coreg-level session, or run the subject's sessions together in "
-            "one fMRIPrep job outside duckbrain."
+            "--bold-coreg-level session, or take the flag out and set [fmriprep] "
+            "subject_fit = true, which estimates the whole subject in one job first."
         )
     sessionwise = any(
         t == "--subject-anatomical-reference=sessionwise"
@@ -117,7 +122,12 @@ def session_tracking_args(version: str, extra_flags: str = "") -> list[str]:
     return [NO_TRACK_SESSIONS_FLAG]
 
 
-def write_bids_filter(path: str | Path, session: str = "", t1w_rec: str = "") -> Path:
+def write_bids_filter(
+    path: str | Path,
+    session: str = "",
+    t1w_rec: str = "",
+    fit_sessions: list[str] | None = None,
+) -> Path:
     """Write fMRIPrep's BIDS filter JSON and return the written path.
 
     *session* restricts the functional acquisitions to that session; anatomicals
@@ -127,11 +137,18 @@ def write_bids_filter(path: str | Path, session: str = "", t1w_rec: str = "") ->
     fMRIPrep merges each entry into its default query, so naming only the entity
     keeps the rest of that query intact. QSIPrep's filter has the same ``t1w``
     key and merge, so its builder writes one here with no *session*.
+
+    *fit_sessions* is the whole-subject form: those sessions' BOLD and fieldmaps,
+    and nothing on ``sbref``. fMRIPrep looks up each run's SBRef by the run's own
+    entities and then applies this filter over them, so a session *list* there
+    replaces the run's session and matches another session's SBRef.
     """
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    bids_filter: dict[str, dict[str, str]] = {}
-    if session:
+    bids_filter: dict[str, dict[str, str | list[str]]] = {}
+    if fit_sessions:
+        bids_filter = {suf: {"session": list(fit_sessions)} for suf in ("bold", "fmap")}
+    elif session:
         bids_filter = {suf: {"session": session} for suf in _SESSION_FILTER_SUFFIXES}
     if t1w_rec:
         bids_filter["t1w"] = {"reconstruction": t1w_rec}
