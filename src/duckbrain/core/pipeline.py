@@ -604,8 +604,7 @@ def _build_freesurfer(
     prior = seg_prior(config)
     if prior not in SEG_PRIORS:
         raise PipelineError(
-            f"[freesurfer] seg_prior is {prior!r}; it must be one of "
-            f"{', '.join(SEG_PRIORS)}."
+            f"[freesurfer] seg_prior is {prior!r}; it must be one of {', '.join(SEG_PRIORS)}."
         )
     fastsurfer_sif = None
     if prior == "fastsurfer":
