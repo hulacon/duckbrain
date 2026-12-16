@@ -49,8 +49,10 @@ touch "$ATTEMPT_STAMP"
    Kept out of the command's line continuations on purpose: a comment between two
    `\`-continued lines renders as a blank one and silently ends the command, which
    is what test_no_comment_breaks_a_line_continuation caught this comment doing. #}
+{# TEMPLATEFLOW_HOME: only the 26.x images need it — core/mriqc.templateflow_home. #}
 singularity run {{ container_flags }} \
-  -B {{ (paths.bids_dir ~ ":" ~ paths.bids_dir ~ ":ro") | sh }} \
+{% if templateflow_home %}  --env {{ ("TEMPLATEFLOW_HOME=" ~ templateflow_home) | sh }} \
+{% endif %}  -B {{ (paths.bids_dir ~ ":" ~ paths.bids_dir ~ ":ro") | sh }} \
   -B "$OUTPUT_DIR:$OUTPUT_DIR" \
   -B "$WORK_DIR:$WORK_DIR" \
   {{ container_path | sh }} \
