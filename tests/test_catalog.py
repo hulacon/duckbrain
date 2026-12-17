@@ -234,6 +234,25 @@ def test_sweep_indexes_every_discovered_dataset(con: duckdb.DuckDBPyConnection) 
     assert expected <= relpaths
 
 
+def test_files_named_in_bidsignore_are_catalogued(tmp_path: Path) -> None:
+    """fMRIPrep's .bidsignore lists its confounds and surfaces, and bids2table
+    2.4 stopped indexing what one lists."""
+    root = tmp_path / "ds"
+    fprep = root / "derivatives" / "fmriprep"
+    _write(root / "dataset_description.json", json.dumps({"Name": "toy"}))
+    _write(fprep / "dataset_description.json", json.dumps({"Name": "fMRIPrep"}))
+    _write(fprep / ".bidsignore", "*_timeseries.tsv\n*_bold.func.gii\nsub-*/\n")
+    confounds = "sub-01/func/sub-01_task-rest_desc-confounds_timeseries.tsv"
+    surface = "sub-01/func/sub-01_task-rest_hemi-L_space-fsaverage6_bold.func.gii"
+    _write(fprep / confounds)
+    _write(fprep / surface)
+    sweep.run_sweep(root, tmp_path / "out")
+    with duckdb.connect(str(tmp_path / "out" / "catalog.duckdb"), read_only=True) as con:
+        rows = con.execute("SELECT path, dataset, root, dataset_relpath FROM files").fetchall()
+    where = ("ds/derivatives/fmriprep", str(fprep), "derivatives/fmriprep")
+    assert sorted(rows) == sorted([(confounds, *where), (surface, *where)])
+
+
 def test_sweep_records_provenance_from_dataset_description(
     con: duckdb.DuckDBPyConnection,
 ) -> None:

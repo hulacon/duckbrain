@@ -121,6 +121,14 @@ actual checkout (e.g. `v0.1.0-3-gabc1234`), not the release number below — see
 
 ### Fixed
 
+- **The catalog keeps the files a `.bidsignore` lists.** From bids2table 2.4 the
+  indexer skips them, and fMRIPrep's `.bidsignore` names its confounds, surfaces,
+  boldrefs and transforms: on the lab dataset, `derivatives/fmriprep_v1` went from
+  25,947 rows to 13,140 and lost all 903 confounds tables. The sweep now hands
+  bids2table a folder of links to each dataset's `sub-*` folders and writes the
+  dataset's own `dataset` and `root` back. Same catalog as before on 2.3; on 2.4
+  the only changes are 2.4's own (`atlas`, `tpl`, `scale`, `cohort` become
+  columns; JSON data files are indexed).
 - **A NORDIC run that fails in MATLAB now fails its job.** The job used to
   start MATLAB with `-r "...; exit;"`. An error skipped the `exit`, MATLAB
   read end-of-input at its prompt and returned 0, so the board showed success
