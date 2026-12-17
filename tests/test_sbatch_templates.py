@@ -67,6 +67,15 @@ _TEMPLATE_DEFAULTS = {
         scripts_dir="/s",
     ),
     "nordic_bids_input": dict(subject="04", session="01", python_cmd="/usr/bin/python3"),
+    "gnc": dict(
+        subject="04",
+        session="01",
+        tasks=[["a"], ["b", "c"]],
+        plan_file="/l/plan.json",
+        fsl_module="fsl",
+        src_dir="/s/src",
+        python_cmd="/usr/bin/python3",
+    ),
     "freesurfer_recon": dict(
         subject="04",
         session="",
@@ -429,6 +438,15 @@ def _flag_lines_outside_a_command(script):
         ("fmriprep", dict(derivatives="/projects/study/derivatives/anat", anat_only=True)),
         ("fmriprep", dict(derivatives="", extra_flags="--use-syn-sdc")),
         ("fmriprep", dict(derivatives="/d", extra_flags="--use-syn-sdc")),
+        (
+            "fmriprep",
+            dict(
+                gnc_map="/d/gnc/map.json",
+                gnc_binds=["/p/a.py:/app/a.py:ro", "/d/gnc:/d/gnc:ro"],
+                gnc_checksums="/p/SHA256SUMS",
+            ),
+        ),
+        ("gnc", {}),
         ("mriqc", {}),
         # Both sides of qsiprep's two mid-command branches (session, extra_flags).
         ("qsiprep", {}),

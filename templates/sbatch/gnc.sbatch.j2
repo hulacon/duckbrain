@@ -1,0 +1,37 @@
+#!/bin/bash
+#SBATCH --job-name=gnc_{{ subject }}{% if session %}_{{ session }}{% endif %}
+#SBATCH --comment={{ job_comment }}
+#SBATCH --partition={{ slurm.partition }}
+#SBATCH --time={{ slurm.time }}
+#SBATCH --cpus-per-task={{ slurm.cpus }}
+#SBATCH --mem={{ slurm.memory }}
+#SBATCH --output={{ paths.log_dir }}/gnc_%A_%a.out
+#SBATCH --array=1-{{ tasks | length }}
+{% if slurm.email %}#SBATCH --mail-user={{ slurm.email }}
+#SBATCH --mail-type={{ slurm.mail_type }}
+{% endif %}{% if slurm.account %}#SBATCH --account={{ slurm.account }}
+{% endif %}
+{# Group-writable output, as in every other template. #}
+umask 0002
+echo "=== Gradient correction: sub-{{ subject }}{% if session %} ses-{{ session }}{% endif %} (task ${SLURM_ARRAY_TASK_ID} of {{ tasks | length }}) ==="
+echo "Started: $(date)"
+echo "Node: $(hostname)"
+
+# The work list is a file: one task per BOLD run, then one for every SBRef and
+# fieldmap together. core/gnc_job.py skips images that are already current.
+WORK_DIR={{ work_dir | sh }}/task-${SLURM_ARRAY_TASK_ID}
+mkdir -p "$WORK_DIR"
+
+module load {{ fsl_module | sh }} || exit 1
+
+# The checkout that launched this job, not whichever one the environment has
+# installed.
+export PYTHONPATH={{ src_dir | sh }}
+export OMP_NUM_THREADS={{ slurm.cpus }} OPENBLAS_NUM_THREADS={{ slurm.cpus }}
+{{ python_cmd | sh }} -m duckbrain.core.gnc_job {{ plan_file | sh }} "$SLURM_ARRAY_TASK_ID" "$WORK_DIR"
+
+EXIT_CODE=$?
+rm -rf "$WORK_DIR"
+echo "Finished: $(date)"
+echo "Exit code: $EXIT_CODE"
+exit $EXIT_CODE

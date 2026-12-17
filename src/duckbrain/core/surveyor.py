@@ -46,7 +46,17 @@ from .mriqc import configured_format, iqm_file
 if TYPE_CHECKING:
     from ..config import Config
 
-STAGES = ("ingested", "converted", "nordic", "freesurfer", "fmriprep", "mriqc", "qsiprep")
+STAGES = (
+    "ingested",
+    "converted",
+    "nordic",
+    "gnc",
+    "freesurfer",
+    "fmriprep_fit",
+    "fmriprep",
+    "mriqc",
+    "qsiprep",
+)
 
 #: The canonical fMRIPrep derivative name, and the stem every variant tree shares.
 #: A project may preprocess one BIDS root more than once (``#5b`` Case 2); the
@@ -350,10 +360,21 @@ def _fmriprep_input_dir(config: Config) -> str:
     graded against what it was given — expecting runs NORDIC never produced would
     pin it at PARTIAL forever for work it was never asked to do. The shortfall
     still surfaces, once, at the NORDIC stage that caused it.
+
+    With the gradient correction on, the answer is raw BIDS even though fMRIPrep
+    reads another tree. That launch refuses unless every raw run was corrected,
+    so the raw runs *are* what it was given, and the tree itself sits on scratch:
+    graded from there, a purge would leave every finished unit expecting nothing.
     """
+    from .gnc import GncError, use_gnc
     from .nordic import nordic_bids_input_dir
 
     paths = config["paths"]
+    try:
+        if use_gnc(config):
+            return str(paths["bids_dir"])
+    except GncError:
+        pass  # a malformed toggle is the launch's to refuse, not the board's
     if config.get("nordic", {}).get("use_nordic", False):
         return str(nordic_bids_input_dir(paths["derivatives_dir"]))
     return str(paths["bids_dir"])
@@ -381,13 +402,15 @@ def _fmriprep_tree_input_dir(config: Config, tree: str) -> str:
     is the only statement left and is what the canonical tree will be given
     next.
     """
-    from .consistency import _links_to_nordic, read_provenance_at
+    from .consistency import _links_to_gnc, _links_to_nordic, read_provenance_at
     from .nordic import nordic_bids_input_dir
 
     paths = config["paths"]
     prov = read_provenance_at(Path(paths["derivatives_dir"]) / tree)
     if not prov.raw_link:
         return _fmriprep_input_dir(config)
+    if _links_to_gnc(prov.raw_link):
+        return str(paths["bids_dir"])
     if _links_to_nordic(prov.raw_link):
         return str(nordic_bids_input_dir(paths["derivatives_dir"]))
     return str(paths["bids_dir"])
@@ -696,6 +719,17 @@ def _fmriprep_status(
         return (
             Status.COMPLETE if anat_ok else (Status.PARTIAL if subtree_exists else Status.MISSING)
         )
+    split = tree == FMRIPREP_STAGE and _split_fit(config)
+    if split:
+        from .subject_fit import written_before_fit
+
+        # The fit puts transforms in every session's folder, which is not a
+        # session half written. And a session written before the latest fit is
+        # aligned to a reference that has been replaced.
+        if not found:
+            return Status.MISSING
+        if written_before_fit(config, subject, session):
+            return Status.PARTIAL
     if anat_ok and expected <= found:
         return Status.COMPLETE
     # anat_ok is subject-scoped, so for one session of several it is evidence
@@ -964,6 +998,96 @@ def _nordic_status(config: Config, subject: str, session: str) -> Status:
     return _grade(expected, found, _has_match(root, _fmt("{ss}", subject, session)))
 
 
+def _gnc_coverage(config: Config, subject: str, session: str) -> tuple[int, int]:
+    """``(done, owed)`` images of the gradient-correction stage for one unit.
+
+    Shared by :func:`_gnc_status` and :func:`run_progress`. An image is done when
+    its record matches the image it was made from (``gnc.image_state``). One whose
+    unwarped copy has gone from scratch is done only once the unit's fMRIPrep is:
+    the copy is fMRIPrep's input and nothing else reads it, so after that its
+    absence is not work owed, and before that it is. A whole-subject fit reads
+    every session's, so while one is owed they are too.
+    """
+    from .gnc import (
+        CURRENT,
+        PURGED,
+        GncError,
+        coefficient_file,
+        file_sha256,
+        gnc_images,
+        image_state,
+    )
+
+    try:
+        images = gnc_images(config, subject, session)
+    except GncError:
+        return 0, 0
+    try:
+        sha = file_sha256(coefficient_file(config))
+    except (GncError, OSError):
+        sha = ""
+    states = [image_state(i, sha) for i in images]
+    done = states.count(CURRENT)
+    if (
+        PURGED in states
+        and _fmriprep_status(config, subject, session) is Status.COMPLETE
+        and not _fit_owed(config, subject)
+    ):
+        done += states.count(PURGED)
+    return done, len(images)
+
+
+def _gnc_status(config: Config, subject: str, session: str) -> Status:
+    if _converted_without(config, subject, session, ("bold",)):
+        return Status.NA
+    done, owed = _gnc_coverage(config, subject, session)
+    if owed and done == owed:
+        return Status.COMPLETE
+    from .gnc import gnc_dir
+
+    started = _has_match(gnc_dir(config), _fmt("{ss}", subject, session))
+    return Status.PARTIAL if done or started else Status.MISSING
+
+
+def _split_fit(config: Config) -> bool:
+    """``subject_fit``, reading a malformed toggle as on: the launch explains it."""
+    return config.get("fmriprep", {}).get("subject_fit", False) is not False
+
+
+def _fit_owed(config: Config, subject: str) -> bool:
+    """Whether *subject*'s fit has to be run, or run again, for any session."""
+    from .subject_fit import bold_sessions
+
+    if not _split_fit(config):
+        return False
+    return any(
+        _fmriprep_fit_status(config, subject, s) not in (Status.COMPLETE, Status.NA)
+        for s in bold_sessions(config, subject)
+    )
+
+
+def _fmriprep_fit_status(config: Config, subject: str, session: str) -> Status:
+    """The whole-subject fit, graded on this row's own runs.
+
+    n/a for a session with no BOLD and for one declared run-level, neither of
+    which the fit reads. A session converted after the fit reads MISSING while
+    the others stay complete: the fit has to be run again to include it.
+    """
+    from .subject_fit import SubjectFitError, fitted_runs, reference_files, run_level_sessions
+
+    try:
+        apart = session in run_level_sessions(config, subject)
+    except SubjectFitError:
+        apart = False
+    problems, runs = fitted_runs(config, subject, session)
+    if apart or not runs:
+        return Status.NA
+    if not problems and all(f.is_file() for f in reference_files(config, subject)):
+        return Status.COMPLETE
+    absent = sum(v == "not in the fit" for v in problems.values())
+    return Status.MISSING if absent == runs else Status.PARTIAL
+
+
 def _freesurfer_status(config: Config, subject: str, session: str) -> Status:
     """External FreeSurfer recon — subject-level, like fMRIPrep's anat.
 
@@ -1087,7 +1211,9 @@ _TRACKERS = {
     "ingested": _ingested_status,
     "converted": _converted_status,
     "nordic": _nordic_status,
+    "gnc": _gnc_status,
     "freesurfer": _freesurfer_status,
+    "fmriprep_fit": _fmriprep_fit_status,
     "fmriprep": _fmriprep_status,
     "mriqc": _mriqc_status,
     "qsiprep": _qsiprep_status,
@@ -1142,11 +1268,16 @@ def survey_project(config: Config) -> pd.DataFrame:
     # deliberately in such a project is still possible from the Preprocessing
     # page's NORDIC tab.
     applies["nordic"] = bool(config.get("nordic", {}).get("use_nordic", False))
+    # Opt-in too: without use_gnc fMRIPrep never reads the corrected images. A
+    # malformed toggle applies, so the board offers the launch that explains it.
+    applies["gnc"] = config.get("gnc", {}).get("use_gnc", False) is not False
     # Same rule, same reason: the external FreeSurfer recon is opt-in, and
     # without use_external nothing imports it — fMRIPrep runs its own bundled
     # recon — so offering the stage would spend recon-all hours on a derivative
     # nothing reads.
     applies["freesurfer"] = bool(config.get("freesurfer", {}).get("use_external", False))
+    # Opt-in: without it each session's own fMRIPrep job does the estimation.
+    applies["fmriprep_fit"] = _split_fit(config)
     # A declared external-BIDS project ingests no DICOMs, ever — the tree was
     # converted elsewhere and dropped in (#41.2, #17.4's shape again). Only
     # `ingested` goes NA: `converted` keeps grading, deliberately, because its
@@ -1203,6 +1334,15 @@ def run_progress(config: Config, stage: str, subject: str, session: str) -> tupl
             Path(paths["derivatives_dir"]) / "nordic",
             _fmt("{ss}/**/func/sub-{sub}*_bold.nii.gz", subject, session),
         )
+    elif stage == "gnc":
+        # Images, not runs: the SBRefs and fieldmaps are owed as well.
+        done, owed = _gnc_coverage(config, subject, session)
+        return (done, owed) if owed else None
+    elif stage == "fmriprep_fit":
+        from .subject_fit import fitted_runs
+
+        problems, runs = fitted_runs(config, subject, session)
+        return (runs - len(problems), runs) if runs else None
     elif stage == FMRIPREP_STAGE or stage in fmriprep_variants(paths):
         # For a variant the stage name *is* the derivative dir name (`#5b` Case
         # 2), so one branch counts every fMRIPrep tree and the number shown cannot

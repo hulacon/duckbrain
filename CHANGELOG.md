@@ -12,6 +12,33 @@ actual checkout (e.g. `v0.1.0-3-gabc1234`), not the release number below — see
 
 ### Added
 
+- **One BOLD-to-anatomy alignment per subject, in jobs of one session each.**
+  fMRIPrep 26's `--bold-coreg-level subject` needs all of a subject's runs in one
+  job. `[fmriprep] subject_fit = true` splits it: a new fMRIPrep fit stage
+  estimates every session of a subject (`--level minimal`), and each session's
+  fMRIPrep job then writes its series from that fit. fMRIPrep rebuilds and
+  overwrites the subject's alignment when a job finds any run without its
+  transform, with only a warning, so a session is refused unless every one of its
+  runs is in the fit and older than it; a fit and a session of one subject are
+  never active together; and sessions written before the latest fit read partial
+  on the board. Sessions that cannot share the alignment (another voxel size, or
+  no fieldmap where the rest have one) go in `[fmriprep] run_level_sessions`,
+  which is checked against the data in both directions.
+- **Gradient-nonlinearity correction, folded into fMRIPrep's one resampling.**
+  For scanners that save EPIs uncorrected (`NonlinearGradientCorrection: false`),
+  `[gnc] use_gnc = true` adds a Gradient correction stage between conversion (or
+  NORDIC) and fMRIPrep. It unwarps every BOLD, SBRef and fieldmap of a session
+  with gradunwarp and FSL, one array task per run, into `[gnc] unwarped_dir`, and
+  keeps the warps in `derivatives/gnc`. fMRIPrep estimates everything on the
+  unwarped images, and a patch mounted over five of its files
+  (`patches/fmriprep/`, 26.0.0 only) resamples the original series with the
+  warp included, as the HCP pipelines do, instead of interpolating twice.
+  Refused: an image whose sidecar does not say `false`; multi-echo, phase and
+  non-EPI-fieldmap data; another fMRIPrep version, or an image of 26.0.0 whose
+  files are not the ones the patch was made from; and an fMRIPrep launch while
+  any image is uncorrected, or corrected from an older source or other
+  coefficients. A tree built without the correction is not overwritten by a run
+  with it. The coefficient file is the vendor's and is only ever read in place.
 - **MRIQC 26 output is read, beside 24.x's.** MRIQC 26 replaces each run's
   `<stem>.json` with `<stem>+iqms.parquet`. The Status board and the QC pages
   read both. To run it, set `mriqc_version = "26.1.1"` (the shipped default is

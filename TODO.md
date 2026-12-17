@@ -1741,6 +1741,19 @@ everything else is the user's repo.
    anat-reuse flag, and its ACPC/LPS+ anat is not fMRIPrep's anyway), and the QC
    layer already claims `dwi` for three measures MRIQC does not emit for it — see
    §1's "pre-existing inaccuracy".
+
+   **Open: move to QSIPrep >= 26.1, with its own gradient correction.** From
+   26.1.0 QSIPrep takes a vendor coefficient file (`--gradient-file`) and folds
+   the correction into its one resampling, so the stage needs no unwarp step.
+   - Renamed or removed options to follow: `--session-id` is now
+     `--session-label`, `--fs-license-file` is gone; read "Upgrading from 26.0".
+   - Pass `[gnc] coefficients` when `use_gnc` is on, and grade the output on it.
+   - `patches/qsiprep/26.0.0/` covers grouping and the `concat` merge; both
+     areas were reworked upstream. Test a four-direction session before
+     retiring the patches.
+   - The gradient-deviation map is not written for merged outputs, and in
+     26.2.0 it can be misplaced (fixed after that release, PR #1235). Keep the
+     transform files it needs: the job deletes its work directory on success.
 3. **Scanning-notes integration** — input-shaping producer (exclude bad runs via
    bids-filter/`scans.tsv`); reuse mmmdata `build_manifest`/`sessions.tsv`.
    **This is also where `events.tsv` would come from** (inherited from `#15`,
@@ -2116,6 +2129,12 @@ plus the `ssh -L` line it prints.
     auto on and nothing queued the board should settle to a 5-minute beat, and
     submitting a job should return it to 30 s within one tick (the switch costs
     a full page rerun, which AppTest cannot judge the feel of).
+13. **The Status board with every fMRIPrep option on.** `[gnc] use_gnc` and
+   `[fmriprep] subject_fit` add two stage columns, and both are there as n/a when
+   off. Check that the nine columns still fit a laptop width without the stage
+   names wrapping into each other, that the fit's refusals (a list of runs or
+   sessions) are legible in the cell popover, and that after a fit the unwritten
+   sessions read as not started.
 
 **Dark theme is deliberately not an entry** — it is `#8`'s, with the two specific
 traps already named there. But `#8` and this item want the same session, and that

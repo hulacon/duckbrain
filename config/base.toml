@@ -147,6 +147,16 @@ t1w_rec = ""
 # both via --derivatives reuse (mmmdata/scripts/fmriprep_t1w_backfill.sbatch).
 # `func` is the per-run scanner grid and is NOT a single subject space.
 output_spaces = ["MNI152NLin2009cAsym:res-2", "fsaverage6", "func", "T1w", "fsnative"]
+# One BOLD-to-anatomy alignment per subject (fMRIPrep 26 or later). When on, the
+# `fmriprep_fit` stage estimates every session of a subject in one job, and each
+# session's fmriprep job then writes its preprocessed series from that fit.
+# duckbrain sets --level, --bold-coreg-level and --derivatives itself.
+# core/subject_fit.py has the account.
+subject_fit = false
+# Sessions that cannot share the subject's alignment: another voxel size, or no
+# fieldmap where the rest have one. Their runs are aligned one by one. Checked
+# against the data at launch. For example: ["sub-01/ses-01"].
+run_level_sessions = []
 
 [nordic]
 # Magnitude-only is the only mode nordic_denoise.m runs. `false` is refused at
@@ -159,6 +169,25 @@ excluded_nodes = ""
 # `converted`. Set in a project's code/duckbrain.toml. NORDIC still runs as a
 # pure producer regardless; this only redirects fMRIPrep's input.
 use_nordic = false
+
+[gnc]
+# Gradient-nonlinearity correction, for EPIs the scanner saved uncorrected
+# (NonlinearGradientCorrection: false in their sidecars). When on, the `gnc`
+# stage unwarps every BOLD, SBRef and fieldmap of a session, and a patched
+# fMRIPrep folds the warp into its one resampling instead of interpolating
+# twice. fMRIPrep then depends on `gnc`. Needs an fMRIPrep version duckbrain has
+# a patch for (patches/fmriprep/). core/gnc.py has the account.
+use_gnc = false
+# The scanner's gradient coefficient file (Siemens: coeff.grad). The vendor's
+# property: keep it group-readable only, and out of repositories and shares.
+coefficients = ""
+# Where the unwarped images go. About the size of the raw BOLD as 32-bit floats;
+# rebuildable, so scratch; read from other nodes, so not node-local.
+unwarped_dir = ""
+# gradient_unwarp.py, in an environment built from gradunwarp's master branch.
+# The PyPI release has its grid off by one and the job refuses it.
+gradunwarp = ""
+fsl_module = "fsl"
 
 [qsiprep]
 # The diffusion branch (docs/pipeline-extras.md §1). Orthogonal to the BOLD
@@ -299,6 +328,20 @@ memory = "32G"
 # that OOM-killed 9 of a beta user's 14 runs at this default. Re-measure the
 # image's OMP_NUM_THREADS before assuming any of this on a newer one.
 cpus = "4"
+
+[slurm.overrides.fmriprep_fit]
+# One job holds every run of the subject. Measured on 41 runs: 1 h 14 min and
+# 67 GB at 16 CPUs. Raise the memory for a subject with many more.
+time = "24:00:00"
+memory = "128G"
+cpus = "16"
+
+[slurm.overrides.gnc]
+# One array task per BOLD run, single-threaded. Measured on 120x120x84 runs:
+# 12 min and under 4 GB for 542 volumes.
+time = "02:00:00"
+memory = "16G"
+cpus = "1"
 
 [slurm.overrides.nordic]
 time = "02:00:00"

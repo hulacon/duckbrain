@@ -230,24 +230,14 @@ def _operator_flags(params: dict[str, Any], section: dict[str, Any], tool: str) 
     return raw
 
 
-def _build_fmriprep(
-    config: Config, subject: str, session: str, log_dir: str, params: JobParams
-) -> tuple[str, TemplateContext]:
-    from ..config import get_slurm_resources, parse_mem_gb, tool_mem_gb
-    from .anat import AnatSelectionError, select_t1ws, t1w_rec
-    from .fmriprep import (
-        find_fs_license,
-        get_container_path,
-        has_anat_derivatives,
-        output_arm_conflict,
-        session_tracking_args,
-        session_tracking_conflict,
-        write_bids_filter,
-    )
-    from .freesurfer import t1w_inputs
+def _fmriprep_setup(config: Config, params: JobParams) -> tuple[str, Path, Path, str]:
+    """``(extra_flags, container, fs_license, output_dir)``, or the refusal.
 
-    paths = config["paths"]
-    derivatives_dir = paths["derivatives_dir"]
+    Shared by the two fMRIPrep stages. Everything here is a property of the
+    project, checked before anything is assembled or written.
+    """
+    from .fmriprep import find_fs_license, get_container_path, output_arm_conflict
+
     fp_cfg = config.get("fmriprep", {})
 
     # Checked before anything touches the filesystem: these are config errors, and
@@ -266,16 +256,10 @@ def _build_fmriprep(
                 f"[slurm.overrides.fmriprep] {slurm_key} instead."
             )
     extra_flags = _operator_flags(params, fp_cfg, "fmriprep")
-    conflict = session_tracking_conflict(extra_flags, session)
-    if conflict:
-        raise PipelineError(conflict)
-
     container = get_container_path(config)
     fs_license = find_fs_license(config)
     if not fs_license:
         raise PipelineError("FreeSurfer license not found. Set it in Project Setup.")
-
-    output_dir = f"{derivatives_dir}/fmriprep"
 
     # One output directory serves both input variants, so a launch whose input
     # disagrees with what the tree already holds is a clobber, not a second arm
@@ -285,12 +269,25 @@ def _build_fmriprep(
     conflict = output_arm_conflict(config)
     if conflict:
         raise PipelineError(conflict)
+    return extra_flags, container, fs_license, f"{config['paths']['derivatives_dir']}/fmriprep"
 
-    # Input source is the only variable between with- and without-NORDIC runs
-    # (TODO #5b Case 1). Default: raw BIDS. When use_nordic, assemble the unit's
-    # self-contained bids_format tree (denoised BOLDs + anat/fmap/sidecars + root
-    # files) and read that instead.
-    fmriprep_input = paths["bids_dir"]
+
+def _fmriprep_input(config: Config, subject: str, session: str) -> tuple[str, dict[str, Any]]:
+    """``(bids_dir, gnc_args)``: the tree fMRIPrep reads for one unit, staged.
+
+    Input source is the only variable between with- and without-NORDIC runs
+    (TODO #5b Case 1). Default: raw BIDS. With ``use_nordic``, the unit's
+    self-contained bids_format tree (denoised BOLDs + anat/fmap/sidecars + root
+    files) is assembled and read instead.
+    """
+    paths = config["paths"]
+    derivatives_dir = paths["derivatives_dir"]
+    if _use_gnc(config):
+        # The gradient-corrected tree replaces NORDIC's: it is made from the
+        # denoised runs when use_nordic is on, and refuses unless every raw run
+        # has been through both.
+        gnc_args = _gnc_fmriprep_args(config, subject, session)
+        return gnc_args.pop("bids_dir"), gnc_args
     if _use_nordic(config):
         from .nordic import build_nordic_bids_input, get_bold_runs, nordic_bids_input_dir
 
@@ -326,48 +323,30 @@ def _build_fmriprep(
             session=session,
             nordic_derivatives_dir=nordic_root,
         )
-        fmriprep_input = str(nordic_bids_input_dir(derivatives_dir))
+        return str(nordic_bids_input_dir(derivatives_dir)), {}
+    return str(paths["bids_dir"]), {}
 
-    # A session filter restricts fMRIPrep to one session (multi-session only);
-    # a declared T1w rec- label restricts the anatomical to the image the
-    # freesurfer stage reads. The selection runs whether or not a label is
-    # declared: with none, it is what refuses a subject holding one scan under
-    # two labels, which fMRIPrep would otherwise average with itself.
+
+def _fmriprep_t1w_rec(config: Config, subject: str) -> str:
+    """The declared T1w ``rec-`` label, refusing a subject that needs one and has none.
+
+    The selection runs whether or not a label is declared: with none, it is what
+    refuses a subject holding one scan under two labels, which fMRIPrep would
+    otherwise average with itself.
+    """
+    from .anat import AnatSelectionError, select_t1ws, t1w_rec
+    from .freesurfer import t1w_inputs
+
     try:
-        select_t1ws(config, t1w_inputs(paths["bids_dir"], subject), subject)
+        select_t1ws(config, t1w_inputs(config["paths"]["bids_dir"], subject), subject)
     except AnatSelectionError as e:
         raise PipelineError(str(e)) from None
-    rec = t1w_rec(config)
-    filter_file = ""
-    if session or rec:
-        filter_file = str(
-            write_bids_filter(
-                Path(log_dir) / f"bids_filter_{tag_for(subject, session)}.json",
-                session=session,
-                t1w_rec=rec,
-            )
-        )
+    return t1w_rec(config)
 
-    spaces = params.get(
-        "output_spaces",
-        fp_cfg.get("output_spaces", DEFAULT_OUTPUT_SPACES),
-    )
-    if isinstance(spaces, str):
-        spaces = spaces.split()
-    anat_only = bool(params.get("anat_only", False))
-    use_derivatives = bool(params.get("use_derivatives", False))
-    # Reuse is only meaningful when this SUBJECT already has preprocessed
-    # anatomicals — in any session, because fMRIPrep's precomputed lookup is
-    # subject-scoped (see has_anat_derivatives). Without the check fMRIPrep
-    # accepts --derivatives pointing at a tree with no anat for the subject,
-    # rebuilds the anat workflow, and reports nothing — the option looks honoured
-    # but did nothing.
-    if use_derivatives and not has_anat_derivatives(derivatives_dir, subject):
-        raise PipelineError(
-            f"Reuse anat derivatives is on, but sub-{subject} has no preprocessed "
-            "anatomicals in any session. Run fMRIPrep once with Anat-only first, or "
-            "clear the reuse option."
-        )
+
+def _fmriprep_fs_no_resume(config: Config, subject: str) -> bool:
+    """Whether to pass ``--fs-no-resume``, refusing when the external recon is not ready."""
+    derivatives_dir = config["paths"]["derivatives_dir"]
     # External FreeSurfer recon (TODO #7.7, docs/pipeline-extras.md §9). The
     # recon sits at fMRIPrep's default fs_subjects_dir, so no path flag is
     # needed — but --fs-no-resume is, and it is only sound when the recon is
@@ -376,7 +355,6 @@ def _build_fmriprep(
     # FreeSurfer 7, yielding a mixed-version surface that announces nothing
     # (the anat-reuse silent no-op, again). So the gate raises unless
     # recon_complete — done-marker plus build-stamp version — holds.
-    fs_no_resume = False
     if _use_external_fs(config):
         from .freesurfer import (
             fs_version,
@@ -395,17 +373,163 @@ def _build_fmriprep(
                 + ". Run the freesurfer stage first — submitting now would let fMRIPrep "
                 "build or resume a recon with its own bundled FreeSurfer instead."
             )
-        fs_no_resume = True
+        return True
+    return False
 
-    # Both resource knobs name the SLURM allocation. `nprocs` is the allocation's
-    # CPUs outright — fMRIPrep documents --nprocs as the budget across all its
-    # processes, which is the same quantity --cpus-per-task grants. `mem_gb` is
-    # the allocated memory, from which --mem-mb is derived (config.tool_mem_gb
-    # says why the allocation is the authoritative side of that one).
-    fp_slurm = get_slurm_resources(config, "fmriprep")
-    cpus = int(params.get("nprocs", fp_slurm["cpus"]))
-    alloc_gb = int(params.get("mem_gb", parse_mem_gb(fp_slurm["memory"])))
-    mem_gb = tool_mem_gb(config, "fmriprep", alloc_gb=alloc_gb)
+
+def _fmriprep_resources(config: Config, step: str, params: JobParams) -> tuple[dict[str, str], int]:
+    """``(allocation, mem_gb)``: the SLURM fields the knobs set, and fMRIPrep's own ceiling.
+
+    Both resource knobs name the SLURM allocation. ``nprocs`` is the allocation's
+    CPUs outright — fMRIPrep documents --nprocs as the budget across all its
+    processes, which is the same quantity --cpus-per-task grants. ``mem_gb`` is
+    the allocated memory, from which --mem-mb is derived (config.tool_mem_gb
+    says why the allocation is the authoritative side of that one). The template
+    reads both flags from the allocation, so a raised knob moves the #SBATCH
+    directive and the tool flag together.
+    """
+    from ..config import get_slurm_resources, parse_mem_gb, tool_mem_gb
+
+    slurm = get_slurm_resources(config, step)
+    cpus = int(params.get("nprocs", slurm["cpus"]))
+    alloc_gb = int(params.get("mem_gb", parse_mem_gb(slurm["memory"])))
+    return (
+        {"cpus": str(cpus), "memory": f"{alloc_gb}G"},
+        tool_mem_gb(config, step, alloc_gb=alloc_gb),
+    )
+
+
+def _fmriprep_spaces(config: Config, params: JobParams) -> list[str]:
+    spaces = params.get(
+        "output_spaces", config.get("fmriprep", {}).get("output_spaces", DEFAULT_OUTPUT_SPACES)
+    )
+    return spaces.split() if isinstance(spaces, str) else list(spaces)
+
+
+def _use_subject_fit(config: Config) -> bool:
+    """Whether fMRIPrep runs as a whole-subject fit and per-session writes."""
+    from .subject_fit import SubjectFitError, subject_fit
+
+    try:
+        return subject_fit(config)
+    except SubjectFitError as exc:
+        raise PipelineError(str(exc)) from exc
+
+
+def _check_subject_fit(config: Config, subject: str, extra_flags: str) -> None:
+    """What the fit and the write both refuse: the version, the flags and the session list."""
+    from .subject_fit import SubjectFitError, flags_conflict, join_conflict, version_conflict
+
+    try:
+        conflict = (
+            version_conflict(config.get("containers", {}).get("fmriprep_version", ""))
+            or flags_conflict(extra_flags)
+            or join_conflict(config, subject)
+        )
+    except SubjectFitError as exc:
+        raise PipelineError(str(exc)) from exc
+    if conflict:
+        raise PipelineError(conflict)
+
+
+def _subject_fit_write_args(config: Config, subject: str, session: str) -> dict[str, Any]:
+    """How one session is written when the subject was fitted as a whole.
+
+    A joined session reuses every transform the fit wrote. A run-level one reuses
+    only the anatomy, through a view holding nothing else: pointed at the whole
+    tree, a rerun would pick up its own earlier transforms, which after a new fit
+    lead to an anatomical image that no longer exists.
+    """
+    from .fmriprep import has_anat_derivatives
+    from .subject_fit import fit_problems, reference_files, run_level_sessions
+
+    if session in run_level_sessions(config, subject):
+        derivatives_dir = config["paths"]["derivatives_dir"]
+        if not has_anat_derivatives(derivatives_dir, subject) or not all(
+            f.is_file() for f in reference_files(config, subject)
+        ):
+            raise PipelineError(
+                f"sub-{subject} has no finished fMRIPrep fit. ses-{session} is preprocessed on "
+                "its own, but on the anatomy the fit writes. Run the fMRIPrep fit stage first."
+            )
+        return {"coreg_level": "run", "anat_view": True}
+    problem = fit_problems(config, subject, session)
+    if problem:
+        raise PipelineError(
+            f"Refusing to write ses-{session}: {problem}. fMRIPrep would rebuild the subject's "
+            "alignment from this session alone and overwrite the shared one. Run the fMRIPrep "
+            f"fit stage for sub-{subject} again, then its sessions."
+        )
+    return {"coreg_level": "subject", "anat_view": False}
+
+
+def _build_fmriprep(
+    config: Config, subject: str, session: str, log_dir: str, params: JobParams
+) -> tuple[str, TemplateContext]:
+    from .fmriprep import (
+        has_anat_derivatives,
+        session_tracking_args,
+        session_tracking_conflict,
+        write_bids_filter,
+    )
+
+    derivatives_dir = config["paths"]["derivatives_dir"]
+    fp_cfg = config.get("fmriprep", {})
+
+    # A config error, so it precedes the container and licence checks: reporting
+    # it behind a missing one of those would bury it.
+    split = _use_subject_fit(config)
+    conflict = session_tracking_conflict(
+        _operator_flags(params, fp_cfg, "fmriprep"), "" if split else session
+    )
+    if conflict:
+        raise PipelineError(conflict)
+    extra_flags, container, fs_license, output_dir = _fmriprep_setup(config, params)
+
+    anat_only = bool(params.get("anat_only", False))
+    use_derivatives = bool(params.get("use_derivatives", False))
+    fit_args: dict[str, Any] = {}
+    if split:
+        if anat_only:
+            raise PipelineError(
+                "[fmriprep] subject_fit is on, so the fMRIPrep fit stage builds the anatomy. An "
+                "Anat-only run would replace it under sessions already aligned to it. Run the "
+                "fit stage instead."
+            )
+        _check_subject_fit(config, subject, extra_flags)
+        fit_args = _subject_fit_write_args(config, subject, session)
+        use_derivatives = True
+
+    fmriprep_input, gnc_args = _fmriprep_input(config, subject, session)
+
+    # A session filter restricts fMRIPrep to one session (multi-session only);
+    # a declared T1w rec- label restricts the anatomical to the image the
+    # freesurfer stage reads.
+    rec = _fmriprep_t1w_rec(config, subject)
+    filter_file = ""
+    if session or rec:
+        filter_file = str(
+            write_bids_filter(
+                Path(log_dir) / f"bids_filter_{tag_for(subject, session)}.json",
+                session=session,
+                t1w_rec=rec,
+            )
+        )
+
+    # Reuse is only meaningful when this SUBJECT already has preprocessed
+    # anatomicals — in any session, because fMRIPrep's precomputed lookup is
+    # subject-scoped (see has_anat_derivatives). Without the check fMRIPrep
+    # accepts --derivatives pointing at a tree with no anat for the subject,
+    # rebuilds the anat workflow, and reports nothing — the option looks honoured
+    # but did nothing.
+    if use_derivatives and not has_anat_derivatives(derivatives_dir, subject):
+        raise PipelineError(
+            f"Reuse anat derivatives is on, but sub-{subject} has no preprocessed "
+            "anatomicals in any session. Run fMRIPrep once with Anat-only first, or "
+            "clear the reuse option."
+        )
+    fs_no_resume = _fmriprep_fs_no_resume(config, subject)
+    allocation, mem_gb = _fmriprep_resources(config, "fmriprep", params)
 
     ctx = build_context(
         config,
@@ -417,7 +541,7 @@ def _build_fmriprep(
         container_path=str(container),
         fs_license=str(fs_license),
         fs_license_dir=str(fs_license.parent),
-        output_spaces=spaces,
+        output_spaces=_fmriprep_spaces(config, params),
         filter_file=filter_file,
         anat_only=anat_only,
         derivatives=output_dir if use_derivatives else "",
@@ -427,12 +551,180 @@ def _build_fmriprep(
         ),
         fs_no_resume=fs_no_resume,
         mem_gb=mem_gb,
+        **gnc_args,
+        **fit_args,
     )
-    # Both GUI knobs land on the allocation, and the template reads its `--nprocs`
-    # and `--mem-mb` from there — so a raised knob moves the #SBATCH directive and
-    # the tool flag together, which is the whole point of routing them through here.
-    ctx["slurm"] = {**ctx["slurm"], "cpus": str(cpus), "memory": f"{alloc_gb}G"}
+    ctx["slurm"] = {**ctx["slurm"], **allocation}
     return "fmriprep", ctx
+
+
+def _build_fmriprep_fit(
+    config: Config, subject: str, session: str, log_dir: str, params: JobParams
+) -> tuple[str, TemplateContext]:
+    """The whole-subject estimation. ``core/subject_fit.py`` is the design record.
+
+    Nothing already in the tree is reused, the anatomy included: a fit that read
+    its own earlier transforms would return them unchanged whatever had happened
+    to the images. The gradient-correction patch is not mounted, because only the
+    resampling uses it and a fit does none.
+    """
+    from .fmriprep import session_tracking_args, session_tracking_conflict, write_bids_filter
+    from .subject_fit import joined_sessions
+
+    if not _use_subject_fit(config):
+        raise PipelineError(
+            "[fmriprep] subject_fit is off, so nothing would read a whole-subject fit. Turn it "
+            "on in the project's code/duckbrain.toml first."
+        )
+    flags = _operator_flags(params, config.get("fmriprep", {}), "fmriprep")
+    conflict = session_tracking_conflict(flags)
+    if conflict:
+        raise PipelineError(conflict)
+    extra_flags, container, fs_license, output_dir = _fmriprep_setup(config, params)
+    _check_subject_fit(config, subject, extra_flags)
+    rec = _fmriprep_t1w_rec(config, subject)
+    fs_no_resume = _fmriprep_fs_no_resume(config, subject)
+
+    sessions = joined_sessions(config, subject)
+    if _use_gnc(config):
+        # All sessions at once, so that one message names everything still owed
+        # instead of the first session's share of it.
+        from .gnc import GncError, require_current
+
+        try:
+            require_current(config, subject, sessions)
+        except GncError as exc:
+            raise PipelineError(str(exc)) from exc
+    fmriprep_input = ""
+    for ses in sessions:
+        fmriprep_input, _ = _fmriprep_input(config, subject, ses)
+    filter_file = write_bids_filter(
+        Path(log_dir) / f"bids_filter_{subject}_fit.json", fit_sessions=sessions, t1w_rec=rec
+    )
+    allocation, mem_gb = _fmriprep_resources(config, "fmriprep_fit", params)
+    ctx = build_context(
+        config,
+        "fmriprep_fit",
+        subject=subject,
+        session="",
+        bids_dir=fmriprep_input,
+        output_dir=output_dir,
+        container_path=str(container),
+        fs_license=str(fs_license),
+        fs_license_dir=str(fs_license.parent),
+        output_spaces=_fmriprep_spaces(config, params),
+        filter_file=str(filter_file),
+        anat_only=False,
+        derivatives="",
+        extra_flags=extra_flags,
+        session_tracking_args=session_tracking_args(
+            config.get("containers", {}).get("fmriprep_version", ""), extra_flags
+        ),
+        fs_no_resume=fs_no_resume,
+        mem_gb=mem_gb,
+        fit=True,
+        coreg_level="subject",
+    )
+    ctx["slurm"] = {**ctx["slurm"], **allocation}
+    return "fmriprep", ctx
+
+
+def _gnc_fmriprep_args(config: Config, subject: str, session: str) -> dict[str, Any]:
+    """fMRIPrep's input and extra mounts when the gradient correction is on."""
+    from .gnc import GncError, build_fmriprep_input, gnc_dir, patch_binds, patch_checksums
+
+    paths = config["paths"]
+    try:
+        # The version check first: it is a config error, and staging the tree
+        # for a launch that cannot happen would bury it.
+        binds = patch_binds(config)
+        checksums = patch_checksums(config)
+        tree, gnc_map = build_fmriprep_input(config, subject, session)
+    except GncError as exc:
+        raise PipelineError(str(exc)) from exc
+    # What the map names: the warps, and the series from before unwarping.
+    source_root = (
+        f"{paths['derivatives_dir']}/nordic" if _use_nordic(config) else str(paths["bids_dir"])
+    )
+    return {
+        "bids_dir": str(tree),
+        "gnc_map": str(gnc_map),
+        "gnc_binds": [*binds, *(f"{d}:{d}:ro" for d in (gnc_dir(config), source_root))],
+        "gnc_checksums": str(checksums),
+    }
+
+
+def _build_gnc(
+    config: Config, subject: str, session: str, log_dir: str, params: JobParams
+) -> tuple[str, TemplateContext]:
+    """The gradient-nonlinearity correction. ``core/gnc.py`` is the design record."""
+    from .gnc import (
+        CURRENT,
+        GncError,
+        check_images,
+        coefficient_file,
+        file_sha256,
+        gnc_images,
+        gradunwarp_path,
+        image_state,
+        plan_tasks,
+        write_plan,
+    )
+
+    unit = f"sub-{subject}{('/ses-' + session) if session else ''}"
+    repo = Path(__file__).resolve().parents[3]
+    try:
+        coefficients = coefficient_file(config)
+        gradunwarp = gradunwarp_path(config)
+        images = gnc_images(config, subject, session)
+        if not any(i.warp_prefix for i in images):
+            raise PipelineError(f"No BOLD runs found for {unit}.")
+        check_images(images)
+        sha = file_sha256(coefficients)
+        tasks = plan_tasks([i for i in images if image_state(i, sha) != CURRENT])
+    except GncError as exc:
+        raise PipelineError(str(exc)) from exc
+    if not tasks:
+        raise PipelineError(
+            f"Every image of {unit} is already corrected with these coefficients — nothing to do."
+        )
+    plan_file = write_plan(
+        Path(log_dir) / f"gnc_plan_{tag_for(subject, session)}.json",
+        tasks,
+        coefficients=str(coefficients),
+        gradunwarp=str(gradunwarp),
+        unwarp_script=str(repo / "scripts" / "gnc" / "unwarp_series.sh"),
+    )
+    ctx = build_context(
+        config,
+        "gnc",
+        subject=subject,
+        session=session,
+        tasks=[[i.key for i in t] for t in tasks],
+        plan_file=str(plan_file),
+        fsl_module=str(config.get("gnc", {}).get("fsl_module") or "fsl"),
+        src_dir=str(repo / "src"),
+        python_cmd=sys.executable,
+    )
+    return "gnc", ctx
+
+
+def _stamp_gnc_provenance(config: Config, subject: str, session: str) -> None:
+    """Write ``derivatives/gnc``'s dataset description. Guarded, as NORDIC's is."""
+    try:
+        from .bids_metadata import write_derivative_description
+        from .gnc import gnc_dir
+
+        prov = run_provenance(config, "gnc")
+        write_derivative_description(
+            gnc_dir(config),
+            "gnc",
+            tool=prov["tool"],
+            tool_version=prov["code_source"] or prov["tool_version"],
+            source_dataset=config["paths"]["bids_dir"],
+        )
+    except Exception:
+        pass
 
 
 def _build_nordic(
@@ -892,9 +1184,15 @@ class StageSpec:
 STAGE_SPECS: dict[str, StageSpec] = {
     "ingested": StageSpec("ingested", "ingest", None, build=None, is_slurm=False),
     "converted": StageSpec("converted", "dcm2bids", "ingested", build=_build_dcm2bids),
+    "fmriprep_fit": StageSpec(
+        "fmriprep_fit", "fmriprep_fit", "converted", build=_build_fmriprep_fit, unit="subject"
+    ),
     "fmriprep": StageSpec("fmriprep", "fmriprep", "converted", build=_build_fmriprep),
     "nordic": StageSpec(
         "nordic", "nordic", "converted", build=_build_nordic, after_submit=_stamp_nordic_provenance
+    ),
+    "gnc": StageSpec(
+        "gnc", "gnc", "converted", build=_build_gnc, after_submit=_stamp_gnc_provenance
     ),
     "freesurfer": StageSpec(
         "freesurfer", "freesurfer", "converted", build=_build_freesurfer, unit="subject"
@@ -910,6 +1208,16 @@ SLURM_STAGES = tuple(s for s, spec in STAGE_SPECS.items() if spec.is_slurm)
 def _use_nordic(config: Config) -> bool:
     """Whether this project routes fMRIPrep through NORDIC (TODO #5b Case 1)."""
     return bool(config.get("nordic", {}).get("use_nordic", False))
+
+
+def _use_gnc(config: Config) -> bool:
+    """Whether fMRIPrep reads gradient-corrected images and folds the warp in."""
+    from .gnc import GncError, use_gnc
+
+    try:
+        return use_gnc(config)
+    except GncError as exc:
+        raise PipelineError(str(exc)) from exc
 
 
 def _use_external_fs(config: Config) -> bool:
@@ -928,6 +1236,10 @@ def effective_dependencies(config: Config, stage: str) -> tuple[str, ...]:
     ``use_nordic`` on — the denoised tree must exist first — and the external
     FreeSurfer recon joins as a second producer when ``use_external`` is on.
     NORDIC and the recon stage stay pure ``converted`` producers regardless.
+    The gradient correction (``use_gnc``) slots between the two: it reads what
+    fMRIPrep would have read, and fMRIPrep then waits for it instead. With
+    ``[fmriprep] subject_fit`` the same producers gate the whole-subject fit, and
+    each session waits for that as well.
 
     A tuple, not a string, since the fMRIPrep case above forced the question
     (TODO ``#5b``): two config-conditional dependencies on one stage is the
@@ -954,10 +1266,15 @@ def effective_dependencies(config: Config, stage: str) -> tuple[str, ...]:
     spec = STAGE_SPECS.get(stage)
     if spec is None:
         return ()
-    if stage == "fmriprep":
-        deps = ["nordic" if _use_nordic(config) else "converted"]
+    source = "nordic" if _use_nordic(config) else "converted"
+    if stage == "gnc":
+        return (source,)
+    if stage in ("fmriprep", "fmriprep_fit"):
+        deps = ["gnc" if _use_gnc(config) else source]
         if _use_external_fs(config):
             deps.append("freesurfer")
+        if stage == "fmriprep" and _use_subject_fit(config):
+            deps.append("fmriprep_fit")
         return tuple(deps)
     return (spec.depends_on,) if spec.depends_on else ()
 
@@ -983,7 +1300,7 @@ def _fsaverage_preflight(config: Config, stage: str, params: JobParams) -> None:
     a half-installed tree fail three hours later, silently, and leave the
     directory poisoned for every later run (``TODO.md`` ``#21``).
     """
-    if stage != "fmriprep":
+    if stage not in ("fmriprep", "fmriprep_fit"):
         return
 
     from .fmriprep import get_container_path
@@ -1006,8 +1323,25 @@ def _fsaverage_preflight(config: Config, stage: str, params: JobParams) -> None:
         raise PipelineError(str(exc)) from exc
 
 
-def _refuse_if_already_active(config: Config, job_name: str) -> None:
+def _fit_conflicts(config: Config, stage: str, subject: str) -> Callable[[str], bool] | None:
+    """Which job names must not be active beside *stage*, under ``subject_fit``.
+
+    A fit rewrites the transforms and the anatomy its sessions are written from,
+    so a fit waits for every fMRIPrep job of the subject, and they wait for it.
+    """
+    if stage not in ("fmriprep", "fmriprep_fit") or not _use_subject_fit(config):
+        return None
+    if stage == "fmriprep":
+        return lambda name: name == f"fmriprep_fit_{subject}"
+    return lambda name: name == f"fmriprep_{subject}" or name.startswith(f"fmriprep_{subject}_")
+
+
+def _refuse_if_already_active(
+    config: Config, job_name: str, conflicts: Callable[[str], bool] | None = None
+) -> None:
     """Raise if this project already has *job_name* queued or running.
+
+    *conflicts* names other jobs that must not be active either.
 
     The board's run gate reads a survey that can be minutes old, and two people
     can open the same cell; this asks Slurm again at the moment of submitting.
@@ -1020,17 +1354,20 @@ def _refuse_if_already_active(config: Config, job_name: str) -> None:
 
     account = _slurm_account(config)
     try:
-        jobs = list_jobs(account=account or None, name=job_name)
+        # By name where one name settles it; all of them when others matter too.
+        jobs = list_jobs(account=account or None, name=None if conflicts else job_name)
     except Exception:
         return
     tag, me = project_job_comment(config), current_user()
     ledger = _ledger_job_ids(config) if account else set()
     for j in jobs:
-        if j.name == job_name and belongs_to_project(j, tag, ledger, me):
+        other = conflicts is not None and conflicts(j.name)
+        if (j.name == job_name or other) and belongs_to_project(j, tag, ledger, me):
             who = "you" if j.user in ("", me) else j.user
             raise PipelineError(
-                f"{job_name} is already {j.state.lower()} as job {j.job_id}, submitted "
-                f"by {who}. Wait for it to finish, or cancel it, before launching again."
+                f"{j.name} is already {j.state.lower()} as job {j.job_id}, submitted "
+                f"by {who}. Wait for it to finish, or cancel it, before launching "
+                + (f"{job_name}: they share the subject's fit." if other else "again.")
             )
 
 
@@ -1088,7 +1425,7 @@ def advance_one(
     # tree), and a duplicate launch refused after them had already rewritten
     # files the live job is reading.
     if not export_only:
-        _refuse_if_already_active(config, job_name)
+        _refuse_if_already_active(config, job_name, _fit_conflicts(config, stage, subject))
 
     log_dir = _resolve_log_dir(config)
     Path(log_dir).mkdir(parents=True, exist_ok=True)
@@ -1187,8 +1524,10 @@ _SUBMISSION_RENAMES = {
 _STAGE_TOOL = {
     "converted": ("dcm2bids", "dcm2bids_version"),
     "fmriprep": ("fmriprep", "fmriprep_version"),
+    "fmriprep_fit": ("fmriprep", "fmriprep_version"),
     "mriqc": ("mriqc", "mriqc_version"),
     "nordic": ("nordic", None),
+    "gnc": ("gradunwarp", None),
     "freesurfer": ("freesurfer", None),
     "qsiprep": ("qsiprep", "qsiprep_version"),
 }
@@ -1221,7 +1560,7 @@ def resolve_container(config: Config, stage: str) -> Path | None:
     """
     if stage == "converted":
         from .conversion import get_container_path
-    elif stage == "fmriprep":
+    elif stage in ("fmriprep", "fmriprep_fit"):
         from .fmriprep import get_container_path
     elif stage == "mriqc":
         from .mriqc import get_container_path
@@ -1298,7 +1637,19 @@ def run_provenance(config: Config, stage: str) -> dict[str, str]:
             tool_version = tool_version or ""
             runtime = ""
 
-    if stage == "fmriprep":
+    if stage == "gnc":
+        try:
+            from .gnc import gradunwarp_path, gradunwarp_version
+
+            code_source = gradunwarp_version(gradunwarp_path(config))
+        except Exception:
+            code_source = ""
+
+    if stage in ("fmriprep", "fmriprep_fit"):
+        from .consistency import configured_arm
+
+        input_variant = configured_arm(config)
+    elif stage == "gnc":
         input_variant = "nordic" if _use_nordic(config) else "raw"
     elif stage in ("mriqc", "nordic", "freesurfer", "qsiprep"):
         input_variant = "raw"
@@ -1781,7 +2132,7 @@ def survey_live(
 
 
 #: Dependencies whose n/a grade is per unit and means "nothing to produce".
-_NA_SATISFIES = frozenset({"nordic"})
+_NA_SATISFIES = frozenset({"nordic", "gnc", "fmriprep_fit"})
 
 
 def stage_runnable(row: pd.Series, stage: str, config: Config | None = None) -> bool:
