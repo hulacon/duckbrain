@@ -13,6 +13,7 @@ import datetime
 import hashlib
 import json
 import pathlib
+import tempfile
 import time
 from collections.abc import Sequence
 from typing import Any
@@ -150,6 +151,34 @@ def read_provenance(root: pathlib.Path, dataset: pathlib.Path) -> dict[str, Any]
     return prov
 
 
+def index_dataset(root: pathlib.Path, dataset: pathlib.Path) -> pa.Table:
+    """bids2table's rows for *dataset*, ``.bidsignore`` or not.
+
+    From 2.4, bids2table leaves out what a dataset's ``.bidsignore`` lists, with
+    no way to ask otherwise. That file is for the BIDS validator: fMRIPrep writes
+    one naming its confounds, surfaces, boldrefs and transforms, because the
+    standard does not define those names yet. The catalog answers "what exists",
+    so it lists them. bids2table is given a temporary folder of links to the
+    ``sub-*`` folders, which has no ``.bidsignore``, and the two columns that
+    describe the folder are then set to the dataset's own. 2.4's columns from
+    dataset_description.json are dropped: the ``datasets`` table has them.
+    """
+    with tempfile.TemporaryDirectory(prefix="duckbrain-catalog-") as tmp:
+        stand_in = pathlib.Path(tmp) / "dataset"
+        stand_in.mkdir()
+        for subject in dataset.glob("sub-*"):
+            if subject.is_dir():
+                (stand_in / subject.name).symlink_to(subject.resolve())
+        table = b2t.index_dataset(stand_in)
+    rel = dataset.relative_to(root)
+    own = {"dataset": str(pathlib.Path(root.name) / rel), "root": str(dataset)}
+    for name, value in own.items():
+        at = table.schema.get_field_index(name)
+        table = table.set_column(at, name, pa.array([value] * table.num_rows, pa.string()))
+    described = ("dataset_name", "dataset_type", "bids_version")
+    return table.select([c for c in table.column_names if c not in described])
+
+
 def run_sweep(
     root: pathlib.Path,
     out_dir: pathlib.Path,
@@ -201,7 +230,7 @@ def run_sweep(
 
         t0 = time.monotonic()
         try:
-            table = b2t.index_dataset(dataset)
+            table = index_dataset(root, dataset)
             slug = dataset_slug(root, dataset)
             # bids2table emits its own `dataset` column; ours is the
             # root-relative path, the stable join key across the sweep
