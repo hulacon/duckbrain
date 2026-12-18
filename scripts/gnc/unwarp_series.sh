@@ -13,9 +13,10 @@
 # Differences from HCP, with reasons (docs/gradient-correction.md):
 #   - output is float: applywarp otherwise rounds to the input's integer type;
 #   - the Jacobian is applied unless --no-jacobian. HCP applies it only with
-#     UseJacobian, its default for spin-echo (TOPUP) fieldmaps and off for
-#     others. So this matches HCP with spin-echo fieldmaps and not with
-#     gradient-echo ones.
+#     UseJacobian: on by default for spin-echo (TOPUP) fieldmaps, off for every
+#     other method, including none, because a measured fieldmap's warp can fold.
+#     The gradient warp cannot fold, so duckbrain applies it always: it matches
+#     HCP with spin-echo fieldmaps and not for runs without a fieldmap.
 #
 # The output is for estimating motion, distortion and alignment. Resampling it
 # again blurs the data a second time, so keep the work files (--keep-work) and let
