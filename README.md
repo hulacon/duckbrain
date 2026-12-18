@@ -31,6 +31,7 @@ LCNI DICOMs ──► Ingest ──► BIDS Conversion ──► Preprocessing �
 | **BIDS Conversion** | [dcm2bids](https://unfmontreal.github.io/Dcm2Bids/) | Auto-inspects DICOMs, classifies series (anat/func/fmap/sbref), generates dcm2bids config JSON, runs conversion via Singularity |
 | **fMRIPrep** | [fMRIPrep](https://fmriprep.org/) | Anatomical + functional preprocessing with session isolation, split anat/func pipelines, BIDS filter support |
 | **NORDIC** | [NIFTI_NORDIC](https://github.com/SteenMoeller/NORDIC_Raw) | Thermal noise removal via MATLAB, then builds a BIDS-compatible input tree (hardlinked, no disk duplication) for fMRIPrep |
+| **Gradient correction** | [gradunwarp](https://github.com/Washington-University/gradunwarp) + FSL, as the [HCP pipelines](https://github.com/Washington-University/HCPpipelines) | Optional (`[gnc] use_gnc`). Unwarps EPIs the scanner saved uncorrected; fMRIPrep fits on them and, through a small patch, resamples the original series once with the warp folded in. See [docs/gradient-correction.md](docs/gradient-correction.md) |
 | **MRIQC** | [MRIQC](https://mriqc.readthedocs.io/) | Image quality metrics for anatomical and functional data |
 | **QC** | Built-in | IQR-based outlier detection, motion summaries, per-run keep/exclude/investigate decisions with audit history |
 

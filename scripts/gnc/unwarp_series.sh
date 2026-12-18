@@ -7,8 +7,15 @@
 #   2. FSL applywarp resamples the whole series with spline interpolation.
 #      gradunwarp's own resampling handles one 3D volume and defaults to linear.
 #   3. The warp's Jacobian rescales the intensities (--no-jacobian skips it).
-# Differences from HCP: output is float (applywarp otherwise rounds to the
-# input's integer type), and the Jacobian is applied here.
+# gradunwarp runs with its default grid and -n, as HCP calls it; the Jacobian
+# comes from convertwarp, as in HCP (gradunwarp's own has its x/y derivatives
+# swapped on master, upstream issue #28).
+# Differences from HCP, with reasons (docs/gradient-correction.md):
+#   - output is float: applywarp otherwise rounds to the input's integer type;
+#   - the Jacobian is applied unless --no-jacobian. HCP applies it only with
+#     UseJacobian, its default for spin-echo (TOPUP) fieldmaps and off for
+#     others. So this matches HCP with spin-echo fieldmaps and not with
+#     gradient-echo ones.
 #
 # The output is for estimating motion, distortion and alignment. Resampling it
 # again blurs the data a second time, so keep the work files (--keep-work) and let
