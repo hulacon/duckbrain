@@ -12,6 +12,12 @@ actual checkout (e.g. `v0.1.0-3-gabc1234`), not the release number below — see
 
 ### Added
 
+- **`docs/gradient-correction.md`: what the gradient-correction stage does and why.**
+  It covers the inputs and the exact tool calls, the step-by-step map to the HCP pipelines,
+  each difference from HCP with its reason (float output; the gradient Jacobian
+  applied always, which matches HCP with spin-echo fieldmaps but not gradient-echo
+  ones), the code duckbrain adds and why it is needed, and the checks that guard it.
+  `unwarp_series.sh`'s header now gives the same reasons.
 - **One BOLD-to-anatomy alignment per subject, in jobs of one session each.**
   fMRIPrep 26's `--bold-coreg-level subject` needs all of a subject's runs in one
   job. `[fmriprep] subject_fit = true` splits it: a new fMRIPrep fit stage
