@@ -16,6 +16,7 @@ row: a comment citing `#17.4` is answered by the `#17` ledger line, which covers
 
 **Open items, in priority order:**
 [`#49`](#49) — the 2026-12-02 code audit (59 findings); the audit's "immediate" tranche is fixed, plus F-07 and F-09 (12 findings); the rest of the cluster/pipeline tranche is next ·
+[`#50`](#50) — operator onboarding: five GitHub issues (#10–#14, label `operator-onboarding`) from a second operator's first session on a shared project; two are conversion-correctness gaps (`#50.4`, `#50.5`) and come first ·
 [`#43`](#43) — running duckbrain on mmmdata; an ordering over five
 existing capability items, not new work of its own. **Adopted for production
 conversion 2026-10-07**; `#43.4` is bridged, `#7.9` and `#10` are next ·
@@ -291,6 +292,37 @@ are addressed.**
   exact description, which every same-named series then shares.
 - F-53: `nordic_bids_input.sbatch.j2` is rendered by no stage builder
   today, so its fix is reachable from tests only.
+
+<a id="50"></a>
+## #50 — Operator onboarding: findings from a second operator's first session (2026-12-18)
+
+A second operator ran conversion on a shared project for the first time, with an
+assisting Claude session on each side. Each finding is a GitHub issue under the
+`operator-onboarding` label. The detail lives there; this item orders them and is
+the one place the open work is tracked (this file's rule).
+
+**Order: correctness first, then the guard rails, then the settings model.**
+- **`#50.5` — Converted grades complete on file count (GitHub #14, bug).** A 3D
+  image, or a dcm2niix split series (`SeriesNumber` + 1000, the trailing partial
+  volume of a run stopped by hand), can fill a `_bold` slot, and the unit turns
+  green. Add a post-conversion check: BOLD is 4D, no split series, one BIDS file
+  per source series, SBRef/BOLD pairing. Consider excluding split series in the
+  config generator's BOLD criteria too.
+- **`#50.4` — Converted auto-generates and submits a config when none is
+  reviewed (GitHub #13).** Add `[conversion] require_reviewed_config`; mark
+  generated files as unreviewed.
+- **`#50.3` — column "Run all" acts on every subject (GitHub #12).** A subject
+  filter, a per-subject run-all, and project holds that make a unit
+  non-runnable. Shares the board's filter control with `#42.7` (stage-scoped
+  filter): design the two together.
+- **`#50.1` — Setup page: overridden shared-resource fields look editable, and
+  the container warnings check the user's values, not the merged config
+  (GitHub #10, bug).** An interim fix within the current settings model;
+  `#50.2` may supersede it.
+- **`#50.2` — design: output-relevant settings live only in the project config
+  (GitHub #11).** Container versions and shared resource paths move out of the
+  user layer; lab defaults become a creation-time template; migration on Open.
+  Decide this before building `#50.1`.
 
 <a id="43"></a>
 ## #43 — Running duckbrain on mmmdata
