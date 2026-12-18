@@ -72,14 +72,20 @@ fslmaths unwarped -mul jacobian unwarped -odt float
 **Differences from HCP, and why:**
 
 1. **`--datatype=float`.** Without it `applywarp` rounds to the input's integer type.
-2. **The Jacobian is always applied.** HCP multiplies by it only when `UseJacobian`
-   is on. That is its default with spin-echo (TOPUP) distortion correction and off
-   for other fieldmap methods, because a measured fieldmap's warp can fold. HCP's
-   switch covers the gradient and fieldmap Jacobians together. Here the gradient
-   Jacobian is applied always, and fMRIPrep handles its own fieldmap Jacobian.
-   - With spin-echo (PEPOLAR) fieldmaps this matches HCP's default.
-   - With gradient-echo fieldmaps it does not: HCP's default would leave the
-     gradient Jacobian out too.
+2. **The gradient Jacobian is always applied.** HCP multiplies by a Jacobian only
+   when `UseJacobian` is on. One switch covers the gradient and fieldmap Jacobians
+   together. It defaults to on for spin-echo (TOPUP) distortion correction and off
+   for every other method, including none. HCP's stated reason: "the measured
+   fieldmap can cause the warpfield to fold over".
+
+   Here the gradient Jacobian is applied always, and fMRIPrep handles its own
+   fieldmap Jacobian. The gradient warp comes from the coefficients, so it is
+   smooth and does not fold; HCP's reason does not apply to it. The `gnc` stage
+   accepts EPI fieldmaps only, so the cases are:
+   - **runs with an EPI (PEPOLAR) fieldmap:** matches HCP's default;
+   - **runs with no fieldmap:** HCP's default (method `NONE`) would leave the
+     gradient Jacobian out. duckbrain keeps it, so every run of a subject gets the
+     same intensity treatment whether or not its session had a fieldmap.
 
 **Known edge behaviour, shared with HCP:** `applywarp` sets points that map even
 slightly outside the imaged slab to zero, so the outermost slices of the *unwarped*
