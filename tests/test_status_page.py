@@ -973,7 +973,7 @@ def sessions(project, monkeypatch):
 
     shutil.rmtree(project / "sourcedata")
     shutil.rmtree(project / "sub-01")
-    for sub in ("03", "04"):
+    for sub in ("01", "02"):
         for ses in ("01", "02"):
             _touch(project / "sourcedata" / f"sub-{sub}" / f"ses-{ses}" / "dicom" / "0001.dcm")
     calls = []
@@ -999,22 +999,22 @@ def test_a_subject_filter_limits_what_run_all_submits(sessions):
     """The column button acted on every subject, whatever the operator was
     working on: one click could launch a whole project."""
     at = AppTest.from_file(PAGE, default_timeout=60).run()
-    at.multiselect(key="board_subjects").set_value(["04"]).run()
+    at.multiselect(key="board_subjects").set_value(["02"]).run()
     assert not at.exception
-    assert not any("sub-03" in m for m in _markdowns(at))
+    assert not any("sub-01" in m for m in _markdowns(at))
 
     _open_bulk(at, "converted")
-    assert any("1 subject (sub-04), 2 session(s)" in m for m in _markdowns(at))
-    _bulk_convert(at, "bulk_confirm_converted_sub-04")
+    assert any("1 subject (sub-02), 2 session(s)" in m for m in _markdowns(at))
+    _bulk_convert(at, "bulk_confirm_converted_sub-02")
     assert not at.exception
-    assert sessions == [("converted", "04", "01"), ("converted", "04", "02")]
+    assert sessions == [("converted", "02", "01"), ("converted", "02", "02")]
 
 
 def test_a_tick_given_under_a_filter_does_not_arm_the_whole_project(sessions):
     at = AppTest.from_file(PAGE, default_timeout=60).run()
-    at.multiselect(key="board_subjects").set_value(["04"]).run()
+    at.multiselect(key="board_subjects").set_value(["02"]).run()
     _open_bulk(at, "converted")
-    at.checkbox(key="bulk_confirm_converted_sub-04").set_value(True)
+    at.checkbox(key="bulk_confirm_converted_sub-02").set_value(True)
     _open_bulk(at, "converted")
     assert not at.button(key="bulk_run_converted").disabled
 
@@ -1031,16 +1031,16 @@ def test_without_a_filter_run_all_still_covers_every_unit(sessions):
 
 def test_the_stage_filter_shows_and_runs_only_units_unfinished_there(sessions, project):
     """`converted` done for one session: filtering on it leaves the other three."""
-    _touch(project / "sub-03" / "ses-01" / "anat" / "sub-03_ses-01_T1w.nii.gz")
+    _touch(project / "sub-01" / "ses-01" / "anat" / "sub-01_ses-01_T1w.nii.gz")
     at = AppTest.from_file(PAGE, default_timeout=60).run()
-    assert _cell_key("mriqc", "03", "01") in at.session_state
+    assert _cell_key("mriqc", "01", "01") in at.session_state
 
     at.multiselect(key="board_stages").set_value(["converted"]).run()
     assert not at.exception
     # The converted session is hidden, so no column may launch anything for it.
     assert "bulkpop_mriqc" not in at.session_state
     _bulk_convert(at, "bulk_confirm_converted_unfinished in Converted")
-    assert ("converted", "03", "01") not in sessions and len(sessions) == 3
+    assert ("converted", "01", "01") not in sessions and len(sessions) == 3
 
 
 def test_a_filter_for_a_subject_this_project_lacks_is_dropped(sessions):
@@ -1054,30 +1054,30 @@ def test_a_filter_for_a_subject_this_project_lacks_is_dropped(sessions):
 
 def test_a_subjects_label_runs_a_stage_for_that_subject_only(sessions):
     at = AppTest.from_file(PAGE, default_timeout=60).run()
-    assert "subjpop_03" in at.session_state
+    assert "subjpop_01" in at.session_state
 
     def reopen():
-        at.session_state["subjpop_03"] = True
+        at.session_state["subjpop_01"] = True
         at.run()
 
     reopen()
-    at.checkbox(key="bulk_confirm_converted_03").set_value(True)
+    at.checkbox(key="bulk_confirm_converted_01").set_value(True)
     reopen()
-    at.button(key="bulk_run_converted_03").click()
+    at.button(key="bulk_run_converted_01").click()
     reopen()
     assert not at.exception
-    assert sessions == [("converted", "03", "01"), ("converted", "03", "02")]
+    assert sessions == [("converted", "01", "01"), ("converted", "01", "02")]
 
 
 def test_a_held_unit_has_no_action_and_is_in_no_run_all(sessions, project):
-    save_project_config(str(project), {"holds": {"sub-04/ses-02": "aborted", "sub-03": "waiting"}})
+    save_project_config(str(project), {"holds": {"sub-02/ses-02": "aborted", "sub-01": "waiting"}})
     at = AppTest.from_file(PAGE, default_timeout=60).run()
     assert not at.exception
-    assert _cell_key("converted", "04", "02") not in at.session_state
+    assert _cell_key("converted", "02", "02") not in at.session_state
     # Every unfinished stage of a held unit is held, so it leaves the default view.
     assert any("3 unit(s) hidden" in c.value for c in at.caption)
     _bulk_convert(at)
-    assert sessions == [("converted", "04", "01")]
+    assert sessions == [("converted", "02", "01")]
 
     next(c for c in at.checkbox if "unfinished" in c.label).set_value(False).run()
     held = [m for m in at.markdown if "held" in m.value and "pause_circle" in m.value]
@@ -1085,7 +1085,7 @@ def test_a_held_unit_has_no_action_and_is_in_no_run_all(sessions, project):
 
 
 def test_a_broken_holds_section_says_so_and_offers_nothing(sessions, project):
-    save_project_config(str(project), {"holds": {"sub 04": "typo"}})
+    save_project_config(str(project), {"holds": {"sub 02": "typo"}})
     at = AppTest.from_file(PAGE, default_timeout=60).run()
     assert not at.exception
     assert any("[holds]" in e.value for e in at.error)
@@ -1094,12 +1094,12 @@ def test_a_broken_holds_section_says_so_and_offers_nothing(sessions, project):
 
 def test_a_unit_with_no_reviewed_config_is_not_offered(sessions, project):
     save_project_config(str(project), {"conversion": {"require_reviewed_config": True}})
-    reviewed = project / "sourcedata" / "sub-03" / "ses-01" / "dcm2bids_config.json"
+    reviewed = project / "sourcedata" / "sub-01" / "ses-01" / "dcm2bids_config.json"
     _touch(reviewed, '{"descriptions": [{"datatype": "anat"}]}')
     at = AppTest.from_file(PAGE, default_timeout=60).run()
     assert not at.exception
-    assert _cell_key("converted", "03", "01") in at.session_state
-    assert _cell_key("converted", "03", "02") not in at.session_state
+    assert _cell_key("converted", "01", "01") in at.session_state
+    assert _cell_key("converted", "01", "02") not in at.session_state
     assert any("no reviewed config" in m for m in _markdowns(at))
     _bulk_convert(at)
-    assert sessions == [("converted", "03", "01")]
+    assert sessions == [("converted", "01", "01")]

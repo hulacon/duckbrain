@@ -115,9 +115,9 @@ nd_duplicates = "corrected"
 # account.
 #
 # [holds]
-# "sub-07" = "still collecting"
-# "sub-09/ses-31" = "aborted session, never convert"
-# "sub-04" = { stages = ["fmriprep"], reason = "after the check subject" }
+# "sub-02" = "still collecting"
+# "sub-03/ses-02" = "aborted session, never convert"
+# "sub-01" = { stages = ["fmriprep"], reason = "after the check subject" }
 
 # [expected] — what a session of this study is SUPPOSED to contain.
 #
