@@ -962,7 +962,7 @@ def test_the_stage_filter_shows_and_runs_only_units_unfinished_there(sessions, p
     at.multiselect(key="board_stages").set_value(["converted"]).run()
     assert not at.exception
     # The converted session is hidden, so no column may launch anything for it.
-    assert "bulkpop_mriqc" not in {k for k in at.session_state.filtered_state}
+    assert "bulkpop_mriqc" not in at.session_state
     _bulk_convert(at, "bulk_confirm_converted_unfinished in Converted")
     assert ("converted", "03", "01") not in sessions and len(sessions) == 3
 
