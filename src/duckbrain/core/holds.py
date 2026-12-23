@@ -7,9 +7,9 @@ Status board, so the only protection was the operator remembering. A hold puts
 it in ``code/duckbrain.toml``, with its reason, for everyone on the project::
 
     [holds]
-    "sub-07" = "still collecting"
-    "sub-09/ses-31" = "aborted session, never convert"
-    "sub-04" = { stages = ["fmriprep"], reason = "after the check subject" }
+    "sub-02" = "still collecting"
+    "sub-03/ses-02" = "aborted session, never convert"
+    "sub-01" = { stages = ["fmriprep"], reason = "after the check subject" }
 
 **One mechanism, enforced at** :func:`duckbrain.core.pipeline.advance_one`, which
 every launcher goes through. The board reads the same answer to draw a held cell,
