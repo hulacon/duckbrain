@@ -1002,3 +1002,69 @@ def test_a_change_between_bool_and_int_is_written(tmp_path, before, after):
     assert got == after and type(got) is type(after)
     if isinstance(after, list):
         assert type(got[0]) is type(after[0])
+
+
+# ---- settings a project takes from one person's config ----------------------
+
+
+def test_what_counts_as_inherited(tmp_path, monkeypatch):
+    from duckbrain.config import (
+        flat_settings,
+        inherited_settings,
+        load_config,
+        pin_settings,
+        save_project_config,
+        save_user_config,
+    )
+
+    monkeypatch.setenv("DUCKBRAIN_USER_CONFIG", str(tmp_path / "user.toml"))
+    save_user_config(
+        {
+            "containers": {"fmriprep_version": "1", "mriqc_version": "2"},
+            "paths": {"fs_license": ""},
+            "freesurfer": {"version": "8.1.0"},
+            "slurm": {"email": "a@b.c", "partition": "x"},
+            "recent": {"projects": ["/p"]},
+            "new_project": {"containers": {"qsiprep_version": "9"}},
+        }
+    )
+    save_project_config(tmp_path, {"containers": {"mriqc_version": "3"}, "holds": {"sub-01": "x"}})
+    inherited = inherited_settings(tmp_path)
+    assert flat_settings(inherited) == {
+        "containers.fmriprep_version": "1",
+        "freesurfer.version": "8.1.0",
+    }
+    # Still in force: nothing changes under a project until somebody writes it.
+    assert load_config(project_dir=tmp_path)["containers"]["fmriprep_version"] == "1"
+    # A starting value for new projects is in force nowhere.
+    assert load_config(project_dir=tmp_path)["containers"]["qsiprep_version"] != "9"
+
+    pin_settings(tmp_path, {**inherited, "holds": {"sub-01": "changed"}})
+    merged = load_config(project_dir=tmp_path)
+    assert inherited_settings(tmp_path) == {}
+    assert merged["containers"]["mriqc_version"] == "3" and merged["holds"] == {"sub-01": "x"}
+
+
+def test_the_board_and_the_job_record_name_inherited_settings(tmp_path, monkeypatch):
+    from duckbrain.config import (
+        load_config,
+        save_project_config,
+        save_user_config,
+        scaffold_project,
+    )
+    from duckbrain.core.consistency import check_consistency
+    from duckbrain.core.pipeline import record_request
+
+    monkeypatch.setenv("DUCKBRAIN_USER_CONFIG", str(tmp_path / "user.toml"))
+    save_user_config({"containers": {"fmriprep_version": "1"}})
+    project = tmp_path / "proj"
+    scaffold_project(project)
+    save_project_config(project, {"project": {"name": "t"}})
+    config = load_config(project_dir=project)
+
+    found = [i for i in check_consistency(config) if i.check == "personal-settings"]
+    assert len(found) == 1 and "containers.fmriprep_version" in found[0].message
+
+    record = json.loads(record_request(config, "mriqc", "01", "", "7", {}).read_text())
+    assert record["from_user_config"] == ["containers.fmriprep_version"]
+    assert record["settings"]["containers.fmriprep_version"] == "1"

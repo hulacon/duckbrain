@@ -7,6 +7,7 @@ import subprocess
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from dataclasses import field as dataclasses_field
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -205,7 +206,41 @@ def dcm2bids_config_write_path(paths: Mapping[str, str], subject: str, session: 
     return dcm2bids_config_dir(paths) / sub_ses_relpath(subject, session) / "dcm2bids_config.json"
 
 
-def save_dcm2bids_config(config_dict: Dcm2BidsConfig, output_path: str | Path) -> Path:
+#: Top-level key in a saved config holding duckbrain's own note about the file.
+#: dcm2bids reads the keys it knows by name and ignores the rest.
+CONFIG_NOTE_KEY = "_duckbrain"
+
+
+def requires_reviewed_config(config: Config) -> bool:
+    """Whether this project converts only from configs somebody reviewed."""
+    value = config.get("conversion", {}).get("require_reviewed_config", False)
+    if not isinstance(value, bool):
+        # A quoted "false" is truthy and a quoted "true" looks set: either way
+        # the project would run on the opposite of what somebody wrote.
+        raise ValueError(
+            f"[conversion] require_reviewed_config must be true or false without quotes, "
+            f"not {value!r}."
+        )
+    return value
+
+
+def is_unreviewed_config(path: str | Path) -> bool:
+    """Whether the config saved at *path* says duckbrain generated it unreviewed.
+
+    A file without the note counts as reviewed: every config saved before the
+    note existed, and every one a project supplies itself, looks like that.
+    """
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    note = data.get(CONFIG_NOTE_KEY) if isinstance(data, dict) else None
+    return isinstance(note, dict) and note.get("reviewed") is False
+
+
+def save_dcm2bids_config(
+    config_dict: Dcm2BidsConfig, output_path: str | Path, *, generated: bool = False
+) -> Path:
     """Write a dcm2bids config dict to a JSON file.
 
     Parameters
@@ -214,6 +249,9 @@ def save_dcm2bids_config(config_dict: Dcm2BidsConfig, output_path: str | Path) -
         The dcm2bids config (from dcm2bids_config.generate_config).
     output_path : path
         Where to write the JSON.
+    generated : bool
+        Nobody has looked at this config: record that in the file. Saving
+        without it is a review, and drops the note from a config that had one.
 
     Returns
     -------
@@ -221,6 +259,10 @@ def save_dcm2bids_config(config_dict: Dcm2BidsConfig, output_path: str | Path) -
         The written file path.
     """
     output_path = Path(output_path)
+    config_dict = {k: v for k, v in config_dict.items() if k != CONFIG_NOTE_KEY}
+    if generated:
+        stamp = datetime.now().astimezone().isoformat(timespec="seconds")
+        config_dict[CONFIG_NOTE_KEY] = {"generated": stamp, "reviewed": False}
     try:
         output_path.parent.mkdir(parents=True, exist_ok=True)
         with open(output_path, "w") as f:

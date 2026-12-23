@@ -31,9 +31,10 @@ except FileNotFoundError:
 paths = config.get("paths", {})
 sourcedata_dir = paths.get("sourcedata_dir", "")
 
-from duckbrain.gui.components import not_ready, require_project
+from duckbrain.gui.components import not_ready, require_project, warn_personal_settings
 
 require_project(config)
+warn_personal_settings(config)
 if not sourcedata_dir or not Path(sourcedata_dir).is_dir():
     not_ready(
         "No DICOMs have been imported into this project yet. Import them on "
@@ -60,17 +61,26 @@ bids_dir = paths.get("bids_dir", "")
 from duckbrain.core.conversion import (
     dcm2bids_config_write_path,
     get_container_path,
+    is_unreviewed_config,
     resolve_dcm2bids_config_path,
     save_dcm2bids_config,
     session_bids_exists,
 )
 from duckbrain.core.dcm2niix_probe import probe_runtime
 from duckbrain.core.ingestion import sub_ses_relpath
+from duckbrain.core.pipeline import launch_block
 
 # Compute conversion status once (rglob per session is not free on shared FS).
 converted_map = {
     (s["subject"], s["session"]): session_bids_exists(bids_dir, s["subject"], s["session"])
     for s in ingested
+}
+# Sessions this project does not allow a conversion of, and why: a hold, or no
+# reviewed config where one is required. `advance_one` refuses them too.
+blocked_map = {
+    (s["subject"], s["session"]): block.reason
+    for s in ingested
+    if (block := launch_block(config, "converted", s["subject"], s["session"])) is not None
 }
 
 with st.expander(
@@ -103,6 +113,7 @@ with st.expander(
                     "subject": s["subject"],
                     "session": s["session"] or "(none)",
                     "converted": "✓" if converted_map[(s["subject"], s["session"])] else "",
+                    "not submitted because": blocked_map.get((s["subject"], s["session"]), ""),
                 }
                 for s in ingested
             ]
@@ -118,7 +129,12 @@ with st.expander(
         help="Passes dcm2bids `--force_dcm2bids --clobber`, so existing NIfTIs "
         "and sidecars are rewritten rather than skipped.",
     )
-    target = [s for s in ingested if bulk_force or not converted_map[(s["subject"], s["session"])]]
+    target = [
+        s
+        for s in ingested
+        if (bulk_force or not converted_map[(s["subject"], s["session"])])
+        and (s["subject"], s["session"]) not in blocked_map
+    ]
 
     if st.button(
         f"Submit conversion for {len(target)} session(s)",
@@ -494,8 +510,13 @@ if _saved_config_path.exists():
     )
     _c_msg, _c_btn = st.columns([3, 1], vertical_alignment="center")
     with _c_msg:
+        _saved_what = (
+            "duckbrain generated a config for this session, and nobody has reviewed it"
+            if is_unreviewed_config(_saved_config_path)
+            else "A reviewed config for this session already exists"
+        )
         st.info(
-            f"**A reviewed config for this session already exists** (saved "
+            f"**{_saved_what}** (saved "
             f"{_saved_when}). Bulk convert and the cockpit will use *that file*, "
             "not the table below — and submitting here overwrites it."
         )

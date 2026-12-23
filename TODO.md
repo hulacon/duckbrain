@@ -16,7 +16,7 @@ row: a comment citing `#17.4` is answered by the `#17` ledger line, which covers
 
 **Open items, in priority order:**
 [`#49`](#49) — the 2026-12-02 code audit (59 findings); the audit's "immediate" tranche is fixed, plus F-07 and F-09 (12 findings); the rest of the cluster/pipeline tranche is next ·
-[`#50`](#50) — operator onboarding: five GitHub issues (#10–#14, label `operator-onboarding`) from a second operator's first session on a shared project; two are conversion-correctness gaps (`#50.4`, `#50.5`) and come first ·
+[`#50`](#50) — operator onboarding: five GitHub issues (#10–#14, label `operator-onboarding`) from a second operator's first session on a shared project; all but `#50.2`'s last step (stop merging the user config) shipped 2026-12-23 ·
 [`#43`](#43) — running duckbrain on mmmdata; an ordering over five
 existing capability items, not new work of its own. **Adopted for production
 conversion 2026-10-07**; `#43.4` is bridged, `#7.9` and `#10` are next ·
@@ -29,8 +29,7 @@ stays parked ·
 [Licensing](#licensing-follow-ups) — `#43.1` **shipped 2026-08-20**; what is
 left is the UO employee-IP answer, which does not block anything ·
 [`#42`](#42) — 100-subject scale; the cheap tranche shipped 2026-08-20, what is
-left is three unscheduled design questions, of which `#42.7` (stage-scoped
-filter) is wanted by the mmmdata campaign ·
+left is two unscheduled design questions ·
 [`#2`](#2) onboarding — the writing shipped in `v0.5.0`; a course (PSY607,
 January 2027) now drives the rest. Its GUI walk-through (2026-10-06/07) is done
 and fixed; open are a course preset, the OnDemand form defaults, the
@@ -301,28 +300,17 @@ assisting Claude session on each side. Each finding is a GitHub issue under the
 `operator-onboarding` label. The detail lives there; this item orders them and is
 the one place the open work is tracked (this file's rule).
 
-**Order: correctness first, then the guard rails, then the settings model.**
-- **`#50.5` — Converted grades complete on file count (GitHub #14, bug).** A 3D
-  image, or a dcm2niix split series (`SeriesNumber` + 1000, the trailing partial
-  volume of a run stopped by hand), can fill a `_bold` slot, and the unit turns
-  green. Add a post-conversion check: BOLD is 4D, no split series, one BIDS file
-  per source series, SBRef/BOLD pairing. Consider excluding split series in the
-  config generator's BOLD criteria too.
-- **`#50.4` — Converted auto-generates and submits a config when none is
-  reviewed (GitHub #13).** Add `[conversion] require_reviewed_config`; mark
-  generated files as unreviewed.
-- **`#50.3` — column "Run all" acts on every subject (GitHub #12).** A subject
-  filter, a per-subject run-all, and project holds that make a unit
-  non-runnable. Shares the board's filter control with `#42.7` (stage-scoped
-  filter): design the two together.
-- **`#50.1` — Setup page: overridden shared-resource fields look editable, and
-  the container warnings check the user's values, not the merged config
-  (GitHub #10, bug).** An interim fix within the current settings model;
-  `#50.2` may supersede it.
-- **`#50.2` — design: output-relevant settings live only in the project config
-  (GitHub #11).** Container versions and shared resource paths move out of the
-  user layer; lab defaults become a creation-time template; migration on Open.
-  Decide this before building `#50.1`.
+`#50.1`, `#50.3`, `#50.4` and `#50.5` (the Setup page's fields; the board filters,
+project holds and `require_reviewed_config`; the check of converted BOLD files)
+shipped 2026-12-23. What is left:
+
+- **`#50.2` — stop merging tool settings from the user config (GitHub #11).** They
+  are project settings since 2026-12-23: a new project starts with them written,
+  and an existing one is told which it still takes from a person's own config,
+  with a button that writes them in. The user layer is still merged so that no
+  project changed silently. What is left is to drop it (`config._personal_layers`
+  names what would stop applying) and refuse a launch that has no value, once
+  nobody's projects report any.
 
 <a id="43"></a>
 ## #43 — Running duckbrain on mmmdata
@@ -1060,9 +1048,9 @@ the one rejection that will refuse every remaining unit; MRIQC's flat root is
 listed once per survey rather than twice per unit; and the board paginates past
 50 units with an auto-refresh cadence that follows whether anything is queued.
 
-**What that leaves is the three design-level items below, and none is
-scheduled.** All three are real work with a decision in front of them, which is
-why they were never in the tranche. The item stays open to hold them.
+**What that leaves is the design-level items below, and none is
+scheduled.** Each is real work with a decision in front of it, which is
+why it was never in the tranche. The item stays open to hold them.
 
 **Design-level, unscheduled:**
 
@@ -1076,20 +1064,6 @@ why they were never in the tranche. The item stays open to hold them.
   rethinking the `{prefix}_{tag}` job-name join key `survey_live` matches on
   (array tasks report as `12345_3`; `_attempt_order` already anticipates the
   form). NORDIC's per-run array inside one unit is prior art in-repo.
-- **`#42.7` — a stage-scoped board filter.** `only_incomplete`
-  (`0_Project_Status.py:909`) is all-or-nothing across every stage column: it
-  hides a unit only when *every* stage is COMPLETE or NA. `_paginate`'s own
-  docstring already names the failure (`:587`) — "no help precisely mid-study,
-  when most rows *are* incomplete". mmmdata is about to be the worst case: a
-  re-preprocessing campaign makes the `fmriprep` column incomplete for ~209 units
-  *by construction*, so the default filter hides nothing and the board is five
-  pages of scrolling on every render. What is wanted is "hide the units whose
-  `converted` is done" / "show only rows where stage X needs work". The mask is a
-  one-line change (the `any(v not in _done ...)` comprehension already takes a
-  column list); the design question is the control. A stage multiselect is the
-  obvious shape and composes with the existing checkbox — a per-cell status
-  filter is more power than anyone has asked for. This reduces what `_paginate`
-  receives; do not add a second pagination story beside it.
 
 
 ---
@@ -2156,8 +2130,8 @@ plus the `ssh -L` line it prints.
 12. **The board at 100 subjects** (`#42.6`, 2026-08-20). Two looks on a
     project big enough to paginate. Does the **Page** control read as a
     control — it is an `st.number_input` above the grid, and its caption has to
-    make clear that a column's ▾ bulk still covers every unit rather than the
-    page in front of you. And does the **adaptive auto-refresh** behave: with
+    make clear that a column's ▾ bulk covers every page of what the filters show
+    rather than the page in front of you. And does the **adaptive auto-refresh** behave: with
     auto on and nothing queued the board should settle to a 5-minute beat, and
     submitting a job should return it to 30 s within one tick (the switch costs
     a full page rerun, which AppTest cannot judge the feel of).
@@ -2167,6 +2141,16 @@ plus the `ssh -L` line it prints.
    names wrapping into each other, that the fit's refusals (a list of runs or
    sessions) are legible in the cell popover, and that after a fit the unwritten
    sessions read as not started.
+14. **The board's filters, held cells and subject popovers** (2026-12-23). Do the
+   **Subjects** and **Unfinished in** boxes read as "empty means everything"?
+   Does a subject label that opens a popover (only when several of its sessions
+   are ready) line up with the plain ones below it, in a column that narrow? Is
+   a held cell's reason reachable on hover, and is the confirm tick inside
+   **Run all** clear about how many subjects it covers?
+15. **What a failed conversion check looks like** (2026-12-23). A unit that failed
+   shows one red box per bad file in its cell popover: are they legible at that
+   width? The "Outcome checks" expander's label can now also count failed and
+   unchecked conversions: does it still read on one line?
 
 **Dark theme is deliberately not an entry** — it is `#8`'s, with the two specific
 traps already named there. But `#8` and this item want the same session, and that

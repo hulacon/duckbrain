@@ -1490,3 +1490,26 @@ def test_convert_does_not_submit_from_a_config_it_could_not_write(project, monke
     assert not at.exception
     assert any("dcm2bids_config_dir" in e.value for e in at.error)
     assert not submitted
+
+
+def test_bulk_convert_leaves_out_what_the_project_holds_back(project):
+    save_project_config(str(project), {"holds": {"sub-001/ses-01": "aborted session"}})
+    at = AppTest.from_file(PAGE, default_timeout=60).run()
+    assert not at.exception
+    button = at.button(key="bulk_submit")
+    assert button.disabled and "0 session(s)" in button.label
+    table = next(t for t in _tables(at) if "not submitted because" in t.columns)
+    assert "aborted session" in table["not submitted because"].iloc[0]
+
+
+def test_the_saved_config_notice_says_whether_anyone_reviewed_it(project):
+    from duckbrain.core.conversion import is_unreviewed_config, save_dcm2bids_config
+
+    path = project / "sourcedata" / "sub-001" / "ses-01" / "dcm2bids_config.json"
+    save_dcm2bids_config({"descriptions": []}, path, generated=True)
+    at = AppTest.from_file(PAGE, default_timeout=60).run()
+    assert any("nobody has reviewed it" in i.value for i in at.info)
+
+    next(b for b in at.button if b.label.endswith("Save Config JSON")).click().run()
+    assert not at.exception
+    assert not is_unreviewed_config(path)

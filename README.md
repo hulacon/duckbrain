@@ -181,7 +181,7 @@ A session with a project open lands on Status; a project-less one lands on Setup
 | Page | Purpose |
 |------|---------|
 | **Status** | Pipeline cockpit — one actionable board. A per-`(subject, session)` × stage grid (ingested → converted → nordic → fmriprep → mriqc) grading completion by **expected outputs** (a crashed run reads *partial*, not done) fused with **live SLURM state**. Each cell *is* the control: **▶** launches the next step (params inline, dependency-gated, no double-submit); a running/queued/failed cell opens a reference to the **exact SLURM job** — id, live squeue/sacct detail, and log tail — with **cancel** for in-flight jobs and **re-run** for failed ones. Column headers run a whole stage (guarded). Job tracking (the former Job Monitor) is folded in as an **All SLURM jobs** panel — active + recent history + arbitrary-job-id log lookup — the catch-all for jobs not tied to a cell. Plus a durable submission log and provenance/consistency checks. See `docs/pipeline-cockpit.md`. |
-| **Setup** | First-run wizard — pick the project directory, set SLURM settings and shared container/license locations. Writes shared settings to `~/.config/duckbrain/config.toml` and project settings to `<project>/code/duckbrain.toml`. |
+| **Setup** | First-run wizard — pick the project directory, set SLURM settings, tool versions, and container/license locations. Writes them to `<project>/code/duckbrain.toml`, and your own preferences to `~/.config/duckbrain/config.toml`. |
 | **Preprocessing** | Tabbed interface for fMRIPrep, NORDIC, and MRIQC — select subjects/sessions, configure options, submit SLURM jobs or export scripts. |
 | **Guide** | Orientation — what each page is for and where to start — plus the signpost for first-time cluster users, pointing at the newcomer guide ([docs/new-to-talapas.md](docs/new-to-talapas.md)). The guide itself lives in the repo — not in the GUI — so it is readable *before* any setup, by exactly the people who can't launch the GUI yet. |
 | **BIDSification ▸ Ingestion** | Browse LCNI DICOM sessions, auto-assign BIDS subject/session labels by date, symlink or copy into sourcedata. |
@@ -200,13 +200,19 @@ deep-merge over earlier ones:
 
 1. **`config/base.toml`** — shipped defaults (committed to git; don't edit).
 2. **User config** — `~/.config/duckbrain/config.toml` (or
-   `$DUCKBRAIN_USER_CONFIG`). Shared machine-level resources reused across every
-   project: `containers_dir`, `fs_license`, `nordic_toolbox_dir`, container
-   version pins, SLURM email.
+   `$DUCKBRAIN_USER_CONFIG`). Only what is about you: your SLURM email, your
+   recent projects, and your starting values for new projects.
 3. **`config/local.toml`** — *legacy*, still merged if present but no longer the
    intended place for settings.
 4. **Project config** — `<project_dir>/code/duckbrain.toml`. Everything specific
-   to one study: name, `dcm_source`, `use_sessions`, SLURM account/partition.
+   to one study: name, `dcm_source`, `use_sessions`, SLURM account/partition, and
+   **everything that can change a result**: container versions, `containers_dir`,
+   `fs_license`, `nordic_toolbox_dir`, `work_dir`. Setup writes them when it
+   creates a project, so everyone on it runs the same thing.
+
+A user config from an earlier version may still hold tool versions and paths.
+They still apply, and duckbrain names them and offers to write them into the
+project; until then, someone else on the project may run something different.
 
 The **project directory is the anchor** — `bids_dir`, `sourcedata_dir`,
 `derivatives_dir`, `code_dir`, and `log_dir` are derived from it. Choose it via
@@ -218,12 +224,7 @@ The GUI's **Project Setup** page writes both the user and project config for you
 is the fallback. Example shapes:
 
 ```toml
-# ~/.config/duckbrain/config.toml  — shared across your projects
-[paths]
-containers_dir = "/projects/mylab/containers"
-fs_license = "/home/me/licenses/fs_license.txt"
-nordic_toolbox_dir = "/home/me/NORDIC_Raw"   # only if using NORDIC
-
+# ~/.config/duckbrain/config.toml  — about you
 [slurm]
 email = "me@uoregon.edu"
 ```
@@ -236,6 +237,14 @@ name = "my_study"
 [dcm_source]
 group = "mylab"
 project = "my_study"
+
+[paths]
+containers_dir = "/projects/mylab/containers"
+fs_license = "/projects/mylab/licenses/fs_license.txt"
+nordic_toolbox_dir = "/projects/mylab/NORDIC_Raw"   # only if using NORDIC
+
+[containers]
+fmriprep_version = "25.2.5"
 
 [slurm]
 account = "mylab"

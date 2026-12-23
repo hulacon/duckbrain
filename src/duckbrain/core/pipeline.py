@@ -34,6 +34,7 @@ import pandas as pd
 from ..slurm.monitor import JobInfo, current_user, job_history, list_jobs
 from ..slurm.submit import archived_script_path, export_script, submit_job
 from ..slurm.templates import build_context, render_sbatch
+from .holds import Hold, HoldsError, parse_holds
 from .surveyor import STAGES, Status, survey_project
 
 if TYPE_CHECKING:
@@ -194,6 +195,7 @@ def _build_dcm2bids(
                 container=container_path,
             ),
             cfg_path,
+            generated=True,
         )
     ctx = build_context(
         config,
@@ -766,7 +768,7 @@ def _build_nordic(
     if not toolbox:
         raise PipelineError(
             "paths.nordic_toolbox_dir is not set. Point it at a NORDIC_Raw checkout "
-            "(Setup page, or [paths] in your user config)."
+            "(Setup page, or [paths] in the project config)."
         )
     if not (Path(toolbox) / "NIFTI_NORDIC.m").is_file():
         raise PipelineError(
@@ -1378,6 +1380,82 @@ def _refuse_if_already_active(
             )
 
 
+@dataclass(frozen=True)
+class LaunchBlock:
+    """Why the project does not allow a launch that is otherwise possible.
+
+    ``kind`` is ``"held"`` or ``"unreviewed"``; ``reason`` is a sentence for the
+    operator.
+    """
+
+    kind: str
+    reason: str
+
+
+def project_holds(config: Config) -> list[Hold]:
+    """The project's ``[holds]``, checked against the stages that exist.
+
+    Raises :class:`~duckbrain.core.holds.HoldsError` when the section is wrong.
+    """
+    return parse_holds(
+        config, SLURM_STAGES, [s for s in SLURM_STAGES if STAGE_SPECS[s].unit == "subject"]
+    )
+
+
+def launch_block(config: Config, stage: str, subject: str, session: str) -> LaunchBlock | None:
+    """The project's own objection to launching *stage* for this unit, or ``None``.
+
+    Read by the board to draw the cell and by :func:`advance_one` to refuse, so
+    the two cannot disagree. A ``[holds]`` section that cannot be read blocks
+    every launch: ignoring it would launch exactly what someone tried to stop.
+
+    A session's hold does not reach a stage that runs once per subject, which
+    has no session to match. Hold the subject for that.
+    """
+    if STAGE_SPECS[stage].unit == "subject":
+        session = ""
+    try:
+        holds = project_holds(config)
+    except HoldsError as exc:
+        return LaunchBlock("held", f"{exc} Nothing launches until this is fixed.")
+    for hold in holds:
+        if hold.covers(stage, subject, session):
+            return LaunchBlock("held", f"{hold.unit} is held by this project: {hold.reason}")
+    if stage == "converted":
+        return _unreviewed_block(config, subject, session)
+    return None
+
+
+def _unreviewed_block(config: Config, subject: str, session: str) -> LaunchBlock | None:
+    """Set when the project converts only from reviewed configs and this unit has none."""
+    from .conversion import (
+        dcm2bids_config_write_path,
+        is_unreviewed_config,
+        requires_reviewed_config,
+        resolve_dcm2bids_config_path,
+    )
+
+    try:
+        if not requires_reviewed_config(config):
+            return None
+    except ValueError as exc:
+        return LaunchBlock("unreviewed", str(exc))
+    path = resolve_dcm2bids_config_path(config["paths"], subject, session)
+    if not path.exists():
+        wanted = dcm2bids_config_write_path(config["paths"], subject, session)
+        problem = f"There is no reviewed config at {wanted}."
+    elif is_unreviewed_config(path):
+        problem = f"duckbrain generated {path} and nobody has reviewed it."
+    else:
+        return None
+    return LaunchBlock(
+        "unreviewed",
+        f"{problem} This project converts only from reviewed configs "
+        "([conversion] require_reviewed_config). Review the session on the "
+        "Conversion page and press Save Config JSON.",
+    )
+
+
 def advance_one(
     config: Config,
     stage: str,
@@ -1413,7 +1491,8 @@ def advance_one(
     Raises
     ------
     PipelineError
-        Unknown/non-SLURM stage, or a stage precondition failed (missing license,
+        Unknown/non-SLURM stage, a unit the project holds back
+        (:func:`launch_block`), or a stage precondition failed (missing license,
         no BOLD runs, etc.).
     """
     spec = STAGE_SPECS.get(stage)
@@ -1426,6 +1505,11 @@ def advance_one(
     # and live-state join all agree without each knowing about stage units.
     if spec.unit == "subject":
         session = ""
+
+    # An export too: the script it writes is one somebody will sbatch.
+    blocked = launch_block(config, stage, subject, session)
+    if blocked is not None:
+        raise PipelineError(blocked.reason)
 
     job_name = f"{spec.job_prefix}_{spec.job_tag(subject, session)}"
     # Before the build: builders write (a BIDS filter file, the NORDIC input
@@ -1760,6 +1844,14 @@ def request_path_for(config: Config, job_id: str) -> Path:
     return Path(_resolve_log_dir(config)) / _REQUESTS_DIR / f"{job_id}.json"
 
 
+def _inherited(config: Config) -> Config:
+    """The settings this project takes from the user's config; none if unknown."""
+    code_dir = config.get("paths", {}).get("code_dir")
+    from ..config import inherited_settings
+
+    return inherited_settings(Path(code_dir).parent) if code_dir else {}
+
+
 def record_request(
     config: Config,
     stage: str,
@@ -1782,6 +1874,7 @@ def record_request(
     renderable, not JSON-native — a ``Path`` must degrade to its string, never
     take the record down.
     """
+    from ..config import flat_settings, tool_settings
     from .bids_metadata import duckbrain_version
 
     request = {
@@ -1798,6 +1891,11 @@ def record_request(
         "job_id": str(job_id),
         "user": current_user(),
         "request": request,
+        # What the study's own config resolved to, and which of it came from the
+        # submitter's config instead: two records of one unit that differ here
+        # ran different pipelines.
+        "settings": flat_settings(tool_settings(config)),
+        "from_user_config": sorted(flat_settings(_inherited(config))),
     }
     path = request_path_for(config, job_id)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -2145,10 +2243,25 @@ _NA_SATISFIES = frozenset({"nordic", "gnc", "fmriprep_fit"})
 def stage_runnable(row: pd.Series, stage: str, config: Config | None = None) -> bool:
     """Whether *stage* can be launched now for the unit in *row* (a survey_live row).
 
+    True when the stage is ready (:func:`stage_ready`) and, given a *config*, the
+    project does not hold it back (:func:`launch_block`). This is the cockpit's
+    per-cell run gate.
+    """
+    if not stage_ready(row, stage, config):
+        return False
+    return (
+        config is None
+        or launch_block(config, stage, str(row["subject"]), str(row["session"])) is None
+    )
+
+
+def stage_ready(row: pd.Series, stage: str, config: Config | None = None) -> bool:
+    """Whether the pipeline's own state allows launching *stage* for this unit.
+
     True when the stage is SLURM-launchable, not already complete, has no active
-    (running/queued) job, and its dependency stage is complete. This is the
-    cockpit's per-cell run gate — it deliberately excludes re-running a COMPLETE
-    stage (that's a separate "advanced" affordance).
+    (running/queued) job, and its dependency stage is complete. It deliberately
+    excludes re-running a COMPLETE stage (that's a separate "advanced"
+    affordance).
 
     When *config* is supplied, dependencies are resolved via
     :func:`effective_dependencies`, so a ``use_nordic`` project gates fMRIPrep on

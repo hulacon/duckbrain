@@ -37,8 +37,9 @@ provided by the project**. Read the project's own config,
 - If it names `containers_dir`, `fs_license` and `work_dir`, those are the
   ones every job in this project uses. **The project config is merged last,
   so it wins over your own user config.** You do not need your own copies.
-- If it does not, you need your own, set up as in
-  [Quickstart §2–3](../QUICKSTART.md#2-acquire-the-containers-and-nordic).
+- If it does not, ask the owner to open **Setup** and save the project's tools
+  and paths. Until then your jobs use the values in your own config, which may
+  be another version than theirs. duckbrain warns when that is so.
 
 Your user config (`~/.config/duckbrain/config.toml`) then holds only things
 that are about you: your Slurm email, if you want one, and the list of
@@ -73,6 +74,14 @@ session your labmate is processing reads *running* for you too, its cell says
 who submitted it, and its Run button is gone. Launching also re-checks Slurm
 at the moment of submitting, and refuses if someone on the project already has
 that job queued or running.
+
+**Some cells may read *held*.** The project's config can hold back subjects or
+sessions, for all stages or some (`[holds]` in `code/duckbrain.toml`). Hover over
+the cell for the reason. You cannot launch them from any page; ask the owner if
+you think a hold is out of date.
+
+**To work on one subject**, choose it in the **Subjects** filter above the board.
+Every **Run all** is then limited to it.
 
 Two limits:
 - **Without an account in the project config, you see only your own jobs.**

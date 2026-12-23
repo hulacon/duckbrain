@@ -282,8 +282,22 @@ the queue nothing it measures can change by itself. The interval is fixed when
 the fragment is decorated, so switching cadence costs a full page rerun; the
 fragment asks for one at the moment the queue empties or fills, which is exactly
 as often as the answer changes. The board also **paginates past 50 units**, and
-the bulk lists are built from the full matrix beforehand so a column's "run all"
-never quietly means "run this page".
+the bulk lists are built from every filtered row beforehand so a column's "run
+all" never quietly means "run this page".
+
+**Run all covers what the filters show.** The subject filter, the stage filter
+and the "unfinished" box choose the rows; the bulk lists are built from those
+rows. The popover's title and caption name the scope, and its confirm tick
+belongs to that scope, so a tick given for one subject is not still set after the
+filter is cleared. An empty filter means everything.
+
+**Holds** (`core/holds.py`) are the project's own refusals, kept in `[holds]` in
+its config. `pipeline.launch_block` answers "may this unit run this stage?" for
+both the board and `advance_one`, so a held cell and a refused launch are one
+rule. `require_reviewed_config` is the same kind of refusal and goes through the
+same function. Held cells count apart from *missing*, and a unit whose only
+unfinished stages are held leaves the "unfinished" view, with a line saying how
+many did.
 
 **Safety guards:**
 - Never show run on `running`/`queued`.

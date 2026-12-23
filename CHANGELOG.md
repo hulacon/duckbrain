@@ -10,6 +10,27 @@ actual checkout (e.g. `v0.1.0-3-gabc1234`), not the release number below — see
 
 ## [Unreleased]
 
+### Changed
+
+- **Tool versions and paths belong to the project, not to whoever launches.**
+  Container versions, the containers directory, the FreeSurfer license, the
+  NORDIC toolbox and the scratch directory are now project settings on the Setup
+  page, saved in `code/duckbrain.toml`. A new project starts with them written
+  down. Before, they came from each person's own config unless the project
+  happened to set them, so two people on one project could run different
+  versions.
+  - **Existing projects do not change by themselves.** A value still taken from
+    your own config stays in force. Setup, Status, Conversion and Preprocessing
+    name it, and Setup writes it into the project with one button.
+  - Setup's fields now show the value a job will use, and its container checks
+    look where the job will look. They showed and checked your own values even
+    when the project set others.
+  - Setup's last section is now **Your preferences**: your SLURM email, and a
+    button that saves this project's tools as the starting values for your new
+    projects.
+  - Each job's request record lists the tool settings it ran with and which came
+    from the submitter's own config.
+
 ### Added
 
 - **A converted BOLD is checked, not only counted.** The Converted stage graded a
@@ -25,6 +46,21 @@ actual checkout (e.g. `v0.1.0-3-gabc1234`), not the release number below — see
   `python -m duckbrain.core.conversion_check project --project-dir <project>`.
   A session that fails can become runnable again under Converted, so look before
   using Run all. `docs/sanity-checks.md` has the rules.
+- **The Status board can be limited to some subjects, and to stages with work
+  left.** Two filters above the board, **Subjects** and **Unfinished in**, limit
+  the rows. A column's **Run all** now covers exactly the rows the filters show,
+  on every page, and its title says which subjects that is. A subject with
+  several ready sessions also has a **Run all** of its own, on its label. With no
+  filter set, Run all covers what it did before.
+- **Project holds.** `[holds]` in `code/duckbrain.toml` names subjects or sessions
+  the project does not want launched, each with a reason, for every stage or only
+  some. They show as *held* on the board, and no page can launch them. A mistake
+  in the section stops every launch and says what is wrong, instead of leaving a
+  hold that does nothing.
+- **`[conversion] require_reviewed_config`.** When true, a session converts only
+  from a dcm2bids config somebody reviewed; duckbrain does not generate one.
+  Off by default. Either way, a config duckbrain generates now says in the file
+  that it is unreviewed, until it is saved from the Conversion page.
 - **`docs/gradient-correction.md`: what the gradient-correction stage does and why.**
   It covers the inputs and the exact tool calls, the step-by-step map to the HCP pipelines,
   each difference from HCP with its reason (float output; the gradient Jacobian
