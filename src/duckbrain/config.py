@@ -3,8 +3,8 @@
 Layers, deep-merged (later wins):
 
   1. base.toml       shipped defaults (repo ``config/``, or ``DUCKBRAIN_CONFIG_DIR``)
-  2. user config     shared machine resources reused across projects — containers,
-                     FreeSurfer license, NORDIC toolbox, SLURM account/email.
+  2. user config     what is about one person: their SLURM email, their recent
+                     projects, their starting values for new ones.
                      ``~/.config/duckbrain/config.toml`` (or ``DUCKBRAIN_USER_CONFIG``)
   3. local.toml      [legacy] optional overrides next to base.toml, if present
   4. project config  project-specific settings that live INSIDE the project:
@@ -14,6 +14,14 @@ The **project directory is the anchor**: ``sourcedata/``, ``derivatives/`` and
 ``code/`` are derived from it automatically, so a user only has to point
 duckbrain at one directory. The project is chosen via ``load_config(project_dir=...)``
 or the ``DUCKBRAIN_PROJECT_DIR`` environment variable.
+
+**Anything that can change an output belongs in the project config.** Two people
+on one project otherwise run different pipelines: the version, container or
+licence file came from whoever pressed the button. The user layer used to hold
+those, and a value still there is still merged, so no existing project changes
+under its owner; it is reported (:func:`inherited_settings`) until it is written
+into the project (:func:`pin_settings`). A new project starts with them written
+(:func:`seed_project_config`).
 """
 
 from __future__ import annotations
@@ -53,9 +61,14 @@ Config = dict[str, Any]
 PROJECT_ENV = "DUCKBRAIN_PROJECT_DIR"
 USER_CONFIG_ENV = "DUCKBRAIN_USER_CONFIG"
 
-# Keys under [paths] that name shared, machine-level resources — these come from
-# the user config and are NOT derived from the project directory.
-_SHARED_PATH_KEYS = ("containers_dir", "fs_license", "nordic_toolbox_dir")
+# Keys under [paths] a project states for itself, because no path can be derived
+# for them from the project directory.
+TOOL_PATH_KEYS = ("containers_dir", "fs_license", "nordic_toolbox_dir", "work_dir")
+
+# User-config sections that are about a person rather than a study, so a project
+# never has to state them. [slurm] decides where and how long a job runs, not
+# what it computes. [new_project] is only ever read by `seed_project_config`.
+_PERSONAL_SECTIONS = ("recent", "slurm", "new_project")
 
 
 def _deep_update(base: Config, override: Config) -> Config:
@@ -314,6 +327,95 @@ def load_config(
     return config
 
 
+def _personal_layers() -> Config:
+    """What this person's own config files supply that belongs in a project."""
+    layer = _load_toml(user_config_path())
+    try:
+        _deep_update(layer, _load_toml(_find_config_dir() / "local.toml"))
+    except FileNotFoundError:
+        pass
+    return {k: v for k, v in layer.items() if k not in _PERSONAL_SECTIONS}
+
+
+def _missing_from(layer: Config, project: Config) -> Config:
+    """The settings in *layer* that *project* does not state itself."""
+    out: Config = {}
+    for key, value in layer.items():
+        if isinstance(value, dict):
+            stated = project.get(key)
+            nested = _missing_from(value, stated if isinstance(stated, dict) else {})
+            if nested:
+                out[key] = nested
+        elif key not in project and value != "":
+            out[key] = value
+    return out
+
+
+def inherited_settings(project_dir: str | Path) -> Config:
+    """Settings this project takes from the user's own config, as nested sections.
+
+    Each is a value the next person to open the project may not have, so the same
+    launch can run another version for them. Empty once the project states them.
+    """
+    return _missing_from(_personal_layers(), _load_toml(project_config_path(project_dir)))
+
+
+def flat_settings(settings: Config, prefix: str = "") -> dict[str, Any]:
+    """Nested sections as ``{"containers.fmriprep_version": ...}``, for display."""
+    out: dict[str, Any] = {}
+    for key, value in settings.items():
+        if isinstance(value, dict):
+            out.update(flat_settings(value, f"{prefix}{key}."))
+        else:
+            out[prefix + key] = value
+    return out
+
+
+def pin_settings(project_dir: str | Path, settings: Config) -> Path:
+    """Write *settings* into the project config, never over a value it has."""
+    path = project_config_path(project_dir)
+    stored = _load_toml(path)
+    _deep_update(stored, _missing_from(settings, stored))
+    return _dump_toml(path, stored)
+
+
+def tool_settings(config: Config) -> Config:
+    """The tool versions and shared paths *config* resolves to, unset ones left out."""
+    paths = config.get("paths", {})
+    return {
+        "paths": {k: paths[k] for k in TOOL_PATH_KEYS if paths.get(k)},
+        "containers": {k: v for k, v in config.get("containers", {}).items() if v},
+    }
+
+
+def seed_project_config(project_dir: str | Path) -> Path | None:
+    """Give a project with no config of its own the current starting values.
+
+    They are written out, not looked up at each launch, so the project says what
+    it runs and stays that way when a default or somebody's own config changes.
+    Taken from the person's saved starting values, then the rest of their config,
+    then the shipped defaults. ``None`` when the project already has a config.
+    """
+    path = project_config_path(project_dir)
+    if path.exists():
+        return None
+    start = tool_settings(_load_toml(_find_config_dir() / "base.toml"))
+    _deep_update(start, _personal_layers())
+    saved = _load_toml(user_config_path()).get("new_project", {})
+    if isinstance(saved, dict):
+        _deep_update(start, saved)
+    return _dump_toml(path, {k: v for k, v in start.items() if v})
+
+
+def save_starting_values(settings: Config) -> Path:
+    """Keep *settings* as this person's starting values for new projects.
+
+    A section of its own, and never merged: writing them where the live settings
+    used to go would change every project that has not stated its own.
+    """
+    return save_user_config({"new_project": settings})
+
+
 def get_slurm_resources(config: Config, step: str) -> dict[str, Any]:
     """Get SLURM resource settings for a pipeline step.
 
@@ -564,7 +666,7 @@ def _save_sections(
 
 
 def save_user_config(data: Config, owned: Mapping[str, Sequence[str]] | None = None) -> Path:
-    """Update the user-level config (shared machine resources).
+    """Update the user-level config (one person's own settings).
 
     Section-scoped; see :func:`_save_sections`. Preserves ``[recent]``, which the
     Setup page renders but never writes.

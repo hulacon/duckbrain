@@ -48,7 +48,7 @@ def _button(at, label):
     raise AssertionError(f"no button labelled {label!r}; have {[b.label for b in at.button]}")
 
 
-@pytest.mark.parametrize("label", ["Save project settings", "Save shared resources"])
+@pytest.mark.parametrize("label", ["Save project settings", "Save your preferences"])
 def test_save_buttons_confirm_with_a_toast(project, label):
     at = _open(project)
     assert not at.exception
@@ -104,8 +104,8 @@ def test_save_project_settings_keeps_hand_written_slurm_overrides(project):
     assert stored["memory"] == "64G"
 
 
-def test_save_shared_resources_keeps_user_level_slurm_keys(project, tmp_path):
-    """The shared-resources button writes only [slurm].email — the rest is not its.
+def test_saving_preferences_keeps_user_level_slurm_keys(project, tmp_path):
+    """The preferences button writes only [slurm].email — the rest is not its.
 
     A user-level `mail_type` or account applies to every project; the button that
     edits one email address must not be able to delete them.
@@ -120,7 +120,7 @@ def test_save_shared_resources_keeps_user_level_slurm_keys(project, tmp_path):
     for ti in at.text_input:
         if ti.label == "SLURM email":
             ti.set_value("ben@example.edu")
-    _button(at, "Save shared resources").click().run()
+    _button(at, "Save your preferences").click().run()
     assert not at.exception
 
     stored = _load_toml(tmp_path / "user_config.toml")["slurm"]
@@ -133,7 +133,7 @@ def test_user_config_env_is_respected(project, tmp_path):
     real = Path.home() / ".config" / "duckbrain" / "config.toml"
     before = real.read_bytes() if real.exists() else None
     at = _open(project)
-    _button(at, "Save shared resources").click().run()
+    _button(at, "Save your preferences").click().run()
     assert not at.exception
     assert (tmp_path / "user_config.toml").exists()
     assert (real.read_bytes() if real.exists() else None) == before
@@ -204,34 +204,85 @@ def test_pickers_follow_a_project_switch(project, tmp_path, monkeypatch):
     assert not any(ti.value == "/dicom/A" for ti in at.text_input)
 
 
-def test_shared_resources_show_the_shared_value_not_the_projects(project, tmp_path):
-    """The section saves to the user config, so it must display the user config.
+def test_tool_fields_show_what_this_projects_jobs_use(project, tmp_path):
+    """They showed the user's own value beside a project that pinned another, and
+    checked the containers against it: a missing image was reported for a
+    directory no job would look in."""
+    from duckbrain.config import _load_toml, save_project_config, save_user_config
 
-    Seeded from the merged config it showed the *project's* pin under a heading
-    that says "all your projects", and saving pushed that pin onto every other
-    project.
-    """
-    from duckbrain.config import save_project_config, save_user_config
-
-    save_user_config({"containers": {"fmriprep_version": "24.1.1"}})
-    save_project_config(str(project), {"containers": {"fmriprep_version": "23.2.0"}})
+    containers = tmp_path / "containers"
+    containers.mkdir()
+    for name, ver in (("dcm2bids", "3.2.0"), ("fmriprep", "23.2.0"), ("mriqc", "24.0.2")):
+        (containers / f"{name}-{ver}.sif").write_bytes(b"")
+    save_user_config(
+        {"containers": {"fmriprep_version": "24.1.1"}, "paths": {"containers_dir": "/nope"}}
+    )
+    save_project_config(
+        str(project),
+        {
+            "containers": {"fmriprep_version": "23.2.0"},
+            "paths": {"containers_dir": str(containers), "sourcedata_dir": "/elsewhere"},
+        },
+    )
+    before = _load_toml(tmp_path / "user_config.toml")
 
     at = _open(project)
     assert not at.exception
-    versions = [ti.value for ti in at.text_input if ti.label == "fMRIPrep version"]
-    assert versions == ["24.1.1"], "shared field must show the shared value"
-    # ...and the project's divergence is stated rather than hidden.
-    assert any("23.2.0" in i.value for i in at.info)
+    assert [ti.value for ti in at.text_input if ti.label == "fMRIPrep version"] == ["23.2.0"]
+    assert not any("Container not found" in m.value for m in at.markdown)
+    assert not any("does not exist" in m.value for m in at.markdown)
+
+    _button(at, "Save project settings").click().run()
+    assert not at.exception
+    assert _load_toml(tmp_path / "user_config.toml") == before
+    # A [paths] key the page has no field for is not its to remove.
+    assert load_config(project_dir=str(project))["paths"]["sourcedata_dir"] == "/elsewhere"
 
 
-def test_saving_shared_resources_keeps_the_recent_projects_list(project, tmp_path):
+def test_settings_from_ones_own_config_are_named_and_can_be_written(project, tmp_path):
+    from duckbrain.config import inherited_settings, save_project_config, save_user_config
+
+    save_user_config({"containers": {"fmriprep_version": "24.1.1", "mriqc_version": "23.1.0"}})
+    save_project_config(str(project), {"containers": {"mriqc_version": "24.0.2"}})
+    at = _open(project)
+    named = next(w.value for w in at.warning if "your own duckbrain config" in w.value)
+    assert "containers.fmriprep_version" in named and "mriqc_version" not in named
+
+    at.button(key="pin_inherited").click().run()
+    assert not at.exception
+    assert inherited_settings(project) == {}
+    stored = load_config(project_dir=str(project))["containers"]
+    assert (stored["fmriprep_version"], stored["mriqc_version"]) == ("24.1.1", "24.0.2")
+    assert not any("your own duckbrain config" in w.value for w in at.warning)
+
+
+def test_starting_values_reach_new_projects_and_no_existing_one(project, tmp_path):
+    from duckbrain.config import save_project_config, seed_project_config
+
+    save_project_config(str(project), {"containers": {"fmriprep_version": "26.0.0"}})
+    other = tmp_path / "other"
+    scaffold_project(str(other))
+    before = load_config(project_dir=str(other))["containers"]
+
+    at = _open(project)
+    _button(at, "Use this project's tools for my new projects").click().run()
+    assert not at.exception
+    assert load_config(project_dir=str(other))["containers"] == before
+
+    new = tmp_path / "new"
+    scaffold_project(str(new))
+    seed_project_config(new)
+    assert load_config(project_dir=str(new))["containers"]["fmriprep_version"] == "26.0.0"
+
+
+def test_saving_preferences_keeps_the_recent_projects_list(project, tmp_path):
     import os
 
     from duckbrain.config import USER_CONFIG_ENV, _load_toml, save_user_config
 
     save_user_config({"recent": {"projects": ["/x", "/y"]}})
     at = _open(project)
-    _button(at, "Save shared resources").click().run()
+    _button(at, "Save your preferences").click().run()
     assert not at.exception
 
     stored = _load_toml(os.environ[USER_CONFIG_ENV])
@@ -668,6 +719,29 @@ def test_an_unwritable_root_gets_advice_that_fits_it(tmp_path, monkeypatch, is_d
         locked.chmod(0o755)
 
 
+def test_opening_a_new_project_writes_what_it_will_run(tmp_path, monkeypatch):
+    """Looked up at each launch instead, the versions were whoever pressed the
+    button's, and changed when the shipped default did."""
+    from duckbrain.config import _load_toml, project_config_path, save_user_config
+
+    monkeypatch.setenv(USER_CONFIG_ENV, str(tmp_path / "user.toml"))
+    save_user_config({"containers": {"fmriprep_version": "24.1.1"}, "slurm": {"email": "a@b.c"}})
+    root = tmp_path / "study"
+    monkeypatch.setenv("DUCKBRAIN_PROJECT_DIR", str(root))
+    assert not AppTest.from_file(PAGE, default_timeout=60).run().exception
+
+    stored = _load_toml(project_config_path(root))
+    assert stored["containers"]["fmriprep_version"] == "24.1.1"
+    assert stored["containers"]["mriqc_version"]  # the shipped default, now stated
+    assert "slurm" not in stored  # an email is one person's
+
+    # Opening it again, by anyone, leaves the file alone.
+    save_user_config({"containers": {"fmriprep_version": "99"}})
+    before = project_config_path(root).read_bytes()
+    AppTest.from_file(PAGE, default_timeout=60).run()
+    assert project_config_path(root).read_bytes() == before
+
+
 def test_forgetting_a_recent_project_is_a_labelled_button(tmp_path, monkeypatch):
     """A glyph-only "✕" was announced as its symbol: Streamlit sets no
     aria-label and does not expose `help=` to assistive tech."""
@@ -717,19 +791,6 @@ def test_reopening_the_same_project_by_another_path_keeps_page_state(project, tm
     at.session_state["fp_extra_flags"] = "--kept"
     _switch_to(at, str(alias))
     assert at.session_state["fp_extra_flags"] == "--kept"
-
-
-# ---- audit 261202 F-52.4 ----
-
-
-def test_a_project_override_of_an_unset_shared_key_is_reported(project):
-    """The old inference needed a shared value to compare with."""
-    from duckbrain.config import save_project_config
-
-    save_project_config(str(project), {"containers": {"mriqc_version": "23.1.0"}})
-    at = _open(project)
-    assert not at.exception
-    assert any("MRIQC version" in i.value and "23.1.0" in i.value for i in at.info)
 
 
 def test_a_container_named_as_singularity_pull_names_it_is_found(project, tmp_path):

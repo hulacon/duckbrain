@@ -182,12 +182,12 @@ earlier ones:
 
 1. **`config/base.toml`** — shipped defaults (in the repo; don't edit).
 2. **User config** — `~/.config/duckbrain/config.toml` (or
-   `$DUCKBRAIN_USER_CONFIG`). Shared, machine-level resources you reuse across
-   every project: `containers_dir`, `fs_license`, `nordic_toolbox_dir`,
-   container version pins, SLURM email.
+   `$DUCKBRAIN_USER_CONFIG`). Only what is about you: your SLURM email, your
+   recent projects, and your starting values for new projects.
 3. **Project config** — `<project_dir>/code/duckbrain.toml`. Everything specific
    to one study: its name, its DICOM source, `use_sessions`, SLURM
-   account/partition.
+   account/partition, and **everything that can change a result**: container
+   versions, `containers_dir`, `fs_license`, `nordic_toolbox_dir`, `work_dir`.
 
 The **project directory is the anchor**: `bids_dir`, `sourcedata_dir`,
 `derivatives_dir`, `code_dir`, and `log_dir` are all derived from it. You pick
@@ -206,12 +206,7 @@ is the fallback, not the happy path.
 If you prefer to write them by hand, the shapes are:
 
 ```toml
-# ~/.config/duckbrain/config.toml  — shared across your projects
-[paths]
-containers_dir = "/projects/<pirg>/$USER/containers"
-fs_license = "/home/<you>/licenses/fs_license.txt"
-nordic_toolbox_dir = "/path/to/your/NORDIC_Raw"   # only if using NORDIC
-
+# ~/.config/duckbrain/config.toml  — about you
 [slurm]
 email = "you@uoregon.edu"
 ```
@@ -224,6 +219,14 @@ name = "my_study"
 [dcm_source]
 group = "<pirg>"
 project = "<study>"
+
+[paths]
+containers_dir = "/projects/<pirg>/containers"
+fs_license = "/projects/<pirg>/licenses/fs_license.txt"
+nordic_toolbox_dir = "/projects/<pirg>/NORDIC_Raw"   # only if using NORDIC
+
+[containers]
+fmriprep_version = "25.2.5"
 
 [slurm]
 account = "<pirg>"
