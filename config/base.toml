@@ -70,6 +70,16 @@ project = ""               # e.g., "mmmdata"
 # clean run is not an all-clear (see TODO #16).
 bids_validate = true
 
+# Convert only from a dcm2bids config somebody reviewed. When true, a session with
+# no saved config, or with one duckbrain generated and nobody has looked at,
+# cannot be converted from the Status board or in bulk; review it on the
+# Conversion page and press Save Config JSON. When false, converting such a session
+# generates a config and uses it, and the saved file says it is unreviewed.
+#
+# Turn it on in a project that supplies its own configs, where a session without
+# one was left out on purpose.
+require_reviewed_config = false
+
 # Which reconstruction to convert where Siemens saved a series twice — once
 # distortion-corrected and once with 'ND' (No Distortion correction) added to the
 # name. Both are the same acquisition, so converting both collides on one BIDS
@@ -88,6 +98,20 @@ bids_validate = true
 # Whatever is asked for, a copy that holds no DICOM files is never chosen over
 # one that does — the preference flips and plan_warnings says so.
 nd_duplicates = "corrected"
+
+# [holds] — units this project does not want launched, each with its reason.
+#
+# Belongs in a PROJECT's own code/duckbrain.toml. A held unit cannot be launched
+# from any page, and the Status board shows it as held with the reason. An entry
+# holds every stage unless it lists some; stage names are the ones the Status
+# board's Run buttons use. A mistake in this section stops every launch, so a
+# misspelled hold is never a hold that does nothing. core/holds.py has the
+# account.
+#
+# [holds]
+# "sub-07" = "still collecting"
+# "sub-09/ses-31" = "aborted session, never convert"
+# "sub-04" = { stages = ["fmriprep"], reason = "after the check subject" }
 
 # [expected] — what a session of this study is SUPPOSED to contain.
 #

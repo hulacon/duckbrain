@@ -90,8 +90,11 @@ from duckbrain.core.pipeline import (
     DEFAULT_OUTPUT_SPACES,
     SLURM_STAGES,
     STAGE_SPECS,
+    LaunchBlock,
     advance_one,
+    launch_block,
     read_submissions,
+    stage_ready,
     stage_runnable,
     survey_live,
 )
@@ -149,6 +152,12 @@ _JOB_ICON = {
     "running": ":blue[:material/progress_activity:] running",
     "queued": ":gray[:material/schedule:] queued",
     "failed": ":red[:material/error:] failed",
+}
+
+# A cell the project itself holds back, by `LaunchBlock.kind`.
+_BLOCK_ICON = {
+    "held": ":gray[:material/pause_circle:] held",
+    "unreviewed": ":orange[:material/rate_review:] no reviewed config",
 }
 
 # Stage keys are lowercase identifiers; what a user reads is the tool's own
@@ -380,6 +389,7 @@ def _job_popover(
     jobs_by_id: dict[str, JobInfo],
     runnable: bool,
     job_state: str,
+    blocked: LaunchBlock | None = None,
 ) -> None:
     """A cell with a SLURM job (running / queued / failed) — a reference to the
     exact job: its id + live squeue/sacct detail (state, node, elapsed, reason,
@@ -454,6 +464,9 @@ def _job_popover(
             key=f"rerun_{stage}_{sub}_{ses}",
         ):
             _launch(stage, sub, ses, config, params, verb="Re-submitted")
+    elif blocked is not None:
+        st.divider()
+        st.info(blocked.reason)
     elif job_state in ("running", "queued") and job_id and _someone_elses(info):
         # The board shows every project member's jobs, but scancel only works on
         # your own: say whose it is instead of offering a button that fails.
@@ -517,8 +530,41 @@ def _queue_headroom(config: Config, n: int, queued: int) -> str:
     )
 
 
-def _bulk_popover(stage: str, units: list[pd.Series], config: Config, queued: int) -> None:
-    """Column-header bulk: run every currently-runnable unit for one stage (guarded).
+def _describe_units(units: list[pd.Series]) -> tuple[str, str]:
+    """What a bulk run covers: a short scope for its title, and the list under it.
+
+    The list names every unit, unless subjects have several sessions each, where
+    it runs to hundreds and hides what matters: which subjects, and how much of
+    each.
+    """
+    per_subject: dict[str, int] = {}
+    for r in units:
+        per_subject[str(r["subject"])] = per_subject.get(str(r["subject"]), 0) + 1
+    if len(per_subject) == 1:
+        scope = f"1 subject (sub-{next(iter(per_subject))})"
+    else:
+        scope = f"{len(per_subject)} subjects"
+    if any(r["session"] for r in units):
+        scope += f", {len(units)} session(s)"
+    if 1 < len(per_subject) < len(units):
+        return scope, ", ".join(f"sub-{s} × {n}" for s, n in per_subject.items())
+    return scope, ", ".join(_unit_label(str(r["subject"]), str(r["session"])) for r in units)
+
+
+def _bulk_popover(
+    stage: str,
+    units: list[pd.Series],
+    config: Config,
+    queued: int,
+    *,
+    place: str = "",
+    filters: str = "",
+) -> None:
+    """Run every currently-runnable unit in *units* for one stage (guarded).
+
+    Opened from a column header, or from a subject's own label (*place* is then
+    the subject, which keeps the two popovers' widgets apart). *filters*
+    describes the board's filters, empty when there are none.
 
     Submission is a blocking sequential loop — one sbatch per unit, ~0.2-1 s each
     — so at 100 subjects the GUI would sit dead for a minute or more with nothing
@@ -527,33 +573,40 @@ def _bulk_popover(stage: str, units: list[pd.Series], config: Config, queued: in
     submission that half-worked says *which* half (`#42.4`).
     """
     n = len(units)
-    st.markdown(f"**Run all {stage}**")
-    st.caption(
-        f"{n} ready: " + ", ".join(_unit_label(str(r["subject"]), str(r["session"])) for r in units)
-    )
+    scope, listing = _describe_units(units)
+    at = f"{stage}_{place}" if place else stage
+    st.markdown(f"**Run all {_stage_title(stage)}** — {scope}")
+    if filters:
+        st.caption(f":material/filter_alt: Limited to the board's filters: {filters}.")
+    st.caption(f"{n} ready: {listing}")
     st.caption("Bulk runs use config-default parameters. For per-unit knobs, open a cell.")
     too_many = _queue_headroom(config, n, queued)
     if too_many:
         st.error(too_many)
-    # Per-stage confirm key so ticking one column can't arm another.
-    confirm = st.checkbox(f"Yes — submit {n} {stage} job(s)", key=f"bulk_confirm_{stage}")
+    # Per-stage confirm key so ticking one column can't arm another; and per
+    # filter, so a tick given for one subject isn't still set when the filter is
+    # cleared and the same button means every subject.
+    confirm = st.checkbox(
+        f"Yes — submit {n} {stage} job(s)",
+        key=f"bulk_confirm_{at}" + (f"_{filters}" if filters else ""),
+    )
     if st.button(
         f":material/fast_forward: Run all {n} {stage}",
         type="primary",
         disabled=not confirm or bool(too_many),
-        key=f"bulk_run_{stage}",
+        key=f"bulk_run_{at}",
     ):
-        _bulk_submit(stage, units, config)
-    last = st.session_state.get(_bulk_results_key(stage))
+        _bulk_submit(stage, units, config, place=place)
+    last = st.session_state.get(_bulk_results_key(stage, place))
     if last:
         st.caption("Last bulk run of this stage: not every unit was submitted.")
         st.dataframe(pd.DataFrame(last), width="stretch", hide_index=True)
-        if st.button("Dismiss", key=f"bulk_dismiss_{stage}"):
-            st.session_state.pop(_bulk_results_key(stage), None)
+        if st.button("Dismiss", key=f"bulk_dismiss_{at}"):
+            st.session_state.pop(_bulk_results_key(stage, place), None)
             st.rerun()
 
 
-def _bulk_submit(stage: str, units: list[pd.Series], config: Config) -> None:
+def _bulk_submit(stage: str, units: list[pd.Series], config: Config, *, place: str = "") -> None:
     """Submit every unit, reporting progress and one result row each."""
     from duckbrain.slurm.monitor import is_submit_limit_rejection
 
@@ -591,16 +644,29 @@ def _bulk_submit(stage: str, units: list[pd.Series], config: Config) -> None:
     # failed. Kept only when something failed, and replaced by the next bulk
     # run of this stage.
     if ok < n:
-        st.session_state[_bulk_results_key(stage)] = results
+        st.session_state[_bulk_results_key(stage, place)] = results
     else:
-        st.session_state.pop(_bulk_results_key(stage), None)
+        st.session_state.pop(_bulk_results_key(stage, place), None)
     queue_toast(f"Submitted {ok}/{n} {stage} job(s)")
     if ok:
         st.rerun()
 
 
-def _bulk_results_key(stage: str) -> str:
-    return f"bulk_results_{stage}"
+def _bulk_results_key(stage: str, place: str = "") -> str:
+    return f"bulk_results_{stage}" + (f"_{place}" if place else "")
+
+
+def _subject_popover(
+    subject: str, by_stage: dict[str, list[pd.Series]], config: Config, queued: int, filters: str
+) -> None:
+    """Run one stage for every ready session of one subject, from its label."""
+    stage = st.selectbox(
+        f"Stage to run for sub-{subject}",
+        list(by_stage),
+        format_func=_stage_title,
+        key=f"subjstage_{subject}",
+    )
+    _bulk_popover(stage, by_stage[stage], config, queued, place=subject, filters=filters)
 
 
 #: Cell popover keys. Their real job is to be the *open-state* handle: a
@@ -632,6 +698,7 @@ def _render_cell(
     latest_jobs: dict[tuple[str, str, str], str],
     log_dir: str,
     jobs_by_id: dict[str, JobInfo],
+    blocked_map: dict[tuple[str, str, str], LaunchBlock],
 ) -> None:
     """One matrix cell: status icon, upgraded to a popover when there's an action.
 
@@ -639,6 +706,7 @@ def _render_cell(
       re-run when the stage is failed/runnable). A "pending" cell thus links to
       the exact SLURM job instead of being a dead badge.
     - runnable (missing, deps met) -> ▶ popover with the stage's launch params
+    - held back by the project -> static "held" icon, with the reason on hover
     - otherwise (complete / gated) -> static icon, in place (never vanishes).
 
     **The body runs only while the popover is open**, which is not Streamlit's
@@ -661,11 +729,16 @@ def _render_cell(
         return
     sub, ses = str(row["subject"]), str(row["session"])
     runnable = runnable_map.get((sub, ses, stage), False)
+    blocked = blocked_map.get((sub, ses, stage))
     if job in ("running", "queued", "failed"):
         pop = _lazy_popover(col, _emoji(icon), stage, sub, ses)
         if pop.open:
             with pop:
-                _job_popover(row, stage, config, latest_jobs, log_dir, jobs_by_id, runnable, job)
+                _job_popover(
+                    row, stage, config, latest_jobs, log_dir, jobs_by_id, runnable, job, blocked
+                )
+    elif blocked is not None:
+        col.markdown(_BLOCK_ICON[blocked.kind], help=blocked.reason)
     elif runnable:
         pop = _lazy_popover(col, f":material/play_arrow: {_emoji(icon)}", stage, sub, ses)
         if pop.open:
@@ -673,6 +746,43 @@ def _render_cell(
                 _run_popover(row, stage, config)
     else:
         col.markdown(icon)
+
+
+def _blocked_cells(matrix: pd.DataFrame, config: Config) -> dict[tuple[str, str, str], LaunchBlock]:
+    """Cells the project holds back, over the whole board.
+
+    A hold shows whatever the cell is waiting for. A missing review shows only
+    once the cell would otherwise be launchable: before that it is not what
+    stands in the way.
+    """
+    out: dict[tuple[str, str, str], LaunchBlock] = {}
+    for _, row in matrix.iterrows():
+        sub, ses = str(row["subject"]), str(row["session"])
+        for stage in SLURM_STAGES:
+            if stage not in matrix.columns or row[stage] in _DONE:
+                continue
+            if row.get(f"{stage}_job", "") in ("running", "queued"):
+                continue
+            block = launch_block(config, stage, sub, ses)
+            if block and (block.kind == "held" or stage_ready(row, stage, config)):
+                out[(sub, ses, stage)] = block
+    return out
+
+
+#: Nothing left to do: the stage is complete, or does not apply to the project.
+_DONE = (Status.COMPLETE.value, Status.NA.value)
+
+
+def _filter_choice(label: str, options: list[str], key: str, **kwargs: Any) -> list[str]:
+    """A multiselect where an empty choice means everything.
+
+    Streamlit raises on a remembered value that is no longer an option, which is
+    what opening another project with a filter set would give it.
+    """
+    kept = [v for v in st.session_state.get(key, []) if v in options]
+    if kept != st.session_state.get(key, []):
+        st.session_state[key] = kept
+    return st.multiselect(label, options, key=key, **kwargs)
 
 
 #: Rows per board page. A row is one `st.columns` of popovers, so the cost of a
@@ -691,7 +801,8 @@ def _paginate(view: pd.DataFrame) -> pd.DataFrame:
     incomplete (`#42.6`).
 
     Bulk submission is unaffected by design: `runnable_by_stage` is built from
-    the full matrix before this, so a column's "run all" still means all.
+    every filtered row before this, so a column's "run all" never means "run
+    this page".
     """
     pages = (len(view) + _PAGE_SIZE - 1) // _PAGE_SIZE
     if pages <= 1:
@@ -715,7 +826,7 @@ def _paginate(view: pd.DataFrame) -> pd.DataFrame:
     shown = view.iloc[start : start + _PAGE_SIZE]
     st.caption(
         f"Units {start + 1}–{start + len(shown)} of {len(view)} — page {page} of {pages}. "
-        "Column ▾ bulk still covers every unit, not this page."
+        "Column ▾ covers every page of what the filters show, not only this one."
     )
     return shown
 
@@ -989,6 +1100,8 @@ def dashboard() -> None:
 
     # ---- Per-stage rollup ----
     summary = summarize(matrix)
+    blocked_map = _blocked_cells(matrix, config)
+    held_cells = {key for key, block in blocked_map.items() if block.kind == "held"}
     st.header("Overview")
     cols = st.columns(len(stages))
     for col, stage in zip(cols, stages, strict=True):
@@ -1022,12 +1135,23 @@ def dashboard() -> None:
                 bits.append(f"{_JOB_ICON['queued'].split()[0]} {queued} queued")
             if failed:
                 bits.append(f"{_JOB_ICON['failed'].split()[0]} {failed} failed")
-        partial = int(((matrix[stage] == Status.PARTIAL.value) & ~in_flight).sum())
-        missing = int(((matrix[stage] == Status.MISSING.value) & ~in_flight).sum())
+        # Held is not work owed, so it is counted apart from missing.
+        held = pd.Series(
+            [
+                (str(s), str(ses), stage) in held_cells
+                for s, ses in zip(matrix["subject"], matrix["session"], strict=True)
+            ],
+            index=matrix.index,
+        )
+        counted = ~in_flight & ~held
+        partial = int(((matrix[stage] == Status.PARTIAL.value) & counted).sum())
+        missing = int(((matrix[stage] == Status.MISSING.value) & counted).sum())
         if partial:
             bits.append(f"{_emoji(_FS_ICON[Status.PARTIAL.value])} {partial} partial")
         if missing:
             bits.append(f"{_emoji(_FS_ICON[Status.MISSING.value])} {missing} missing")
+        if held.any():
+            bits.append(f"{_emoji(_BLOCK_ICON['held'])} {int(held.sum())} held")
         col.caption(
             " · ".join(bits) if bits else f"{_emoji(_FS_ICON[Status.COMPLETE.value])} all complete"
         )
@@ -1081,17 +1205,64 @@ def dashboard() -> None:
     only_incomplete = st.checkbox(
         "Show only units with unfinished stages",
         value=True,
-        help="Hide subject/sessions where every stage is complete. On by default "
-        "so the board stays focused on what needs action.",
+        help="Hide subject/sessions where every stage is complete, or held by the "
+        "project. On by default so the board stays focused on what needs action.",
     )
+    c_subjects, c_stages = st.columns(2)
+    with c_subjects:
+        only_subjects = _filter_choice(
+            "Subjects",
+            sorted({str(s) for s in matrix["subject"]}),
+            "board_subjects",
+            format_func=lambda s: f"sub-{s}",
+            placeholder="All subjects",
+            help="Limits the rows below, and every **Run all**, to these subjects.",
+        )
+    with c_stages:
+        only_stages = _filter_choice(
+            "Unfinished in",
+            list(stages),
+            "board_stages",
+            format_func=_stage_title,
+            placeholder="Any stage",
+            disabled=not only_incomplete,
+            help="Limits the rows below, and every **Run all**, to units with work left "
+            "in one of these stages.",
+        )
 
-    # Runnable (unit, stage) universe — computed over the FULL matrix so column
-    # bulk is correct, indexed for O(1) per-cell lookup. stage_runnable enforces
+    view = matrix
+    filters: list[str] = []
+    if only_subjects:
+        view = view[view["subject"].astype(str).isin(only_subjects).values]
+        filters.append(", ".join(f"sub-{s}" for s in only_subjects))
+    n_held_only = 0
+    if only_incomplete:
+        # "Unfinished" means there is work left, so a stage that does not apply to
+        # this project (NORDIC without use_nordic) must not keep a finished unit on
+        # the board — that is what made this filter hide nothing, ever, and the
+        # all-complete message unreachable (TODO #17.4). Same for a held stage: an
+        # aborted session held for good would otherwise never leave.
+        judged = only_stages or list(stages)
+        if only_stages:
+            filters.append("unfinished in " + ", ".join(_stage_title(s) for s in only_stages))
+        keep = []
+        for _, row in view.iterrows():
+            sub, ses = str(row["subject"]), str(row["session"])
+            open_stages = [s for s in judged if row[s] not in _DONE]
+            work = any((sub, ses, s) not in held_cells for s in open_stages)
+            keep.append(work)
+            n_held_only += bool(open_stages) and not work
+        view = view[pd.Series(keep, index=view.index, dtype=bool)]
+    filtered = "; ".join(filters)
+
+    # Runnable (unit, stage) universe — computed over every row the filters show,
+    # on every page, so a column's bulk run covers what the board shows and
+    # nothing it hides. Indexed for O(1) per-cell lookup. stage_runnable enforces
     # deps + no-double-submit, so a running/queued/complete cell is never offered.
     runnable_map: dict[tuple[str, str, str], bool] = {}
     runnable_by_stage: defaultdict[str, list[pd.Series]] = defaultdict(list)
     seen_subject_units: set[tuple[str, str]] = set()
-    for _, row in matrix.iterrows():
+    for _, row in view.iterrows():
         for stage in SLURM_STAGES:
             if stage in matrix.columns and stage_runnable(row, stage, config):
                 runnable_map[(str(row["subject"]), str(row["session"]), stage)] = True
@@ -1108,17 +1279,20 @@ def dashboard() -> None:
                     seen_subject_units.add(key)
                 runnable_by_stage[stage].append(row)
 
-    view = matrix
-    if only_incomplete:
-        # "Unfinished" means there is work left, so a stage that does not apply to
-        # this project (NORDIC without use_nordic) must not keep a finished unit on
-        # the board — that is what made this filter hide nothing, ever, and the
-        # all-complete message unreachable (TODO #17.4).
-        _done = (Status.COMPLETE.value, Status.NA.value)
-        mask = matrix[list(stages)].apply(lambda r: any(v not in _done for v in r), axis=1)
-        view = matrix[mask.values]
+    if n_held_only:
+        st.caption(
+            f"{_emoji(_BLOCK_ICON['held'])} {n_held_only} unit(s) hidden: all their unfinished "
+            "stages are held by the project. Untick the box above to see them."
+        )
 
-    if view.empty:
+    if view.empty and filtered:
+        st.info(f"No unit to show for {filtered}.")
+    elif view.empty and n_held_only:
+        st.success(
+            "Every subject/session is complete, or held by the project.",
+            icon=":material/task_alt:",
+        )
+    elif view.empty:
         st.success(
             "Every subject/session is complete across all stages.", icon=":material/task_alt:"
         )
@@ -1130,6 +1304,19 @@ def dashboard() -> None:
             ":material/arrow_forward:",
         )
     else:
+        # The user's own jobs: the limit is per user, and with a project account
+        # the active list holds labmates' too, which refused a bulk run there was
+        # room for.
+        from duckbrain.slurm.monitor import own_jobs
+
+        n_queued = len(own_jobs(jobs["active"]))
+        # A subject's label launches in bulk only where it saves something: some
+        # stage has more than one of its sessions ready.
+        by_subject: defaultdict[str, dict[str, list[pd.Series]]] = defaultdict(dict)
+        for stage, ready in runnable_by_stage.items():
+            for r in ready:
+                by_subject[str(r["subject"])].setdefault(stage, []).append(r)
+
         view = _paginate(view)
         latest_jobs = _latest_jobs(config)
         log_dir = paths.get("log_dir", "")
@@ -1154,23 +1341,38 @@ def dashboard() -> None:
                 )
                 if pop.open:
                     with pop:
-                        # The user's own jobs: the limit is per user, and with a
-                        # project account the active list holds labmates' too,
-                        # which refused a bulk run there was room for.
-                        from duckbrain.slurm.monitor import own_jobs
-
-                        _bulk_popover(stage, units, config, len(own_jobs(jobs["active"])))
+                        _bulk_popover(stage, units, config, n_queued, filters=filtered)
             else:
                 hc.markdown(f"**{_stage_title(stage)}**")
 
         # One row per unit; each SLURM cell becomes a popover when it has an action.
+        labelled: set[str] = set()
         for _, row in view.iterrows():
             rc = st.columns(spec)
-            rc[0].markdown(f"sub-{row['subject']}")
+            sub = str(row["subject"])
+            ready_here = by_subject.get(sub, {})
+            if sub not in labelled and any(len(u) > 1 for u in ready_here.values()):
+                pop = rc[0].popover(
+                    f"sub-{sub}", width="stretch", on_change="rerun", key=f"subjpop_{sub}"
+                )
+                if pop.open:
+                    with pop:
+                        _subject_popover(sub, ready_here, config, n_queued, filtered)
+            else:
+                rc[0].markdown(f"sub-{sub}")
+            labelled.add(sub)
             rc[1].markdown(row["session"] or "—")
             for i, stage in enumerate(stages):
                 _render_cell(
-                    rc[2 + i], row, stage, config, runnable_map, latest_jobs, log_dir, jobs["by_id"]
+                    rc[2 + i],
+                    row,
+                    stage,
+                    config,
+                    runnable_map,
+                    latest_jobs,
+                    log_dir,
+                    jobs["by_id"],
+                    blocked_map,
                 )
 
         st.caption(
@@ -1180,7 +1382,9 @@ def dashboard() -> None:
             f"{_FS_ICON[Status.MISSING.value]}.  :material/play_arrow: = launch (opens params) · "
             "a running, queued or failed cell opens the "
             "SLURM job (id, live detail, log; cancel in-flight / re-run failed) · "
-            "column ▾ = run the whole stage."
+            "column ▾ = run the stage for every row shown · subject ▾ = run a stage for "
+            f"that subject's sessions · {_BLOCK_ICON['held']} = held by the project "
+            "(hover for why)."
         )
 
     _all_jobs_section(jobs, config)
