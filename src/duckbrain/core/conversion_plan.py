@@ -34,6 +34,7 @@ from fnmatch import fnmatch
 from typing import TYPE_CHECKING
 
 from . import bids_schema
+from .conversion import CONFIG_NOTE_KEY
 from .dcm2niix_probe import PE_FOR_DIR, SeriesProbe
 from .dicom_inspect import (
     EMITTED_CLASSIFICATIONS,
@@ -900,7 +901,7 @@ def read_config_into_table(config: Dcm2BidsConfig, series_list: list[SeriesInfo]
     group_by_id = _group_by_identifier(descriptions)
     _classification = {s.series_number: s.classification for s in series_list}
 
-    for key in sorted(set(config) - {"descriptions"}):
+    for key in sorted(set(config) - {"descriptions", CONFIG_NOTE_KEY}):
         out.unrepresentable.append(
             f"top-level `{key}` is kept in the JSON but has no column in the table"
         )

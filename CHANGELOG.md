@@ -12,6 +12,21 @@ actual checkout (e.g. `v0.1.0-3-gabc1234`), not the release number below — see
 
 ### Added
 
+- **The Status board can be limited to some subjects, and to stages with work
+  left.** Two filters above the board, **Subjects** and **Unfinished in**, limit
+  the rows. A column's **Run all** now covers exactly the rows the filters show,
+  on every page, and its title says which subjects that is. A subject with
+  several ready sessions also has a **Run all** of its own, on its label. With no
+  filter set, Run all covers what it did before.
+- **Project holds.** `[holds]` in `code/duckbrain.toml` names subjects or sessions
+  the project does not want launched, each with a reason, for every stage or only
+  some. They show as *held* on the board, and no page can launch them. A mistake
+  in the section stops every launch and says what is wrong, instead of leaving a
+  hold that does nothing.
+- **`[conversion] require_reviewed_config`.** When true, a session converts only
+  from a dcm2bids config somebody reviewed; duckbrain does not generate one.
+  Off by default. Either way, a config duckbrain generates now says in the file
+  that it is unreviewed, until it is saved from the Conversion page.
 - **`docs/gradient-correction.md`: what the gradient-correction stage does and why.**
   It covers the inputs and the exact tool calls, the step-by-step map to the HCP pipelines,
   each difference from HCP with its reason (float output; the gradient Jacobian

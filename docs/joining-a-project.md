@@ -74,6 +74,14 @@ who submitted it, and its Run button is gone. Launching also re-checks Slurm
 at the moment of submitting, and refuses if someone on the project already has
 that job queued or running.
 
+**Some cells may read *held*.** The project's config can hold back subjects or
+sessions, for all stages or some (`[holds]` in `code/duckbrain.toml`). Hover over
+the cell for the reason. You cannot launch them from any page; ask the owner if
+you think a hold is out of date.
+
+**To work on one subject**, choose it in the **Subjects** filter above the board.
+Every **Run all** is then limited to it.
+
 Two limits:
 - **Without an account in the project config, you see only your own jobs.**
   Ask the owner to set one.

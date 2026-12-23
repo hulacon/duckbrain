@@ -101,10 +101,12 @@ import pandas as pd
 from .bids_metadata import duckbrain_version
 from .containers import container_build_tag
 from .dcm2niix_probe import PE_FOR_DIR as _PE_FOR_DIR
+from .holds import HoldsError, unmatched_holds
 from .mriqc import output_format_conflict
 from .pipeline import (
     matlab_module,
     nordic_toolbox_dir,
+    project_holds,
     read_submissions,
     resolve_container,
 )
@@ -1504,22 +1506,84 @@ def _check_tool_crashes(config: Config) -> list[ConsistencyIssue]:
     return issues
 
 
+def _check_holds(config: Config, *, survey: SurveyFn) -> list[ConsistencyIssue]:
+    """A ``[holds]`` section that cannot be read, or that names units we don't have."""
+    try:
+        holds = project_holds(config)
+    except HoldsError as exc:
+        return [
+            ConsistencyIssue(
+                "holds", f"{exc} Nothing can be launched until this is fixed.", severity="error"
+            )
+        ]
+    if not holds:
+        return []
+    matrix = survey()
+    units = {(str(r["subject"]), str(r["session"])) for _, r in matrix.iterrows()}
+    unmatched = unmatched_holds(holds, units)
+    if not unmatched:
+        return []
+    return [
+        ConsistencyIssue(
+            "holds",
+            f"[holds] names {', '.join(h.unit for h in unmatched)}, which this project does "
+            "not have. If that is a misspelling, the unit it was meant for is not held.",
+        )
+    ]
+
+
+def _check_unreviewed_conversions(config: Config, *, survey: SurveyFn) -> list[ConsistencyIssue]:
+    """Units converted from a generated config in a project that asks for review.
+
+    Only where ``require_reviewed_config`` is on. Elsewhere converting from a
+    generated config is how the project works, and a standing notice about every
+    unit would train people to skip the panel.
+    """
+    from .conversion import (
+        is_unreviewed_config,
+        requires_reviewed_config,
+        resolve_dcm2bids_config_path,
+    )
+
+    try:
+        if not requires_reviewed_config(config):
+            return []
+    except ValueError as exc:
+        return [ConsistencyIssue("config-review", str(exc), severity="error", stage="converted")]
+    units = sorted(
+        f"sub-{subject}" + (f"/ses-{session}" if session else "")
+        for subject, session in _units_with_output(survey, "converted")
+        if is_unreviewed_config(resolve_dcm2bids_config_path(config["paths"], subject, session))
+    )
+    if not units:
+        return []
+    return [
+        ConsistencyIssue(
+            "config-review",
+            f"{len(units)} unit(s) were converted from a config duckbrain generated and "
+            f"nobody has reviewed: {_examples(units)}. Review them "
+            "on the Conversion page.",
+            stage="converted",
+        )
+    ]
+
+
 def check_consistency(
     config: Config, *, matrix: pd.DataFrame | None = None
 ) -> list[ConsistencyIssue]:
     """Run all provenance-consistency checks; return the flagged issues.
 
     Empty list means nothing inconsistent was found. Ordering is stable (tool
-    crash record, config-vs-provenance, FS8/fMRIPrep pairing, version drift, MRIQC format,
-    mixed provenance, staleness, presence, fieldmap PE direction, fieldmap
-    intent) so the cockpit
+    crash record, holds, config review, config-vs-provenance, FS8/fMRIPrep
+    pairing, version drift, MRIQC format, mixed provenance, staleness, presence,
+    fieldmap PE direction, fieldmap intent) so the cockpit
     renders deterministically. The crash record goes first because the panel
     renders in list order and does not sort errors to the top, and it is the one
     finding that says every other line below it may be describing a run that did
     not happen.
 
     Pass *matrix* when the caller has already surveyed the project — the cockpit
-    has, one line earlier, via ``survey_live``. Four checks below want the same
+    has, one line earlier, via ``survey_live``. Several checks below want the same
     completion matrix, and handing them the one that exists is the difference
     between one survey per render and five (`#42.3`, and :func:`_survey_once`
     for what that cost). Anything ``survey_live`` overlaid on it is additive:
@@ -1528,10 +1592,12 @@ def check_consistency(
     """
     survey = _survey_once(config, matrix)
     issues: list[ConsistencyIssue] = []
-    # Only the four matrix consumers name the survey; the rest keep the plain
+    # Only the matrix consumers name the survey; the rest keep the plain
     # `(config)` signature that says they need nothing else.
     checks: tuple[Callable[[Config], list[ConsistencyIssue]], ...] = (
         _check_tool_crashes,
+        partial(_check_holds, survey=survey),
+        partial(_check_unreviewed_conversions, survey=survey),
         _check_config_vs_provenance,
         _check_fs8_fmriprep_pairing,
         partial(_check_container_drift, survey=survey),
