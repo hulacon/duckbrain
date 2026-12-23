@@ -761,7 +761,7 @@ def _build_nordic(
     if not toolbox:
         raise PipelineError(
             "paths.nordic_toolbox_dir is not set. Point it at a NORDIC_Raw checkout "
-            "(Setup page, or [paths] in your user config)."
+            "(Setup page, or [paths] in the project config)."
         )
     if not (Path(toolbox) / "NIFTI_NORDIC.m").is_file():
         raise PipelineError(
@@ -1837,6 +1837,14 @@ def request_path_for(config: Config, job_id: str) -> Path:
     return Path(_resolve_log_dir(config)) / _REQUESTS_DIR / f"{job_id}.json"
 
 
+def _inherited(config: Config) -> Config:
+    """The settings this project takes from the user's config; none if unknown."""
+    code_dir = config.get("paths", {}).get("code_dir")
+    from ..config import inherited_settings
+
+    return inherited_settings(Path(code_dir).parent) if code_dir else {}
+
+
 def record_request(
     config: Config,
     stage: str,
@@ -1859,6 +1867,7 @@ def record_request(
     renderable, not JSON-native — a ``Path`` must degrade to its string, never
     take the record down.
     """
+    from ..config import flat_settings, tool_settings
     from .bids_metadata import duckbrain_version
 
     request = {
@@ -1875,6 +1884,11 @@ def record_request(
         "job_id": str(job_id),
         "user": current_user(),
         "request": request,
+        # What the study's own config resolved to, and which of it came from the
+        # submitter's config instead: two records of one unit that differ here
+        # ran different pipelines.
+        "settings": flat_settings(tool_settings(config)),
+        "from_user_config": sorted(flat_settings(_inherited(config))),
     }
     path = request_path_for(config, job_id)
     path.parent.mkdir(parents=True, exist_ok=True)

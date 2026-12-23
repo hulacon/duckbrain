@@ -2,8 +2,8 @@
 
 The project directory is the single anchor: sourcedata/derivatives/code are
 derived from it, project-specific settings live inside the project
-(<project>/code/duckbrain.toml), and shared machine resources (containers,
-licenses, container versions) live in the user config (~/.config/duckbrain/).
+(<project>/code/duckbrain.toml), tool versions and paths included, and the user
+config (~/.config/duckbrain/) holds only what is about one person.
 """
 
 from pathlib import Path
@@ -12,15 +12,21 @@ from typing import Any
 import streamlit as st
 
 from duckbrain.config import (
-    _SHARED_PATH_KEYS,
+    TOOL_PATH_KEYS,
     _load_toml,
+    flat_settings,
     forget_project,
+    inherited_settings,
     load_config,
+    pin_settings,
     project_config_path,
     recent_projects,
     save_project_config,
+    save_starting_values,
     save_user_config,
     scaffold_project,
+    seed_project_config,
+    tool_settings,
     user_config_path,
 )
 from duckbrain.gui.components import (
@@ -84,13 +90,11 @@ _PROJECT_OWNED = {
     # facts (which FreeSurfer is installed where), not a project's to rewrite.
     "freesurfer": ("use_external",),
     "slurm": ("account", "partition", "partition_long", "time"),
+    "paths": TOOL_PATH_KEYS,
+    "containers": ("dcm2bids_version", "fmriprep_version", "mriqc_version", "qsiprep_version"),
 }
 
-_USER_OWNED = {
-    "paths": _SHARED_PATH_KEYS,
-    "containers": ("dcm2bids_version", "fmriprep_version", "mriqc_version", "qsiprep_version"),
-    "slurm": ("email",),
-}
+_USER_OWNED = {"slurm": ("email",)}
 
 # ---- Choose the project directory (the anchor for everything) ----
 st.header("Project directory")
@@ -113,6 +117,7 @@ def _open_project(path: str) -> bool:
     """
     try:
         scaffold_project(path)  # idempotent: makes sourcedata/derivatives/code
+        seed_project_config(path)  # only when it has no config yet
     except OSError as e:
         # Two different people hit this, and they need different advice. Someone
         # adopting a colleague's dataset should ask its owner; someone who has
@@ -221,31 +226,14 @@ def _get_list(section: str, key: str) -> list[str]:
     return [str(v).strip() for v in value if str(v).strip()]
 
 
-# The "Shared resources" section below saves to the USER config, so it must be
-# seeded from the user config too. Seeding it from the merged config showed the
-# *project's* override under a heading that says "all your projects", and saving
-# then pushed that project's value onto every other one (TODO #17.8).
+# "Your preferences" saves to the USER config, so it is seeded from there and not
+# from the merged one: a project's override shown here would be saved as if it
+# were the person's own.
 _user_cfg = _load_toml(user_config_path())
 
 
 def _get_user(section: str, key: str, default: str = "") -> str:
     return str((_user_cfg.get(section) or {}).get(key, default))
-
-
-_project_cfg = _load_toml(project_config_path(active_project))
-
-
-def _project_overrides(section: str, key: str) -> str | None:
-    """The project's own value when it sets one the shared value does not match.
-
-    Read from the project's file. Inferred as "the merged value differs from
-    the shared one", it needed a shared value to compare with, so a project
-    setting a key the user config leaves unset was never reported.
-    """
-    value = (_project_cfg.get(section) or {}).get(key)
-    if value is None or str(value) == "":
-        return None
-    return str(value) if str(value) != _get_user(section, key) else None
 
 
 # ---- Derived layout (read-only) ----
@@ -261,7 +249,25 @@ st.code(
 
 # ---- Project-specific settings (saved INSIDE the project) ----
 st.header("Project settings")
-st.caption(f"Saves to `{project_config_path(active_project)}`")
+st.caption(
+    f"Saves to `{project_config_path(active_project)}`, for everyone who works on this project."
+)
+
+# A value from one person's config decides what everyone's jobs would run only for
+# as long as that person launches them.
+_inherited = inherited_settings(active_project)
+if _inherited:
+    st.warning(
+        "**These settings come from your own duckbrain config, not from this project.** "
+        "Someone else launching the same step may run something different.\n"
+        + "\n".join(f"- `{k}` = `{v}`" for k, v in sorted(flat_settings(_inherited).items()))
+    )
+    if st.button("Write them into this project", key="pin_inherited"):
+        with reported_save(project_config_path(active_project)):
+            path = pin_settings(active_project, _inherited)
+            queue_toast(f"Wrote {len(flat_settings(_inherited))} setting(s) to {path}")
+            st.rerun()
+
 project_name = st.text_input("Project name", value=_get("project", "name"))
 # A hand-written config may hold the TOML boolean `use_sessions = true` rather
 # than the string this selectbox writes; both are legitimate, so normalize before
@@ -414,6 +420,91 @@ if _known:
             + ", ".join(f"`{p}`" for p in sorted(_known))
         )
 
+st.subheader("Tools and paths")
+st.caption(
+    "Which versions this project runs, and where their files are. Every job uses these, "
+    "whoever submits it."
+)
+_configured_containers = _get("paths", "containers_dir")
+_containers_guess = str(Path.home() / "containers")
+containers_dir = directory_picker(
+    "Containers directory",
+    key="containers_pick",
+    default=_configured_containers or _containers_guess,
+    must_exist=True,
+    help="Directory holding the Singularity .sif / .simg images.",
+    reset_on=active_project,
+)
+c1, c2 = st.columns(2)
+with c1:
+    fs_license = st.text_input("FreeSurfer license (file)", value=_get("paths", "fs_license"))
+    nordic_toolbox_dir = st.text_input(
+        "NORDIC toolbox directory", value=_get("paths", "nordic_toolbox_dir")
+    )
+    work_dir = st.text_input(
+        "Scratch directory",
+        value=_get("paths", "work_dir"),
+        help="Where jobs keep intermediate files. /tmp is the compute node's own disk; a "
+        "shared scratch directory lets a rerun on another node resume. Each person and "
+        "project gets a folder of their own inside it.",
+    )
+with c2:
+    dcm2bids_ver = st.text_input("dcm2bids version", value=_get("containers", "dcm2bids_version"))
+    fmriprep_ver = st.text_input("fMRIPrep version", value=_get("containers", "fmriprep_version"))
+    mriqc_ver = st.text_input("MRIQC version", value=_get("containers", "mriqc_version"))
+    # A QSIPrep version that looks like a year is the real one: it adopted CalVer
+    # at its NiPreps-packaging release.
+    qsiprep_ver = st.text_input("QSIPrep version", value=_get("containers", "qsiprep_version"))
+
+issues = []
+if containers_dir and not Path(containers_dir).is_dir():
+    issues.append(f"Containers directory `{containers_dir}` does not exist")
+elif containers_dir:
+    # An external-BIDS project never converts, so don't warn about the one
+    # container it will never launch. fMRIPrep/MRIQC stay checked — they are
+    # the half such a project is here for.
+    _needed = [("fmriprep", fmriprep_ver), ("mriqc", mriqc_ver)]
+    if not external_bids:
+        _needed.insert(0, ("dcm2bids", dcm2bids_ver))
+    # QSIPrep only where there is diffusion to run it on — the stage's whole
+    # applicability is per-unit data (surveyor._qsiprep_status), so warning about
+    # a missing image in a study that has no dwi/ at all would be noise on every
+    # BOLD-only project. Same "don't warn about a container this project will
+    # never launch" rule the dcm2bids line above follows.
+    if any(Path(paths.get("bids_dir") or "/nonexistent").glob("sub-*/**/dwi")):
+        _needed.append(("qsiprep", qsiprep_ver))
+    # Asked of the resolver each stage launches through, not a second list of
+    # names: this one lacked `{name}_{ver}.sif` (singularity pull's default),
+    # so it reported missing an image every job would have found.
+    from duckbrain.core.pipeline import resolve_container
+
+    _stage_of = {"dcm2bids": "converted"}
+    for name, ver in _needed:
+        _probe = {
+            "paths": {"containers_dir": containers_dir},
+            "containers": {f"{name}_version": ver},
+        }
+        _image = resolve_container(_probe, _stage_of.get(name, name))
+        if _image is None or not _image.exists():
+            issues.append(f"Container not found: `{name}` ({ver}) in `{containers_dir}`")
+if fs_license and not Path(fs_license).exists():
+    issues.append(f"FreeSurfer license `{fs_license}` does not exist")
+# Read by every job of everyone on the project, and a home directory is private.
+for _label, _value in (
+    ("Containers directory", containers_dir),
+    ("FreeSurfer license", fs_license),
+    ("NORDIC toolbox directory", nordic_toolbox_dir),
+):
+    if _value and Path(_value).exists() and Path(_value).is_relative_to(Path.home()):
+        issues.append(
+            f"{_label} `{_value}` is in your home directory, which other people on this "
+            "project usually cannot read. Put it in your PIRG's space if you share the project."
+        )
+if issues:
+    st.warning("Attention:")
+    for i in issues:
+        st.markdown(f"- {i}")
+
 if st.button("Save project settings"):
     _authors = _split_authors(authors_text)
     project_cfg = {
@@ -449,115 +540,16 @@ if st.button("Save project settings"):
             "partition_long": slurm_partition_long,
             "time": slurm_time,
         },
-    }
-    with reported_save(project_config_path(active_project)):
-        path = save_project_config(active_project, _clean_dict(project_cfg), owned=_PROJECT_OWNED)
-        queue_toast(f"Saved project settings to {path}")
-        st.rerun()
-
-# ---- Shared machine resources (saved to the USER config) ----
-st.divider()
-st.header("Shared resources (all your projects)")
-st.caption(f"Saves to `{user_config_path()}` — reused across every project.")
-containers_dir = directory_picker(
-    "Containers directory",
-    key="containers_pick",
-    default=_get_user("paths", "containers_dir") or str(Path.home() / "containers"),
-    must_exist=True,
-    help="Directory holding the Singularity .sif / .simg images.",
-    reset_on=active_project,
-)
-c1, c2 = st.columns(2)
-with c1:
-    fs_license = st.text_input("FreeSurfer license (file)", value=_get_user("paths", "fs_license"))
-    nordic_toolbox_dir = st.text_input(
-        "NORDIC toolbox directory", value=_get_user("paths", "nordic_toolbox_dir")
-    )
-    slurm_email = st.text_input("SLURM email", value=_get_user("slurm", "email"))
-with c2:
-    dcm2bids_ver = st.text_input(
-        "dcm2bids version", value=_get_user("containers", "dcm2bids_version") or "3.2.0"
-    )
-    fmriprep_ver = st.text_input(
-        "fMRIPrep version", value=_get_user("containers", "fmriprep_version") or "25.2.5"
-    )
-    mriqc_ver = st.text_input(
-        "MRIQC version", value=_get_user("containers", "mriqc_version") or "24.0.2"
-    )
-    # 26.0.0 rather than a 1.x: QSIPrep adopted CalVer at its NiPreps-packaging
-    # release, so a version that looks like a year is the real one.
-    qsiprep_ver = st.text_input(
-        "QSIPrep version", value=_get_user("containers", "qsiprep_version") or "26.0.0"
-    )
-
-# A project may pin a different value on top of any of these. The fields above are
-# the shared ones (that is what they save), so say plainly where this project
-# actually differs rather than quietly displaying one and using the other.
-_overridden = {
-    label: value
-    for label, value in (
-        ("containers directory", _project_overrides("paths", "containers_dir")),
-        ("FreeSurfer license", _project_overrides("paths", "fs_license")),
-        ("NORDIC toolbox", _project_overrides("paths", "nordic_toolbox_dir")),
-        ("dcm2bids version", _project_overrides("containers", "dcm2bids_version")),
-        ("fMRIPrep version", _project_overrides("containers", "fmriprep_version")),
-        ("MRIQC version", _project_overrides("containers", "mriqc_version")),
-        ("QSIPrep version", _project_overrides("containers", "qsiprep_version")),
-    )
-    if value is not None
-}
-if _overridden:
-    st.info(
-        "**This project overrides some of these**, so it will use the value on "
-        "the right regardless of what is saved here:\n"
-        + "\n".join(f"- {label} → `{value}`" for label, value in _overridden.items())
-    )
-
-# Validate shared resources
-issues = []
-if containers_dir and not Path(containers_dir).is_dir():
-    issues.append(f"Containers directory `{containers_dir}` does not exist")
-elif containers_dir:
-    # An external-BIDS project never converts, so don't warn about the one
-    # container it will never launch. fMRIPrep/MRIQC stay checked — they are
-    # the half such a project is here for.
-    _needed = [("fmriprep", fmriprep_ver), ("mriqc", mriqc_ver)]
-    if not external_bids:
-        _needed.insert(0, ("dcm2bids", dcm2bids_ver))
-    # QSIPrep only where there is diffusion to run it on — the stage's whole
-    # applicability is per-unit data (surveyor._qsiprep_status), so warning about
-    # a missing image in a study that has no dwi/ at all would be noise on every
-    # BOLD-only project. Same "don't warn about a container this project will
-    # never launch" rule the dcm2bids line above follows.
-    if any(Path(paths.get("bids_dir") or "/nonexistent").glob("sub-*/**/dwi")):
-        _needed.append(("qsiprep", qsiprep_ver))
-    # Asked of the resolver each stage launches through, not a second list of
-    # names: this one lacked `{name}_{ver}.sif` (singularity pull's default),
-    # so it reported missing an image every job would have found.
-    from duckbrain.core.pipeline import resolve_container
-
-    _stage_of = {"dcm2bids": "converted"}
-    for name, ver in _needed:
-        _probe = {
-            "paths": {"containers_dir": containers_dir},
-            "containers": {f"{name}_version": ver},
-        }
-        _image = resolve_container(_probe, _stage_of.get(name, name))
-        if _image is None or not _image.exists():
-            issues.append(f"Container not found: `{name}` ({ver}) in `{containers_dir}`")
-if fs_license and not Path(fs_license).exists():
-    issues.append(f"FreeSurfer license `{fs_license}` does not exist")
-if issues:
-    st.warning("Attention:")
-    for i in issues:
-        st.markdown(f"- {i}")
-
-if st.button("Save shared resources"):
-    user_cfg = {
         "paths": {
-            "containers_dir": containers_dir,
+            # The picker's starting point is not a choice until it exists.
+            "containers_dir": ""
+            if not _configured_containers
+            and containers_dir == _containers_guess
+            and not Path(containers_dir).is_dir()
+            else containers_dir,
             "fs_license": fs_license,
             "nordic_toolbox_dir": nordic_toolbox_dir,
+            "work_dir": work_dir,
         },
         "containers": {
             "dcm2bids_version": dcm2bids_ver,
@@ -565,8 +557,35 @@ if st.button("Save shared resources"):
             "mriqc_version": mriqc_ver,
             "qsiprep_version": qsiprep_ver,
         },
-        "slurm": {"email": slurm_email},
     }
-    path = save_user_config(_clean_dict(user_cfg), owned=_USER_OWNED)
-    queue_toast(f"Saved shared resources to {path}")
-    st.rerun()
+    with reported_save(project_config_path(active_project)):
+        path = save_project_config(active_project, _clean_dict(project_cfg), owned=_PROJECT_OWNED)
+        queue_toast(f"Saved project settings to {path}")
+        st.rerun()
+
+# ---- One person's own settings (saved to the USER config) ----
+st.divider()
+st.header("Your preferences")
+st.caption(f"Saves to `{user_config_path()}`. Only about you: nothing here changes a result.")
+slurm_email = st.text_input("SLURM email", value=_get_user("slurm", "email"))
+if _get("slurm", "email") != _get_user("slurm", "email"):
+    st.caption(
+        f"This project sends its job emails to `{_get('slurm', 'email')}` instead, whoever "
+        "submits them."
+    )
+if st.button("Save your preferences"):
+    with reported_save(user_config_path()):
+        path = save_user_config(_clean_dict({"slurm": {"email": slurm_email}}), owned=_USER_OWNED)
+        queue_toast(f"Saved your preferences to {path}")
+        st.rerun()
+
+st.caption(
+    "A new project starts with its tool versions and paths filled in. To start your next "
+    "projects from the ones **this** project uses, save them as your starting values. Projects "
+    "that already exist do not change."
+)
+if st.button("Use this project's tools for my new projects"):
+    with reported_save(user_config_path()):
+        path = save_starting_values(tool_settings(config))
+        queue_toast(f"Saved your starting values to {path}")
+        st.rerun()

@@ -16,7 +16,7 @@ row: a comment citing `#17.4` is answered by the `#17` ledger line, which covers
 
 **Open items, in priority order:**
 [`#49`](#49) — the 2026-12-02 code audit (59 findings); the audit's "immediate" tranche is fixed, plus F-07 and F-09 (12 findings); the rest of the cluster/pipeline tranche is next ·
-[`#50`](#50) — operator onboarding: five GitHub issues (#10–#14, label `operator-onboarding`) from a second operator's first session on a shared project; `#50.3` and `#50.4` shipped 2026-12-23, and `#50.5` (a conversion-correctness gap) comes next ·
+[`#50`](#50) — operator onboarding: five GitHub issues (#10–#14, label `operator-onboarding`) from a second operator's first session on a shared project; `#50.1`, `#50.3` and `#50.4` shipped 2026-12-23, and `#50.5` (a conversion-correctness gap) comes next ·
 [`#43`](#43) — running duckbrain on mmmdata; an ordering over five
 existing capability items, not new work of its own. **Adopted for production
 conversion 2026-10-07**; `#43.4` is bridged, `#7.9` and `#10` are next ·
@@ -300,22 +300,22 @@ assisting Claude session on each side. Each finding is a GitHub issue under the
 `operator-onboarding` label. The detail lives there; this item orders them and is
 the one place the open work is tracked (this file's rule).
 
-**Order: correctness first, then the settings model.** `#50.3` and `#50.4` (the
-board filters, project holds and `require_reviewed_config`) shipped 2026-12-23.
+**Order: correctness first, then the settings model.** `#50.1`, `#50.3` and
+`#50.4` (the Setup page's fields; the board filters, project holds and
+`require_reviewed_config`) shipped 2026-12-23.
 - **`#50.5` — Converted grades complete on file count (GitHub #14, bug).** A 3D
   image, or a dcm2niix split series (`SeriesNumber` + 1000, the trailing partial
   volume of a run stopped by hand), can fill a `_bold` slot, and the unit turns
   green. Add a post-conversion check: BOLD is 4D, no split series, one BIDS file
   per source series, SBRef/BOLD pairing. Consider excluding split series in the
   config generator's BOLD criteria too.
-- **`#50.1` — Setup page: overridden shared-resource fields look editable, and
-  the container warnings check the user's values, not the merged config
-  (GitHub #10, bug).** An interim fix within the current settings model;
-  `#50.2` may supersede it.
-- **`#50.2` — design: output-relevant settings live only in the project config
-  (GitHub #11).** Container versions and shared resource paths move out of the
-  user layer; lab defaults become a creation-time template; migration on Open.
-  Decide this before building `#50.1`.
+- **`#50.2` — stop merging tool settings from the user config (GitHub #11).** They
+  are project settings since 2026-12-23: a new project starts with them written,
+  and an existing one is told which it still takes from a person's own config,
+  with a button that writes them in. The user layer is still merged so that no
+  project changed silently. What is left is to drop it (`config._personal_layers`
+  names what would stop applying) and refuse a launch that has no value, once
+  nobody's projects report any.
 
 <a id="43"></a>
 ## #43 — Running duckbrain on mmmdata

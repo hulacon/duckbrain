@@ -10,6 +10,27 @@ actual checkout (e.g. `v0.1.0-3-gabc1234`), not the release number below — see
 
 ## [Unreleased]
 
+### Changed
+
+- **Tool versions and paths belong to the project, not to whoever launches.**
+  Container versions, the containers directory, the FreeSurfer license, the
+  NORDIC toolbox and the scratch directory are now project settings on the Setup
+  page, saved in `code/duckbrain.toml`. A new project starts with them written
+  down. Before, they came from each person's own config unless the project
+  happened to set them, so two people on one project could run different
+  versions.
+  - **Existing projects do not change by themselves.** A value still taken from
+    your own config stays in force. Setup, Status, Conversion and Preprocessing
+    name it, and Setup writes it into the project with one button.
+  - Setup's fields now show the value a job will use, and its container checks
+    look where the job will look. They showed and checked your own values even
+    when the project set others.
+  - Setup's last section is now **Your preferences**: your SLURM email, and a
+    button that saves this project's tools as the starting values for your new
+    projects.
+  - Each job's request record lists the tool settings it ran with and which came
+    from the submitter's own config.
+
 ### Added
 
 - **The Status board can be limited to some subjects, and to stages with work
