@@ -71,6 +71,26 @@ echo "=== BIDS validation ==="
 singularity exec {{ container_flags }} -B {{ (paths.bids_dir ~ ":" ~ paths.bids_dir) | sh }} {{ container_path | sh }} bids-validator --ignoreSymlinks {{ paths.bids_dir | sh }}
 echo "bids-validator exit: $?"
 {% endif %}
+{# Unlike the validator, this one does fail the job: a wrong image under a BOLD
+   name is a conversion nothing may be chained on. It runs even after dcm2bids
+   itself failed, so the saved result always describes the files now on disk, and
+   it never replaces dcm2bids' own exit code. Any other nonzero exit means the
+   check did not run, which says nothing about the files: the unit is left
+   unchecked, in words, and the job keeps its status. PYTHONPATH is set for this
+   one command: the checkout that launched the job, not whichever one the
+   environment has installed. Last, so its findings are in the log tail the
+   Status board shows. See core/conversion_check.py. #}
+echo
+echo "=== Conversion check ==="
+PYTHONPATH={{ src_dir | sh }} {{ python_cmd | sh }} -m duckbrain.core.conversion_check unit --bids-dir {{ paths.bids_dir | sh }} --subject {{ subject | sh }} --session {{ session | sh }} --results-dir {{ check_results_dir | sh }} --min-bold-volumes {{ min_bold_volumes }} --config-json {{ config_json | sh }} --dicom-dir {{ dicom_dir | sh }}
+CHECK_CODE=$?
+if [ "$CHECK_CODE" -eq 3 ]; then
+  echo "ERROR: the converted BOLD files listed above are wrong. Do not process this session until they are fixed."
+  if [ "$EXIT_CODE" -eq 0 ]; then EXIT_CODE=3; fi
+elif [ "$CHECK_CODE" -ne 0 ]; then
+  echo "WARNING: the conversion check did not finish (exit $CHECK_CODE). These files have NOT been checked."
+fi
+echo
 echo "Finished: $(date)"
 echo "Exit code: $EXIT_CODE"
 exit $EXIT_CODE

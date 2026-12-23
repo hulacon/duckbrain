@@ -70,6 +70,12 @@ project = ""               # e.g., "mmmdata"
 # clean run is not an all-clear (see TODO #16).
 bids_validate = true
 
+# Every conversion job ends by opening the BOLD files it wrote, and fails if one
+# is not a run: not 4D, fewer volumes than this, or a fragment dcm2niix split off
+# another series. The unit then grades partial on the Status board until it is
+# fixed. Raise this to catch runs aborted after a few volumes.
+min_bold_volumes = 2
+
 # Which reconstruction to convert where Siemens saved a series twice — once
 # distortion-corrected and once with 'ND' (No Distortion correction) added to the
 # name. Both are the same acquisition, so converting both collides on one BIDS

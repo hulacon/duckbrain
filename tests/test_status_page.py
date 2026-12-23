@@ -885,3 +885,59 @@ def test_a_resolution_that_is_not_a_number_does_not_end_the_board(project):
     _open_cell(at, "qsiprep", "01")
     assert not at.exception
     assert any("output_resolution" in e.value for e in at.error)
+
+
+# ---- the conversion check ----
+
+
+def _bold(project, subject, name, shape):
+    import nibabel as nib
+    import numpy as np
+
+    path = project / f"sub-{subject}" / "func" / f"sub-{subject}_{name}_bold.nii.gz"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    nib.Nifti1Image(np.zeros(shape, dtype="int16"), np.eye(4)).to_filename(str(path))
+
+
+def test_a_failed_conversion_check_names_the_files_in_the_cell(project):
+    from duckbrain.config import load_config
+    from duckbrain.core.conversion_check import check_project
+
+    _bold(project, "01", "task-x_run-1", (3, 3, 3, 4))
+    _bold(project, "01", "task-x_run-2", (3, 3, 2))
+    check_project(load_config(project_dir=str(project)))
+
+    at = AppTest.from_file(PAGE, default_timeout=60).run()
+    at = _open_cell(at, "converted", "01")
+    assert not at.exception
+    errors = [e.value for e in at.error]
+    assert any("sub-01_task-x_run-2_bold.nii.gz is 3D" in e for e in errors)
+    assert not any("run-1" in e for e in errors)
+
+
+def test_an_unchecked_conversion_is_visible_until_the_button_checks_it(project):
+    _bold(project, "01", "task-x", (3, 3, 2))
+    at = AppTest.from_file(PAGE, default_timeout=60).run()
+    assert not at.exception
+    assert any("1 conversion(s) not checked" in e.label for e in at.expander)
+    assert any(
+        "Not checked, so graded on the number of files only: sub-01" in c.value for c in at.caption
+    )
+    # sub-01 has converted by count, so its cell offers nothing to run.
+    assert _cell_key("converted", "01") not in at.session_state
+
+    at.button(key="outcome_checks_btn").click().run()
+    assert not at.exception
+    assert any("1 conversion(s) failed their check" in e.label for e in at.expander)
+    assert not any("not checked" in e.label for e in at.expander)
+    assert any("sub-01" in w.value and "is 3D" in w.value for w in at.warning)
+    assert _cell_key("converted", "01") in at.session_state
+
+
+def test_the_button_says_why_a_conversion_could_not_be_checked(project):
+    _bold(project, "01", "task-x", (3, 3, 3, 4))
+    save_project_config(str(project), {"conversion": {"min_bold_volumes": 0}})
+    at = AppTest.from_file(PAGE, default_timeout=60).run()
+    at.button(key="outcome_checks_btn").click().run()
+    assert not at.exception
+    assert any("min_bold_volumes" in e.value for e in at.error)

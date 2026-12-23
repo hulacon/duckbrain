@@ -22,6 +22,14 @@ def _cfg():
     }
 
 
+# What the dcm2bids job needs for the conversion check it ends with.
+_CHECK = dict(
+    min_bold_volumes=2,
+    check_results_dir="/l/conversion_checks",
+    src_dir="/s/src",
+    python_cmd="/usr/bin/python3",
+)
+
 # A minimal valid context per template, for tests that vary one toggle at a time.
 _TEMPLATE_DEFAULTS = {
     "dcm2bids": dict(
@@ -32,6 +40,7 @@ _TEMPLATE_DEFAULTS = {
         config_json_dir="/",
         container_path="/x.sif",
         force=False,
+        **_CHECK,
     ),
     "fmriprep": dict(
         subject="04",
@@ -105,6 +114,7 @@ def _dcm2bids(session, force=False):
         config_json_dir="/projects/study/sourcedata/sub-04",
         container_path="/c/dcm2bids.sif",
         force=force,
+        **_CHECK,
     )
     return render_sbatch("dcm2bids", ctx)
 
@@ -159,6 +169,7 @@ def test_dcm2bids_includes_session_flag_when_multi_session():
                 config_json_dir="/",
                 container_path="/x.sif",
                 force=False,
+                **_CHECK,
             ),
         ),
         (
@@ -326,6 +337,7 @@ def test_dcm2bids_survives_a_path_with_spaces_and_metacharacters():
         config_json_dir=NASTY,
         container_path=f"{NASTY}/dcm2bids.sif",
         force=False,
+        **_CHECK,
     )
     argv = _singularity_argv(render_sbatch("dcm2bids", ctx))
 
@@ -491,6 +503,10 @@ def test_no_comment_breaks_a_line_continuation(step, extra):
                 config_json_dir=NASTY,
                 container_path=f"{NASTY}/x.sif",
                 force=False,
+                min_bold_volumes=2,
+                check_results_dir=f"{NASTY}/checks",
+                src_dir=f"{NASTY}/src",
+                python_cmd=f"{NASTY}/python",
             ),
         ),
         (
