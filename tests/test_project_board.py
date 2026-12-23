@@ -14,6 +14,7 @@ import pytest
 
 import duckbrain.core.pipeline as P
 import duckbrain.slurm.monitor as M
+from conftest import TOOL_VERSIONS
 from duckbrain.config import project_job_comment, project_key, unit_work_dir
 from duckbrain.core.pipeline import (
     PipelineError,
@@ -36,6 +37,7 @@ def _config(root, account="lab"):
             "work_dir": "/tmp",
         },
         "slurm": {"account": account},
+        "containers": TOOL_VERSIONS,
     }
 
 

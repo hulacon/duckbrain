@@ -182,8 +182,7 @@ earlier ones:
 
 1. **`config/base.toml`** — shipped defaults (in the repo; don't edit).
 2. **User config** — `~/.config/duckbrain/config.toml` (or
-   `$DUCKBRAIN_USER_CONFIG`). Only what is about you: your SLURM email, your
-   recent projects, and your starting values for new projects.
+   `$DUCKBRAIN_USER_CONFIG`). Only your SLURM email and your recent projects.
 3. **Project config** — `<project_dir>/code/duckbrain.toml`. Everything specific
    to one study: its name, its DICOM source, `use_sessions`, SLURM
    account/partition, and **everything that can change a result**: container
@@ -194,9 +193,12 @@ The **project directory is the anchor**: `bids_dir`, `sourcedata_dir`,
 it via the GUI's Project Setup page, the OnDemand form's "Project directory"
 field, or the `DUCKBRAIN_PROJECT_DIR` environment variable.
 
-> `config/local.toml` still merges if present, but it is **legacy** and no
-> longer the intended place for your settings — use the user + project split
-> above.
+> `config/local.toml` is no longer read, and neither are tool versions or paths
+> in a user config. Setup offers to write what they hold into your project.
+
+If your lab or course has a **preset**, Setup asks which one a new project
+starts from and fills these in for you. To write one, see
+[config/presets/README.md](config/presets/README.md).
 
 **You do not have to hand-write these files.** The GUI's **Project Setup** page
 writes both the user config and the project config for you, and validates that

@@ -1384,8 +1384,8 @@ def _refuse_if_already_active(
 class LaunchBlock:
     """Why the project does not allow a launch that is otherwise possible.
 
-    ``kind`` is ``"held"`` or ``"unreviewed"``; ``reason`` is a sentence for the
-    operator.
+    ``kind`` is ``"held"``, ``"unset"`` (no version stated) or ``"unreviewed"``;
+    ``reason`` is a sentence for the operator.
     """
 
     kind: str
@@ -1421,6 +1421,13 @@ def launch_block(config: Config, stage: str, subject: str, session: str) -> Laun
     for hold in holds:
         if hold.covers(stage, subject, session):
             return LaunchBlock("held", f"{hold.unit} is held by this project: {hold.reason}")
+    tool, key = _STAGE_TOOL.get(stage, ("", None))
+    if key and not config.get("containers", {}).get(key):
+        return LaunchBlock(
+            "unset",
+            f"This project does not say which {tool} version it runs ([containers] {key}). "
+            "Set it on the Setup page.",
+        )
     if stage == "converted":
         return _unreviewed_block(config, subject, session)
     return None
@@ -1844,14 +1851,6 @@ def request_path_for(config: Config, job_id: str) -> Path:
     return Path(_resolve_log_dir(config)) / _REQUESTS_DIR / f"{job_id}.json"
 
 
-def _inherited(config: Config) -> Config:
-    """The settings this project takes from the user's config; none if unknown."""
-    code_dir = config.get("paths", {}).get("code_dir")
-    from ..config import inherited_settings
-
-    return inherited_settings(Path(code_dir).parent) if code_dir else {}
-
-
 def record_request(
     config: Config,
     stage: str,
@@ -1891,11 +1890,8 @@ def record_request(
         "job_id": str(job_id),
         "user": current_user(),
         "request": request,
-        # What the study's own config resolved to, and which of it came from the
-        # submitter's config instead: two records of one unit that differ here
-        # ran different pipelines.
+        # Two records of one unit that differ here ran different pipelines.
         "settings": flat_settings(tool_settings(config)),
-        "from_user_config": sorted(flat_settings(_inherited(config))),
     }
     path = request_path_for(config, job_id)
     path.parent.mkdir(parents=True, exist_ok=True)

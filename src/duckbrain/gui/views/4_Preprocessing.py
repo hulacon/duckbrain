@@ -35,11 +35,11 @@ from duckbrain.gui.components import (
     memory_box_default,
     not_ready,
     require_project,
-    warn_personal_settings,
+    warn_unstated_versions,
 )
 
 require_project(config)
-warn_personal_settings(config)
+warn_unstated_versions(config)
 if not Path(bids_dir).is_dir():
     not_ready(
         f"This project's folder, `{bids_dir}`, can't be found. It may have moved; "

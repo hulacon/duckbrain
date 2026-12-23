@@ -508,11 +508,13 @@ def test_mriqc_submit_renders_a_real_sbatch(project, tmp_path, monkeypatch):
     containers = tmp_path / "containers"
     containers.mkdir()
     (containers / "mriqc-24.0.2.sif").write_bytes(b"")
-    user_config = tmp_path / "user.toml"
-    user_config.write_text(
-        f'[paths]\ncontainers_dir = "{containers}"\n\n[containers]\nmriqc_version = "24.0.2"\n'
+    save_project_config(
+        os.environ["DUCKBRAIN_PROJECT_DIR"],
+        {
+            "paths": {"containers_dir": str(containers)},
+            "containers": {"mriqc_version": "24.0.2"},
+        },
     )
-    os.environ[USER_CONFIG_ENV] = str(user_config)
     monkeypatch.setattr(
         "shutil.which", lambda name: f"/usr/bin/{name}" if name == "apptainer" else None
     )

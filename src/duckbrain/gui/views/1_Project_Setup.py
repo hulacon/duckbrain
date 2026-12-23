@@ -3,9 +3,10 @@
 The project directory is the single anchor: sourcedata/derivatives/code are
 derived from it, project-specific settings live inside the project
 (<project>/code/duckbrain.toml), tool versions and paths included, and the user
-config (~/.config/duckbrain/) holds only what is about one person.
+config (~/.config/duckbrain/) holds only a job email and the recent projects.
 """
 
+import os
 from pathlib import Path
 from typing import Any
 
@@ -16,19 +17,19 @@ from duckbrain.config import (
     _load_toml,
     flat_settings,
     forget_project,
-    inherited_settings,
     load_config,
     pin_settings,
     project_config_path,
     recent_projects,
+    retired_settings,
     save_project_config,
-    save_starting_values,
     save_user_config,
     scaffold_project,
     seed_project_config,
-    tool_settings,
+    unstated_settings,
     user_config_path,
 )
+from duckbrain.core.presets import Preset, list_presets
 from duckbrain.gui.components import (
     directory_picker,
     enter_project,
@@ -106,8 +107,16 @@ st.markdown(
 current_project = session_project()
 
 
-def _open_project(path: str) -> bool:
+def _has_config(path: str) -> bool:
+    """Whether *path* is already a duckbrain project. ``os.path``, not ``Path``:
+    a folder this person may not read is a no here, not a crash."""
+    return os.path.exists(project_config_path(path))
+
+
+def _open_project(path: str, preset: Preset | None = None) -> bool:
     """Make *path* active for this session and record it as most-recently-used.
+
+    A project with no config yet is given one, starting from *preset*.
 
     Returns False, after an ``st.error``, when the directory cannot be
     scaffolded. Adopting an existing BIDS tree is the case that hits this: the
@@ -117,7 +126,7 @@ def _open_project(path: str) -> bool:
     """
     try:
         scaffold_project(path)  # idempotent: makes sourcedata/derivatives/code
-        seed_project_config(path)  # only when it has no config yet
+        seed_project_config(path, preset.settings if preset else None)
     except OSError as e:
         # Two different people hit this, and they need different advice. Someone
         # adopting a colleague's dataset should ask its owner; someone who has
@@ -180,10 +189,36 @@ project_dir = directory_picker(
     "to make a new folder for a new project.",
 )
 
+# What a new project's settings start as. Asked, with nothing preselected: the
+# answer is written into the project, so a default nobody noticed would be the
+# versions the whole study runs.
+_SHIPPED = "duckbrain's defaults"
+_presets, _preset_problems = list_presets()
+_preset: Preset | None = None
+_undecided = False
+if project_dir and not _has_config(project_dir):
+    for _problem in _preset_problems:
+        st.warning(_problem)
+    if _presets:
+        _by_name = {p.name: p for p in _presets}
+        _start = st.selectbox(
+            "Start this project from",
+            options=[*_by_name, _SHIPPED],
+            index=None,
+            placeholder="Choose a starting point",
+            key=f"start_from_{project_dir}",
+            help="A preset fills in your lab's or course's account, tool versions and paths. "
+            "They are copied into this project, and you can change them below afterwards.",
+        )
+        _undecided = _start is None
+        _preset = _by_name.get(_start or "")
+        if _preset and _preset.description:
+            st.caption(_preset.description)
+
 col_open, col_info = st.columns([1, 2])
 with col_open:
-    if st.button("Open / Create Project", type="primary", disabled=not project_dir):
-        if _open_project(project_dir):
+    if st.button("Open / Create Project", type="primary", disabled=not project_dir or _undecided):
+        if _open_project(project_dir, _preset):
             # Rerun rather than confirm in place: the project bar above this page
             # and the picker's "will be created" caption were drawn before the
             # click, and kept saying "No project open" beside a success box.
@@ -196,6 +231,13 @@ active_project = st.session_state.get("project_dir")
 # Status, which both read the env var. Setup read session state only, so it told
 # the same user "open or create a project" about the project the bar said was
 # open. Open it the way the button does: scaffold, remember, or report why not.
+# Except where the button would ask first what the project starts from.
+if not active_project and current_project and _presets and not _has_config(current_project):
+    st.info(
+        f"`{current_project}` is a new project. Choose what it starts from above, then press "
+        "**Open / Create Project**."
+    )
+    st.stop()
 if not active_project and current_project and _open_project(current_project):
     active_project = current_project
 if not active_project:
@@ -227,8 +269,8 @@ def _get_list(section: str, key: str) -> list[str]:
 
 
 # "Your preferences" saves to the USER config, so it is seeded from there and not
-# from the merged one: a project's override shown here would be saved as if it
-# were the person's own.
+# from the merged one: a project's own email shown here would be saved as if it
+# were the person's.
 _user_cfg = _load_toml(user_config_path())
 
 
@@ -253,19 +295,23 @@ st.caption(
     f"Saves to `{project_config_path(active_project)}`, for everyone who works on this project."
 )
 
-# A value from one person's config decides what everyone's jobs would run only for
-# as long as that person launches them.
-_inherited = inherited_settings(active_project)
-if _inherited:
+# Never applied on their own: a version nobody chose for this project, or one from
+# the config of whoever has the page open, is what this offer replaced.
+_offered = unstated_settings(active_project)
+if _offered:
+    _own = flat_settings(retired_settings())
     st.warning(
-        "**These settings come from your own duckbrain config, not from this project.** "
-        "Someone else launching the same step may run something different.\n"
-        + "\n".join(f"- `{k}` = `{v}`" for k, v in sorted(flat_settings(_inherited).items()))
+        "**This project does not state these settings.** A stage whose container version is "
+        "missing cannot be launched. Check the values offered here before writing them.\n"
+        + "\n".join(
+            f"- `{k}` = `{v}` ({'from your own config' if k in _own else 'duckbrain default'})"
+            for k, v in sorted(flat_settings(_offered).items())
+        )
     )
-    if st.button("Write them into this project", key="pin_inherited"):
+    if st.button("Write them into this project", key="write_unstated"):
         with reported_save(project_config_path(active_project)):
-            path = pin_settings(active_project, _inherited)
-            queue_toast(f"Wrote {len(flat_settings(_inherited))} setting(s) to {path}")
+            path = pin_settings(active_project, _offered)
+            queue_toast(f"Wrote {len(flat_settings(_offered))} setting(s) to {path}")
             st.rerun()
 
 project_name = st.text_input("Project name", value=_get("project", "name"))
@@ -426,14 +472,17 @@ st.caption(
     "whoever submits it."
 )
 _configured_containers = _get("paths", "containers_dir")
-_containers_guess = str(Path.home() / "containers")
 containers_dir = directory_picker(
     "Containers directory",
     key="containers_pick",
-    default=_configured_containers or _containers_guess,
+    default=_configured_containers,
     must_exist=True,
+    # Nothing selected until somebody chooses. It used to guess ~/containers,
+    # which one save then made everybody's, and nobody else can read.
+    browse_from="/projects",
     help="Directory holding the Singularity .sif / .simg images.",
-    reset_on=active_project,
+    # The value too: the offer above can write one while the picker is on screen.
+    reset_on=(active_project, _configured_containers),
 )
 c1, c2 = st.columns(2)
 with c1:
@@ -457,9 +506,11 @@ with c2:
     qsiprep_ver = st.text_input("QSIPrep version", value=_get("containers", "qsiprep_version"))
 
 issues = []
-if containers_dir and not Path(containers_dir).is_dir():
+if not containers_dir:
+    issues.append("No containers directory is set, so no stage that runs a container can launch")
+elif not Path(containers_dir).is_dir():
     issues.append(f"Containers directory `{containers_dir}` does not exist")
-elif containers_dir:
+else:
     # An external-BIDS project never converts, so don't warn about the one
     # container it will never launch. fMRIPrep/MRIQC stay checked — they are
     # the half such a project is here for.
@@ -541,12 +592,7 @@ if st.button("Save project settings"):
             "time": slurm_time,
         },
         "paths": {
-            # The picker's starting point is not a choice until it exists.
-            "containers_dir": ""
-            if not _configured_containers
-            and containers_dir == _containers_guess
-            and not Path(containers_dir).is_dir()
-            else containers_dir,
+            "containers_dir": containers_dir,
             "fs_license": fs_license,
             "nordic_toolbox_dir": nordic_toolbox_dir,
             "work_dir": work_dir,
@@ -566,7 +612,7 @@ if st.button("Save project settings"):
 # ---- One person's own settings (saved to the USER config) ----
 st.divider()
 st.header("Your preferences")
-st.caption(f"Saves to `{user_config_path()}`. Only about you: nothing here changes a result.")
+st.caption(f"Saves to `{user_config_path()}`. Only about you: no job's result depends on it.")
 slurm_email = st.text_input("SLURM email", value=_get_user("slurm", "email"))
 if _get("slurm", "email") != _get_user("slurm", "email"):
     st.caption(
@@ -579,13 +625,11 @@ if st.button("Save your preferences"):
         queue_toast(f"Saved your preferences to {path}")
         st.rerun()
 
-st.caption(
-    "A new project starts with its tool versions and paths filled in. To start your next "
-    "projects from the ones **this** project uses, save them as your starting values. Projects "
-    "that already exist do not change."
-)
-if st.button("Use this project's tools for my new projects"):
-    with reported_save(user_config_path()):
-        path = save_starting_values(tool_settings(config))
-        queue_toast(f"Saved your starting values to {path}")
-        st.rerun()
+_leftover = flat_settings(retired_settings())
+if _leftover:
+    st.caption(
+        "Your own config still holds settings duckbrain no longer reads, because each project "
+        "states its own: "
+        + ", ".join(f"`{k}`" for k in sorted(_leftover))
+        + ". You can delete them from the file."
+    )

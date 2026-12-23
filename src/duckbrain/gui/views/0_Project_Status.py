@@ -158,6 +158,7 @@ _JOB_ICON = {
 _BLOCK_ICON = {
     "held": ":gray[:material/pause_circle:] held",
     "unreviewed": ":orange[:material/rate_review:] no reviewed config",
+    "unset": ":orange[:material/tune:] no version set",
 }
 
 # Stage keys are lowercase identifiers; what a user reads is the tool's own

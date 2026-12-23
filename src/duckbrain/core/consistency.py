@@ -1568,27 +1568,24 @@ def _check_unreviewed_conversions(config: Config, *, survey: SurveyFn) -> list[C
     ]
 
 
-def check_inherited_settings(config: Config) -> list[ConsistencyIssue]:
-    """Settings that come from the user's own config, so differ between people.
+def check_unstated_versions(config: Config) -> list[ConsistencyIssue]:
+    """Container versions the project does not state, whose stages are refused.
 
-    Only for a project that has a config: one that does not is not set up yet,
-    and Setup writes them when it creates it.
+    One line for the project, beside the cells' own. Not for a project with no
+    config: it is not set up yet, and Setup writes them when it creates it.
     """
-    from ..config import flat_settings, inherited_settings
-
     code_dir = config.get("paths", {}).get("code_dir")
     if not code_dir or not (Path(code_dir) / "duckbrain.toml").exists():
         return []
-    inherited = flat_settings(inherited_settings(Path(code_dir).parent))
-    if not inherited:
+    unset = [k for k, v in config.get("containers", {}).items() if not v]
+    if not unset:
         return []
-    listed = ", ".join(f"`{key}` = `{value}`" for key, value in sorted(inherited.items()))
+    listed = ", ".join(f"`{key}`" for key in sorted(unset))
     return [
         ConsistencyIssue(
-            "personal-settings",
-            f"This project takes {listed} from your own duckbrain config, so someone else "
-            "launching the same step may run something different. Write them into the "
-            "project on the Setup page.",
+            "unstated-versions",
+            f"This project does not say which version it runs for {listed}, so those stages "
+            "cannot be launched. The Setup page offers values and writes them into the project.",
         )
     ]
 
@@ -1599,7 +1596,7 @@ def check_consistency(
     """Run all provenance-consistency checks; return the flagged issues.
 
     Empty list means nothing inconsistent was found. Ordering is stable (tool
-    crash record, holds, config review, personal settings, config-vs-provenance,
+    crash record, holds, config review, unstated versions, config-vs-provenance,
     FS8/fMRIPrep pairing, version drift, MRIQC format, mixed provenance, staleness, presence,
     fieldmap PE direction, fieldmap intent) so the cockpit
     renders deterministically. The crash record goes first because the panel
@@ -1623,7 +1620,7 @@ def check_consistency(
         _check_tool_crashes,
         partial(_check_holds, survey=survey),
         partial(_check_unreviewed_conversions, survey=survey),
-        check_inherited_settings,
+        check_unstated_versions,
         _check_config_vs_provenance,
         _check_fs8_fmriprep_pairing,
         partial(_check_container_drift, survey=survey),

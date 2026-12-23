@@ -16,7 +16,6 @@ row: a comment citing `#17.4` is answered by the `#17` ledger line, which covers
 
 **Open items, in priority order:**
 [`#49`](#49) — the 2026-12-02 code audit (59 findings); the audit's "immediate" tranche is fixed, plus F-07 and F-09 (12 findings); the rest of the cluster/pipeline tranche is next ·
-[`#50`](#50) — operator onboarding: five GitHub issues (#10–#14, label `operator-onboarding`) from a second operator's first session on a shared project; all but `#50.2`'s last step (stop merging the user config) shipped 2026-12-23 ·
 [`#43`](#43) — running duckbrain on mmmdata; an ordering over five
 existing capability items, not new work of its own. **Adopted for production
 conversion 2026-10-07**; `#43.4` is bridged, `#7.9` and `#10` are next ·
@@ -32,7 +31,7 @@ left is the UO employee-IP answer, which does not block anything ·
 left is two unscheduled design questions ·
 [`#2`](#2) onboarding — the writing shipped in `v0.5.0`; a course (PSY607,
 January 2027) now drives the rest. Its GUI walk-through (2026-10-06/07) is done
-and fixed; open are a course preset, the OnDemand form defaults, the
+and fixed; open are the course's own preset file, the OnDemand form defaults, the
 fresh-user walk and distribution (RACS) ·
 [`#19`](#19) conversion coverage — **not scheduled**, mostly data-blocked; take
 sub-items as fixtures appear ·
@@ -291,26 +290,6 @@ are addressed.**
   exact description, which every same-named series then shares.
 - F-53: `nordic_bids_input.sbatch.j2` is rendered by no stage builder
   today, so its fix is reachable from tests only.
-
-<a id="50"></a>
-## #50 — Operator onboarding: findings from a second operator's first session (2026-12-18)
-
-A second operator ran conversion on a shared project for the first time, with an
-assisting Claude session on each side. Each finding is a GitHub issue under the
-`operator-onboarding` label. The detail lives there; this item orders them and is
-the one place the open work is tracked (this file's rule).
-
-`#50.1`, `#50.3`, `#50.4` and `#50.5` (the Setup page's fields; the board filters,
-project holds and `require_reviewed_config`; the check of converted BOLD files)
-shipped 2026-12-23. What is left:
-
-- **`#50.2` — stop merging tool settings from the user config (GitHub #11).** They
-  are project settings since 2026-12-23: a new project starts with them written,
-  and an existing one is told which it still takes from a person's own config,
-  with a button that writes them in. The user layer is still merged so that no
-  project changed silently. What is left is to drop it (`config._personal_layers`
-  names what would stop applying) and refuse a launch that has no value, once
-  nobody's projects report any.
 
 <a id="43"></a>
 ## #43 — Running duckbrain on mmmdata
@@ -1089,10 +1068,10 @@ fixed or accepted, all but `F17` below: see `git log` 2026-10-05 → 10-08, plus
 `#30` item 2 for the one check only a browser over OnDemand can settle. That
 settles the in-GUI guidance bullet below. What it left open for duckbrain:
 
-- **A course preset that Setup reads** (`F3`). The docs send about seven lab
-  decisions to "ask your PI": PIRG, shared env, containers, versions, NORDIC,
-  project location and DICOM access. In a course the instructor is the PI. Ship
-  the answers as a preset Setup loads, so students don't type paths.
+- **The course's own preset** (`F3`). Presets shipped 2026-12-23
+  (`config/presets/README.md`): Setup asks what a new project starts from and
+  copies the account, paths, versions, NORDIC choice and DICOM folder in. What
+  is left is the course's file, which waits on where its shared assets go.
 - **OnDemand form defaults** (`F4`). `ondemand/form.yml` defaults `duckbrain_dir`
   to the maintainer's hulacon checkout, which non-members cannot read
   (`/gpfs/projects/hulacon` is `0770`), and `project_dir` is free text. Both need
@@ -2495,6 +2474,7 @@ docstring, the BEP028 sidecar warning in `core/nordic.py`, the task-vs-run rule 
 
 | Done | Id | Item |
 |---|---|---|
+| 2026-12-23 | `#50` | **Operator onboarding: the five findings of a second operator's first session** (GitHub #10 to #14). Setup's fields, board filters and holds, reviewed-only conversion, the converted-BOLD check, and settings that belong to the project: a person's own config now supplies only job email and recent projects, and a stage whose container version the project does not state is refused. `test_only_job_email_is_read_from_a_persons_own_files`, `test_a_stage_whose_version_the_project_does_not_state_is_refused` |
 | 2026-10-08 | `#47` | **"Report a problem" assembles a bug report and sends nothing.** A popover in the project bar on every page builds one text file (the user's own words, `git describe`, the last error `show_error` displayed, recent submissions, the newest log tails, the effective config with credential-shaped keys redacted), shows all of it, then offers the download. Email stays out for the reasons the item gave. `core/bug_report.py`; pinned by `tests/test_bug_report.py` and the two report tests in `tests/test_app_nav.py`. |
 | 2026-10-08 | `#12` | **Merge with mmmdata-agents — closed without a merge (Ben).** The overlap it targeted was settled by contract, not by moving code: mmmdata-agents answers "what exists" from the Contract A catalog, whose engine is `duckbrain.catalog`, and duckbrain became mmmdata's conversion route (`#43`, adopted 2026-10-07). The agent loop and orchestrator it described were retired for an MCP server in 2026-08. |
 | 2026-08-21 | `#45` | **The dcm2niix probe can say "couldn't look", and a failed run no longer reads as a clean session.** `probe_session` returned a bare map, so a non-zero exit was indistinguishable from a session whose series all legitimately yield nothing — the silently-degrading-option rule inside `core/`. It now returns a `ProbeResult` carrying the probes *and* a `failure` string, set on a non-zero exit (code plus dcm2niix's last line, not the whole log — it renders in a caption), a timeout naming its budget, an exec error, or no runnable dcm2niix at all. **Both fields, not either/or:** dcm2niix can write sidecars and then fail, so discarding the partial read throws away real answers while reporting only the partial read claims the session was checked. `probe_unavailable_reason` is untouched and still cannot answer this — it looks for the binary rather than trying it, which is exactly the gap (availability was reportable, usability was not). Consumers: the preflight caption prints the reason and the green tick is gated on `result.ok` as well as on having probes; the bulk path warns per session, the same warning a missing dcm2niix already got. `session_probes` carries `runtime.reason` into the result, since a probe that is never called is the one failure it cannot report itself, and `_probe_cached` caches the whole result so a Streamlit rerun re-renders the same honesty rather than a clean panel over a remembered empty map. **Validated both ways against the real binary:** the guarded corpus test passes on the LCNI repository normally, and under the pip console-script shim that triggered this it now *skips* naming `dcm2niix exited 1: ModuleNotFoundError…` where it previously read as an empty session. Five new pins in `tests/test_dcm2niix_probe.py` plus one each at the panel, the page and the bulk path. |

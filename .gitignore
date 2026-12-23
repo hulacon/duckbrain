@@ -21,8 +21,10 @@ env/
 *.swp
 *.swo
 
-# Config overrides
+# Config overrides (legacy: no longer read)
 config/local.toml
+# A group's own presets stay with its checkout
+config/presets/*.toml
 
 # OS
 .DS_Store

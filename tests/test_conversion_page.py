@@ -12,7 +12,7 @@ import os
 import pytest
 from streamlit.testing.v1 import AppTest
 
-from conftest import page_path
+from conftest import TOOL_VERSIONS, page_path
 from duckbrain.config import save_project_config, scaffold_project
 from duckbrain.core import dcm2niix_probe
 from duckbrain.core.dcm2niix_probe import ProbeResult, SeriesProbe
@@ -42,12 +42,12 @@ def project(tmp_path):
         (d / "0001.dcm").touch()
     save_project_config(
         str(proj),
-        {"project": {"name": "test", "use_sessions": "auto"}},
+        {"project": {"name": "test", "use_sessions": "auto"}, "containers": TOOL_VERSIONS},
     )
     os.environ["DUCKBRAIN_PROJECT_DIR"] = str(proj)
     # Without this every test here inherits the developer's real
-    # ~/.config/duckbrain, whose `containers_dir` exists on Talapas and does not
-    # on a CI runner — so the page takes a different branch on each machine and
+    # ~/.config/duckbrain, which exists on Talapas and does not
+    # on a CI runner — so the page can take a different branch on each machine and
     # the suite asserts a property of the box. That is exactly how four commits
     # shipped with CI red after four green local runs; see
     # `memory/local-tests-are-not-ci-tests`.
@@ -71,11 +71,7 @@ def probed(project, tmp_path, monkeypatch):
     containers = tmp_path / "containers"
     containers.mkdir()
     (containers / "dcm2bids-3.2.0.sif").write_bytes(b"")
-    user_config = tmp_path / "user.toml"
-    user_config.write_text(
-        f'[paths]\ncontainers_dir = "{containers}"\n\n[containers]\ndcm2bids_version = "3.2.0"\n'
-    )
-    os.environ["DUCKBRAIN_USER_CONFIG"] = str(user_config)
+    save_project_config(str(project), {"paths": {"containers_dir": str(containers)}})
     monkeypatch.setattr(
         "shutil.which", lambda name: f"/usr/bin/{name}" if name == "apptainer" else None
     )

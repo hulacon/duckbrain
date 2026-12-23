@@ -57,47 +57,13 @@ def test_load_config_base_only(tmp_config_dir):
     assert config["project"]["name"] == ""
 
 
-def test_load_config_with_local_override(tmp_config_dir):
-    from duckbrain.config import load_config
+def test_a_projects_slurm_override_keeps_the_rest_of_the_stage(tmp_config_dir, tmp_path):
+    from duckbrain.config import load_config, save_project_config
 
-    local = tmp_config_dir / "local.toml"
-    local.write_text(
-        """
-[project]
-name = "test_project"
-
-[slurm]
-email = "test@example.com"
-"""
-    )
-
-    config = load_config(tmp_config_dir)
-    assert config["project"]["name"] == "test_project"
-    assert config["slurm"]["email"] == "test@example.com"
-    # Base values should still be present
-    assert config["slurm"]["partition"] == "medium"
-
-
-def test_deep_merge_preserves_nested(tmp_config_dir):
-    from duckbrain.config import load_config
-
-    local = tmp_config_dir / "local.toml"
-    local.write_text(
-        """
-[slurm]
-email = "override@example.com"
-
-[slurm.overrides.fmriprep]
-time = "72:00:00"
-"""
-    )
-
-    config = load_config(tmp_config_dir)
-    assert config["slurm"]["email"] == "override@example.com"
-    # Overridden
-    assert config["slurm"]["overrides"]["fmriprep"]["time"] == "72:00:00"
-    # Preserved from base
-    assert config["slurm"]["overrides"]["fmriprep"]["memory"] == "48G"
+    save_project_config(tmp_path, {"slurm": {"overrides": {"fmriprep": {"time": "72:00:00"}}}})
+    stage = load_config(tmp_config_dir, project_dir=tmp_path)["slurm"]["overrides"]["fmriprep"]
+    assert stage["time"] == "72:00:00"
+    assert stage["memory"] == "48G"  # preserved from base
 
 
 def test_get_slurm_resources(tmp_config_dir):
@@ -188,17 +154,48 @@ def test_missing_base_toml_raises(tmp_path):
         load_config(tmp_path / "nonexistent")
 
 
-def test_user_config_merged(tmp_config_dir, tmp_path, monkeypatch):
-    """Shared machine resources come from the user config layer."""
-    from duckbrain.config import load_config
+def test_only_job_email_is_read_from_a_persons_own_files(tmp_config_dir, tmp_path, monkeypatch):
+    """A version, an account or a memory limit from one person's file made a job
+    run differently, or fail, depending on who pressed the button."""
+    from duckbrain.config import load_config, retired_settings, save_project_config
 
+    before = load_config(tmp_config_dir)
+    old = """
+[paths]
+containers_dir = "/home/me/containers"
+[containers]
+fmriprep_version = "1"
+[slurm]
+email = "a@b.c"
+mail_type = "FAIL"
+account = "mine"
+memory = "1G"
+[recent]
+projects = ["/p"]
+[new_project.containers]
+mriqc_version = "2"
+"""
     user_cfg = tmp_path / "user.toml"
-    user_cfg.write_text('[paths]\ncontainers_dir = "/shared/containers"\n')
+    user_cfg.write_text(old)
     monkeypatch.setenv("DUCKBRAIN_USER_CONFIG", str(user_cfg))
+    (tmp_config_dir / "local.toml").write_text('[slurm]\naccount = "local"\nemail = "x@y.z"\n')
 
     config = load_config(tmp_config_dir)
-    assert config["paths"]["containers_dir"] == "/shared/containers"
-    assert config["slurm"]["partition"] == "medium"  # base still present
+    assert (config["slurm"].pop("email"), config["slurm"].pop("mail_type")) == ("a@b.c", "FAIL")
+    for key in ("email", "mail_type"):
+        before["slurm"].pop(key, None)
+    assert config == before
+
+    # A project can still send everyone's job email to one address.
+    save_project_config(tmp_path / "p", {"slurm": {"email": "study@b.c"}})
+    assert load_config(tmp_config_dir, tmp_path / "p")["slurm"]["email"] == "study@b.c"
+
+    monkeypatch.setenv("DUCKBRAIN_CONFIG_DIR", str(tmp_config_dir))
+    assert retired_settings() == {
+        "paths": {"containers_dir": "/home/me/containers"},
+        "containers": {"fmriprep_version": "1"},
+        "slurm": {"account": "local", "memory": "1G"},
+    }
 
 
 def test_project_config_and_derived_paths(tmp_config_dir, tmp_path):
@@ -1004,17 +1001,19 @@ def test_a_change_between_bool_and_int_is_written(tmp_path, before, after):
         assert type(got[0]) is type(after[0])
 
 
-# ---- settings a project takes from one person's config ----------------------
+# ---- settings a project does not state ---------------------------------------
 
 
-def test_what_counts_as_inherited(tmp_path, monkeypatch):
+def test_what_a_project_does_not_state_is_offered_and_not_applied(tmp_path, monkeypatch):
     from duckbrain.config import (
+        _find_config_dir,
+        _load_toml,
         flat_settings,
-        inherited_settings,
         load_config,
         pin_settings,
         save_project_config,
         save_user_config,
+        unstated_settings,
     )
 
     monkeypatch.setenv("DUCKBRAIN_USER_CONFIG", str(tmp_path / "user.toml"))
@@ -1025,46 +1024,51 @@ def test_what_counts_as_inherited(tmp_path, monkeypatch):
             "freesurfer": {"version": "8.1.0"},
             "slurm": {"email": "a@b.c", "partition": "x"},
             "recent": {"projects": ["/p"]},
-            "new_project": {"containers": {"qsiprep_version": "9"}},
         }
     )
     save_project_config(tmp_path, {"containers": {"mriqc_version": "3"}, "holds": {"sub-01": "x"}})
-    inherited = inherited_settings(tmp_path)
-    assert flat_settings(inherited) == {
-        "containers.fmriprep_version": "1",
-        "freesurfer.version": "8.1.0",
-    }
-    # Still in force: nothing changes under a project until somebody writes it.
-    assert load_config(project_dir=tmp_path)["containers"]["fmriprep_version"] == "1"
-    # A starting value for new projects is in force nowhere.
-    assert load_config(project_dir=tmp_path)["containers"]["qsiprep_version"] != "9"
+    shipped = _load_toml(_find_config_dir() / "base.toml")["containers"]
 
-    pin_settings(tmp_path, {**inherited, "holds": {"sub-01": "changed"}})
+    offered = unstated_settings(tmp_path)
+    assert flat_settings(offered) == {
+        "containers.fmriprep_version": "1",  # this person's old value, over the default
+        "containers.dcm2bids_version": shipped["dcm2bids_version"],
+        "containers.qsiprep_version": shipped["qsiprep_version"],
+        "freesurfer.version": "8.1.0",
+        "slurm.partition": "x",
+    }
+    config = load_config(project_dir=tmp_path)
+    assert config["containers"] == {**dict.fromkeys(shipped, ""), "mriqc_version": "3"}
+    assert config["freesurfer"]["version"] != "8.1.0" and config["slurm"]["partition"] != "x"
+
+    pin_settings(tmp_path, {**offered, "holds": {"sub-01": "changed"}})
     merged = load_config(project_dir=tmp_path)
-    assert inherited_settings(tmp_path) == {}
+    assert unstated_settings(tmp_path) == {}
+    assert merged["containers"]["fmriprep_version"] == "1"
     assert merged["containers"]["mriqc_version"] == "3" and merged["holds"] == {"sub-01": "x"}
 
 
-def test_the_board_and_the_job_record_name_inherited_settings(tmp_path, monkeypatch):
-    from duckbrain.config import (
-        load_config,
-        save_project_config,
-        save_user_config,
-        scaffold_project,
-    )
+def test_the_board_names_versions_the_project_does_not_state(tmp_path, monkeypatch):
+    from conftest import TOOL_VERSIONS
+    from duckbrain.config import load_config, save_project_config, scaffold_project
     from duckbrain.core.consistency import check_consistency
     from duckbrain.core.pipeline import record_request
 
     monkeypatch.setenv("DUCKBRAIN_USER_CONFIG", str(tmp_path / "user.toml"))
-    save_user_config({"containers": {"fmriprep_version": "1"}})
     project = tmp_path / "proj"
     scaffold_project(project)
-    save_project_config(project, {"project": {"name": "t"}})
+
+    def found():
+        issues = check_consistency(load_config(project_dir=project))
+        return [i.message for i in issues if i.check == "unstated-versions"]
+
+    assert found() == []  # not set up yet; Setup writes them when it opens it
+    save_project_config(project, {"containers": {**TOOL_VERSIONS, "mriqc_version": ""}})
+    (message,) = found()
+    assert "mriqc_version" in message and "fmriprep_version" not in message
+    save_project_config(project, {"containers": {**TOOL_VERSIONS, "mriqc_version": "1"}})
+    assert found() == []
+
     config = load_config(project_dir=project)
-
-    found = [i for i in check_consistency(config) if i.check == "personal-settings"]
-    assert len(found) == 1 and "containers.fmriprep_version" in found[0].message
-
     record = json.loads(record_request(config, "mriqc", "01", "", "7", {}).read_text())
-    assert record["from_user_config"] == ["containers.fmriprep_version"]
-    assert record["settings"]["containers.fmriprep_version"] == "1"
+    assert record["settings"]["containers.mriqc_version"] == "1"

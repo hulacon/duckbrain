@@ -13,8 +13,9 @@ from pathlib import Path
 import pytest
 from streamlit.testing.v1 import AppTest
 
-from conftest import page_path
+from conftest import REPO_ROOT, TOOL_VERSIONS, page_path
 from duckbrain.config import USER_CONFIG_ENV, load_config, remember_project, scaffold_project
+from duckbrain.core.presets import PRESETS_ENV
 
 PAGE = page_path("src/duckbrain/gui/views/1_Project_Setup.py")
 
@@ -105,11 +106,8 @@ def test_save_project_settings_keeps_hand_written_slurm_overrides(project):
 
 
 def test_saving_preferences_keeps_user_level_slurm_keys(project, tmp_path):
-    """The preferences button writes only [slurm].email — the rest is not its.
-
-    A user-level `mail_type` or account applies to every project; the button that
-    edits one email address must not be able to delete them.
-    """
+    """The preferences button writes only [slurm].email, and the rest is not its
+    to delete, whether duckbrain still reads it (`mail_type`) or not (`account`)."""
     from duckbrain.config import _load_toml, save_user_config
 
     save_user_config({"slurm": {"account": "hulacon", "mail_type": "END,FAIL"}})
@@ -220,7 +218,7 @@ def test_tool_fields_show_what_this_projects_jobs_use(project, tmp_path):
     save_project_config(
         str(project),
         {
-            "containers": {"fmriprep_version": "23.2.0"},
+            "containers": {**TOOL_VERSIONS, "fmriprep_version": "23.2.0"},
             "paths": {"containers_dir": str(containers), "sourcedata_dir": "/elsewhere"},
         },
     )
@@ -239,40 +237,120 @@ def test_tool_fields_show_what_this_projects_jobs_use(project, tmp_path):
     assert load_config(project_dir=str(project))["paths"]["sourcedata_dir"] == "/elsewhere"
 
 
-def test_settings_from_ones_own_config_are_named_and_can_be_written(project, tmp_path):
-    from duckbrain.config import inherited_settings, save_project_config, save_user_config
+def test_settings_the_project_does_not_state_are_offered_and_can_be_written(project, tmp_path):
+    from duckbrain.config import save_project_config, save_user_config, unstated_settings
 
-    save_user_config({"containers": {"fmriprep_version": "24.1.1", "mriqc_version": "23.1.0"}})
+    containers = tmp_path / "containers"
+    containers.mkdir()
+    save_user_config(
+        {
+            "containers": {"fmriprep_version": "24.1.1", "mriqc_version": "23.1.0"},
+            "paths": {"containers_dir": str(containers)},
+        }
+    )
     save_project_config(str(project), {"containers": {"mriqc_version": "24.0.2"}})
     at = _open(project)
-    named = next(w.value for w in at.warning if "your own duckbrain config" in w.value)
-    assert "containers.fmriprep_version" in named and "mriqc_version" not in named
+    offer = next(w.value for w in at.warning if "does not state these settings" in w.value)
+    assert "`containers.fmriprep_version` = `24.1.1` (from your own config)" in offer
+    assert "`containers.dcm2bids_version` = `3.2.0` (duckbrain default)" in offer
+    assert "mriqc_version" not in offer
+    # Offered is not in force: the field shows what a job would use, which is nothing.
+    assert [ti.value for ti in at.text_input if ti.label == "fMRIPrep version"] == [""]
 
-    at.button(key="pin_inherited").click().run()
+    at.button(key="write_unstated").click().run()
     assert not at.exception
-    assert inherited_settings(project) == {}
-    stored = load_config(project_dir=str(project))["containers"]
+    assert unstated_settings(project) == {}
+    assert not any("does not state these settings" in w.value for w in at.warning)
+    # What was written is what the page now holds, so the next save keeps it.
+    _button(at, "Save project settings").click().run()
+    assert not at.exception
+    config = load_config(project_dir=str(project))
+    stored = config["containers"]
     assert (stored["fmriprep_version"], stored["mriqc_version"]) == ("24.1.1", "24.0.2")
-    assert not any("your own duckbrain config" in w.value for w in at.warning)
+    assert config["paths"]["containers_dir"] == str(containers)
 
 
-def test_starting_values_reach_new_projects_and_no_existing_one(project, tmp_path):
-    from duckbrain.config import save_project_config, seed_project_config
-
-    save_project_config(str(project), {"containers": {"fmriprep_version": "26.0.0"}})
-    other = tmp_path / "other"
-    scaffold_project(str(other))
-    before = load_config(project_dir=str(other))["containers"]
-
+def test_no_containers_directory_is_suggested_or_saved(project):
+    """~/containers was, and one save made it everybody's."""
     at = _open(project)
-    _button(at, "Use this project's tools for my new projects").click().run()
+    assert any("No containers directory is set" in m.value for m in at.markdown)
+    _button(at, "Save project settings").click().run()
     assert not at.exception
-    assert load_config(project_dir=str(other))["containers"] == before
+    assert not load_config(project_dir=str(project))["paths"]["containers_dir"]
 
-    new = tmp_path / "new"
-    scaffold_project(str(new))
-    seed_project_config(new)
-    assert load_config(project_dir=str(new))["containers"]["fmriprep_version"] == "26.0.0"
+
+def test_settings_no_longer_read_are_named_beside_the_preferences(project, tmp_path):
+    from duckbrain.config import save_user_config
+
+    save_user_config({"slurm": {"email": "a@b.c"}, "recent": {"projects": ["/x"]}})
+    assert not any("no longer reads" in c.value for c in _open(project).caption)
+    save_user_config({"slurm": {"email": "a@b.c", "account": "lab"}})
+    (said,) = [c.value for c in _open(project).caption if "no longer reads" in c.value]
+    assert "`slurm.account`" in said and "email" not in said
+
+
+# ---- presets ----
+
+
+@pytest.fixture
+def presets(tmp_path, monkeypatch):
+    folder = tmp_path / "presets"
+    folder.mkdir()
+    monkeypatch.setenv(PRESETS_ENV, str(folder))
+    (folder / "course.toml").write_text(
+        '[preset]\nname = "Course"\ndescription = "For the class"\n'
+        '[slurm]\naccount = "class"\n[containers]\nfmriprep_version = "24.1.1"\n'
+    )
+    return folder
+
+
+def test_a_new_project_named_at_launch_asks_what_it_starts_from(presets, tmp_path, monkeypatch):
+    """The OnDemand form names the project, and the page opened it on arrival:
+    the versions were written before anyone could choose the preset."""
+    from duckbrain.config import _load_toml, project_config_path
+
+    monkeypatch.setenv(USER_CONFIG_ENV, str(tmp_path / "user.toml"))
+    root = tmp_path / "study"
+    monkeypatch.setenv("DUCKBRAIN_PROJECT_DIR", str(root))
+    at = AppTest.from_file(PAGE, default_timeout=60).run()
+    assert not at.exception
+    assert not project_config_path(root).exists()
+    assert any("Choose what it starts from" in i.value for i in at.info)
+    assert _button(at, "Open / Create Project").disabled
+
+    (box,) = [s for s in at.selectbox if s.label == "Start this project from"]
+    assert box.value is None and box.options == ["Course", "duckbrain's defaults"]
+    box.select("Course").run()
+    assert any("For the class" in c.value for c in at.caption)
+    _button(at, "Open / Create Project").click().run()
+    assert not at.exception
+
+    stored = _load_toml(project_config_path(root))
+    assert stored["slurm"] == {"account": "class"}
+    assert stored["containers"] == {**TOOL_VERSIONS, "fmriprep_version": "24.1.1"}
+    assert "preset" not in stored
+    assert [ti.value for ti in at.text_input if ti.label == "Account / PIRG"] == ["class"]
+    # Its own from here on, and not asked again.
+    (presets / "course.toml").write_text('[containers]\nfmriprep_version = "9"\n')
+    at = AppTest.from_file(PAGE, default_timeout=60).run()
+    assert not any(s.label == "Start this project from" for s in at.selectbox)
+    assert _load_toml(project_config_path(root)) == stored
+
+
+def test_the_defaults_can_be_chosen_over_a_preset(presets, tmp_path, monkeypatch):
+    from duckbrain.config import _load_toml, project_config_path
+
+    monkeypatch.setenv(USER_CONFIG_ENV, str(tmp_path / "user.toml"))
+    (presets / "broken.toml").write_text("[slurmm]\n")
+    root = tmp_path / "study"
+    monkeypatch.setenv("DUCKBRAIN_PROJECT_DIR", str(root))
+    at = AppTest.from_file(PAGE, default_timeout=60).run()
+    assert any("broken.toml" in w.value and "slurmm" in w.value for w in at.warning)
+    (box,) = [s for s in at.selectbox if s.label == "Start this project from"]
+    box.select("duckbrain's defaults").run()
+    _button(at, "Open / Create Project").click().run()
+    assert not at.exception
+    assert "slurm" not in _load_toml(project_config_path(root))
 
 
 def test_saving_preferences_keeps_the_recent_projects_list(project, tmp_path):
@@ -731,8 +809,8 @@ def test_opening_a_new_project_writes_what_it_will_run(tmp_path, monkeypatch):
     assert not AppTest.from_file(PAGE, default_timeout=60).run().exception
 
     stored = _load_toml(project_config_path(root))
-    assert stored["containers"]["fmriprep_version"] == "24.1.1"
-    assert stored["containers"]["mriqc_version"]  # the shipped default, now stated
+    shipped = _load_toml(REPO_ROOT / "config" / "base.toml")["containers"]
+    assert stored["containers"] == shipped  # and nothing of this person's own
     assert "slurm" not in stored  # an email is one person's
 
     # Opening it again, by anyone, leaves the file alone.
@@ -795,21 +873,15 @@ def test_reopening_the_same_project_by_another_path_keeps_page_state(project, tm
 
 def test_a_container_named_as_singularity_pull_names_it_is_found(project, tmp_path):
     """Every stage resolver accepts name_version.sif; Setup's own list did not."""
-    from duckbrain.config import save_user_config
+    from duckbrain.config import save_project_config
 
     containers = tmp_path / "containers"
     containers.mkdir()
     for name, ver in (("dcm2bids", "3.2.0"), ("fmriprep", "25.2.5"), ("mriqc", "24.0.2")):
         (containers / f"{name}_{ver}.sif").write_bytes(b"")
-    save_user_config(
-        {
-            "paths": {"containers_dir": str(containers)},
-            "containers": {
-                "dcm2bids_version": "3.2.0",
-                "fmriprep_version": "25.2.5",
-                "mriqc_version": "24.0.2",
-            },
-        }
+    save_project_config(
+        str(project),
+        {"paths": {"containers_dir": str(containers)}, "containers": TOOL_VERSIONS},
     )
     at = _open(project)
     assert not at.exception

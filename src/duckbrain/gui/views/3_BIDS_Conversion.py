@@ -31,10 +31,10 @@ except FileNotFoundError:
 paths = config.get("paths", {})
 sourcedata_dir = paths.get("sourcedata_dir", "")
 
-from duckbrain.gui.components import not_ready, require_project, warn_personal_settings
+from duckbrain.gui.components import not_ready, require_project, warn_unstated_versions
 
 require_project(config)
-warn_personal_settings(config)
+warn_unstated_versions(config)
 if not sourcedata_dir or not Path(sourcedata_dir).is_dir():
     not_ready(
         "No DICOMs have been imported into this project yet. Import them on "

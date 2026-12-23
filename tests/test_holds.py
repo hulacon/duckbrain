@@ -6,6 +6,7 @@ import pandas as pd
 import pytest
 
 import duckbrain.core.pipeline as P
+from conftest import TOOL_VERSIONS
 from duckbrain.config import USER_CONFIG_ENV, load_config, save_project_config, scaffold_project
 from duckbrain.core.consistency import check_consistency
 from duckbrain.core.conversion import is_unreviewed_config, save_dcm2bids_config
@@ -18,7 +19,7 @@ def _touch(path, content="x"):
 
 
 def _config(holds=None, **conversion):
-    config = {"paths": {}, "conversion": conversion}
+    config = {"paths": {}, "conversion": conversion, "containers": TOOL_VERSIONS}
     if holds is not None:
         config["holds"] = holds
     return config
@@ -38,7 +39,9 @@ def project(tmp_path, monkeypatch):
 
 
 def _load(project, sections):
-    save_project_config(str(project), {"project": {"name": "t"}, **sections})
+    save_project_config(
+        str(project), {"project": {"name": "t"}, "containers": TOOL_VERSIONS, **sections}
+    )
     return load_config(project_dir=str(project))
 
 
@@ -103,6 +106,23 @@ def test_a_held_unit_is_refused_and_not_runnable(project, monkeypatch):
     assert not P.stage_runnable(row, "converted", config)
     row["session"] = "01"
     assert P.stage_runnable(row, "converted", config)
+
+
+def test_a_stage_whose_version_the_project_does_not_state_is_refused(project, monkeypatch):
+    """The shipped default ran instead, and changed with the next duckbrain update."""
+    monkeypatch.setattr(P, "submit_job", lambda *a, **kw: pytest.fail("submitted"))
+    config = _load(project, {"containers": {"mriqc_version": "24.0.2"}})
+    for export in (False, True):
+        with pytest.raises(P.PipelineError, match="which fmriprep version"):
+            P.advance_one(config, "fmriprep", "01", "01", export_only=export)
+    assert P.launch_block(config, "fmriprep_fit", "01", "").kind == "unset"
+    assert P.launch_block(config, "mriqc", "01", "01") is None
+    # Not container stages; each checks its own settings.
+    for stage in ("nordic", "gnc", "freesurfer"):
+        assert P.launch_block(config, stage, "01", "01") is None
+    # A hold is the project's own decision, and says more.
+    held = _load(project, {"containers": {}, "holds": {"sub-01": "why"}})
+    assert P.launch_block(held, "fmriprep", "01", "01").kind == "held"
 
 
 def test_without_a_reviewed_config_nothing_converts_and_nothing_is_written(project, monkeypatch):

@@ -363,7 +363,7 @@ def test_without_the_toggle_the_fmriprep_job_is_unpatched(project, monkeypatch, 
 def test_an_unpatched_fmriprep_version_is_refused(project, monkeypatch, tmp_path):
     fmriprep_ready(project, monkeypatch, tmp_path)
     correct_all(project, tmp_path)
-    for version in ("26.0.1", "25.2.5", ""):
+    for version in ("26.0.1", "25.2.5"):
         project["containers"]["fmriprep_version"] = version
         with pytest.raises(PipelineError, match="no gradient-correction patch"):
             launch(project, "fmriprep")
