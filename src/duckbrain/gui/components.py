@@ -158,16 +158,16 @@ def require_project(config: Config) -> None:
         )
 
 
-def warn_personal_settings(config: Config) -> None:
-    """Say so when a launch from this page would run on one person's own settings.
+def warn_unstated_versions(config: Config) -> None:
+    """Say so when this project cannot launch a stage for want of a version.
 
     The Status board says it among its checks; this is for the other pages that
     submit jobs.
     """
-    from duckbrain.core.consistency import check_inherited_settings
+    from duckbrain.core.consistency import check_unstated_versions
 
-    for issue in check_inherited_settings(config):
-        st.warning(issue.message, icon=":material/person_alert:")
+    for issue in check_unstated_versions(config):
+        st.warning(issue.message)
 
 
 def memory_box_default(memory: str | int | float, step: str) -> int:

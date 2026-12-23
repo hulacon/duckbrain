@@ -18,7 +18,7 @@ import pytest
 from streamlit.testing.v1 import AppTest
 
 import duckbrain.core.pipeline as P
-from conftest import page_path
+from conftest import TOOL_VERSIONS, page_path
 from duckbrain.config import USER_CONFIG_ENV, save_project_config, scaffold_project
 from duckbrain.slurm.monitor import JobInfo
 
@@ -81,7 +81,7 @@ def project(tmp_path, monkeypatch):
     _touch(proj / "sourcedata" / "sub-01" / "dicom" / "0001.dcm")
     _touch(proj / "sourcedata" / "sub-02" / "dicom" / "0001.dcm")
     _touch(proj / "sub-01" / "anat" / "sub-01_T1w.nii.gz")
-    save_project_config(str(proj), {"project": {"name": "test"}})
+    save_project_config(str(proj), {"project": {"name": "test"}, "containers": TOOL_VERSIONS})
     os.environ["DUCKBRAIN_PROJECT_DIR"] = str(proj)
     # Deterministic: no real SLURM state unless a test says otherwise.
     monkeypatch.setattr(P, "list_jobs", lambda: [])
@@ -790,7 +790,7 @@ def test_a_subject_level_job_is_found_from_a_session_row(tmp_path, monkeypatch):
     for ses in ("01", "02"):
         _touch(proj / "sourcedata" / "sub-01" / f"ses-{ses}" / "dicom" / "0001.dcm")
         _touch(proj / "sub-01" / f"ses-{ses}" / "anat" / f"sub-01_ses-{ses}_T1w.nii.gz")
-    save_project_config(str(proj), {"project": {"name": "test"}})
+    save_project_config(str(proj), {"project": {"name": "test"}, "containers": TOOL_VERSIONS})
     os.environ["DUCKBRAIN_PROJECT_DIR"] = str(proj)
     try:
         record_submission(load_config(project_dir=str(proj)), "freesurfer", "01", "", "77001")
@@ -1092,6 +1092,17 @@ def test_a_broken_holds_section_says_so_and_offers_nothing(sessions, project):
     assert "bulkpop_converted" not in at.session_state
 
 
+def test_a_stage_with_no_version_is_not_offered_and_says_what_to_do(project):
+    save_project_config(str(project), {"containers": {**TOOL_VERSIONS, "mriqc_version": ""}})
+    at = AppTest.from_file(PAGE, default_timeout=60).run()
+    assert not at.exception
+    assert _cell_key("mriqc", "01") not in at.session_state
+    (cell,) = [m for m in at.markdown if "no version set" in m.value]
+    assert "Setup page" in cell.help
+    # The other stages of the same subject are as launchable as before.
+    assert _cell_key("fmriprep", "01") in at.session_state
+
+
 def test_a_unit_with_no_reviewed_config_is_not_offered(sessions, project):
     save_project_config(str(project), {"conversion": {"require_reviewed_config": True}})
     reviewed = project / "sourcedata" / "sub-01" / "ses-01" / "dcm2bids_config.json"
@@ -1103,3 +1114,23 @@ def test_a_unit_with_no_reviewed_config_is_not_offered(sessions, project):
     assert any("no reviewed config" in m for m in _markdowns(at))
     _bulk_convert(at)
     assert sessions == [("converted", "01", "01")]
+
+
+def test_a_stage_nobody_here_uses_is_a_line_and_not_a_column(project, monkeypatch):
+    """Four of nine columns read "n/a" on every row of an ordinary project, and
+    the counts beside them were cut short for want of the width."""
+    at = AppTest.from_file(PAGE, default_timeout=60).run()
+    assert not at.exception
+    labels = [m.label for m in at.metric]
+    assert labels == ["Ingested", "Converted", "fMRIPrep", "MRIQC"]
+    (said,) = [c.value for c in at.caption if "Not used in this project" in c.value]
+    for title in ("NORDIC", "Gradient correction", "FreeSurfer", "fMRIPrep fit", "QSIPrep"):
+        assert title in said and f"**{title}**" not in _markdowns(at)
+
+    # Launched on purpose while the project has it off: its job has to be seen.
+    job = JobInfo(job_id="9", name="nordic_01", state="RUNNING", partition="c")
+    monkeypatch.setattr(P, "list_jobs", lambda **kw: [job])
+    at = AppTest.from_file(PAGE, default_timeout=60).run()
+    assert not at.exception
+    assert "NORDIC" in [m.label for m in at.metric]
+    assert _cell_key("nordic", "01") in at.session_state

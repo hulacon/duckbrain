@@ -19,20 +19,34 @@ actual checkout (e.g. `v0.1.0-3-gabc1234`), not the release number below — see
   down. Before, they came from each person's own config unless the project
   happened to set them, so two people on one project could run different
   versions.
-  - **Existing projects do not change by themselves.** A value still taken from
-    your own config stays in force. Setup, Status, Conversion and Preprocessing
-    name it, and Setup writes it into the project with one button.
+  - **Action needed for some existing projects.** A project that does not state
+    a container version can no longer launch the stage that needs it. Setup
+    lists what is missing, with the value from your own config or duckbrain's
+    default, and writes it into the project with one button. Status, Conversion
+    and Preprocessing say when this is needed.
+  - Your own config (`~/.config/duckbrain/config.toml`) now holds only your
+    SLURM email settings and recent projects. Anything else in it is ignored,
+    including a SLURM account, partition or memory. So is `config/local.toml`.
   - Setup's fields now show the value a job will use, and its container checks
     look where the job will look. They showed and checked your own values even
     when the project set others.
-  - Setup's last section is now **Your preferences**: your SLURM email, and a
-    button that saves this project's tools as the starting values for your new
-    projects.
-  - Each job's request record lists the tool settings it ran with and which came
-    from the submitter's own config.
+  - The containers directory starts empty. It used to suggest `~/containers`,
+    which nobody else on a project can read.
+  - Each job's request record lists the tool settings it ran with.
+- **The Status board fits a laptop.** Stages nobody in the project uses are named
+  in one line instead of taking a column each. The overview's counts are no
+  longer cut short ("116/…") in a project of 100 subjects or more.
+- Buttons and messages on the board name the tool ("Run QSIPrep", "submit 3
+  Gradient correction job(s)"), not duckbrain's internal stage keys.
+- QSIPrep's empty resolution box says it is required.
 
 ### Added
 
+- **Presets: a lab's or a course's starting point for new projects.** A preset is
+  a file with the account, paths and versions a new project should start with.
+  When one exists, Setup asks which to start from and copies it into the
+  project. Changing a preset later changes no existing project.
+  `config/presets/README.md` says how to write one.
 - **A converted BOLD is checked, not only counted.** The Converted stage graded a
   session complete when it held enough files, so a wrong image under a BOLD name went
   unnoticed. Runs stopped by hand produced exactly that: dcm2niix writes the
@@ -176,6 +190,8 @@ actual checkout (e.g. `v0.1.0-3-gabc1234`), not the release number below — see
 
 ### Fixed
 
+- From a run on the QC Inspect page, one press of the browser's Back button
+  returns to the Overview. It took three.
 - **The catalog keeps the files a `.bidsignore` lists.** From bids2table 2.4 the
   indexer skips them, and fMRIPrep's `.bidsignore` names its confounds, surfaces,
   boldrefs and transforms: on the lab dataset, `derivatives/fmriprep_v1` went from

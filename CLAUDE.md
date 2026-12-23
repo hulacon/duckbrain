@@ -308,14 +308,15 @@ there now lives in `docs/releasing.md`, which is also how you cut the next one.
 - **Config (project-dir-first, layered):** deep-merged in order —
   1. `config/base.toml` (shipped defaults; located via `DUCKBRAIN_CONFIG_DIR`)
   2. **user config** `~/.config/duckbrain/config.toml` (or `$DUCKBRAIN_USER_CONFIG`) —
-     what is about one person (SLURM email, recent projects, starting values for
-     new projects). Anything that can change an output belongs in the project
-     config; one still set here is merged, reported and offered for writing into
-     the project (`config.inherited_settings`)
-  3. `config/local.toml` — *legacy*, still merged if present (no longer used)
-  4. **project config** `<project_dir>/code/duckbrain.toml` — project-specific
+     the SLURM email and the recent projects, nothing else. Anything that can
+     change an output is read from the project config only; what an old user file
+     or `config/local.toml` still holds is ignored and offered for writing into
+     the project (`config.unstated_settings`)
+  3. **project config** `<project_dir>/code/duckbrain.toml` — project-specific
      (name, `dcm_source`, `use_sessions`, SLURM account/partition, tool versions
-     and paths). Setup writes the last two when it creates a project
+     and paths). Setup writes the last two when it creates a project, from
+     base.toml or a preset (`core/presets.py`). A container version the project
+     does not state is empty, and `launch_block` refuses its stage
 
   The **project directory is the anchor**: `bids_dir`/`sourcedata_dir`/
   `derivatives_dir`/`code_dir`/`log_dir` are derived from it. Choose it via

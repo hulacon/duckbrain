@@ -8,6 +8,7 @@ tracker globs.
 
 import pytest
 
+from conftest import TOOL_VERSIONS
 from duckbrain.core.surveyor import (
     STAGES,
     Status,
@@ -31,7 +32,11 @@ def _config(root, use_nordic=False):
     """A loaded-config stand-in. NORDIC is opt-in per project, so the surveyor
     grades it n/a unless a project asks for it — the nordic tracker tests below
     turn it on to exercise the tracker itself."""
-    return {"paths": _paths(root), "nordic": {"use_nordic": use_nordic}}
+    return {
+        "paths": _paths(root),
+        "nordic": {"use_nordic": use_nordic},
+        "containers": TOOL_VERSIONS,
+    }
 
 
 def _nordic_config(root):

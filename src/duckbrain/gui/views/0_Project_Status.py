@@ -158,6 +158,7 @@ _JOB_ICON = {
 _BLOCK_ICON = {
     "held": ":gray[:material/pause_circle:] held",
     "unreviewed": ":orange[:material/rate_review:] no reviewed config",
+    "unset": ":orange[:material/tune:] no version set",
 }
 
 # Stage keys are lowercase identifiers; what a user reads is the tool's own
@@ -178,6 +179,11 @@ _STAGE_TITLES = {
 
 def _stage_title(stage: str) -> str:
     return _STAGE_TITLES.get(stage, stage.capitalize())
+
+
+def _job_title(stage: str) -> str:
+    """The stage as a thing to run. "Converted" names a state, not a job."""
+    return "BIDS conversion" if stage == "converted" else _stage_title(stage)
 
 
 def _cell(fs_val: str, job_val: str) -> str:
@@ -306,6 +312,7 @@ def _stage_params(
             "Output resolution (mm)",
             value="" if resolution is None else str(resolution),
             key=f"{key_prefix}_res",
+            placeholder="Required",
             help="The isotropic voxel size everything is resampled to. QSIPrep "
             "requires it and has no default — a wrong value gives data that looks "
             "usable and is wrongly sampled, so duckbrain will not guess one. Set it "
@@ -374,7 +381,7 @@ def _run_popover(row: pd.Series, stage: str, config: Config) -> None:
     from duckbrain.core.surveyor import run_progress
 
     sub, ses = str(row["subject"]), str(row["session"])
-    st.markdown(f"**Run {_stage_title(stage)}** — {_unit_label(sub, ses)}")
+    st.markdown(f"**Run {_job_title(stage)}** — {_unit_label(sub, ses)}")
     # A partial cell has to say how partial. Without the count it reads as an
     # unexplained "not done" and the operator goes and counts files by hand.
     if row.get(stage) == "partial":
@@ -390,7 +397,7 @@ def _run_popover(row: pd.Series, stage: str, config: Config) -> None:
         stage, config, key_prefix=f"run_{stage}_{sub}_{ses}", subject=sub, session=ses
     )
     if st.button(
-        f"Run {stage}",
+        f"Run {_job_title(stage)}",
         icon=":material/play_arrow:",
         type="primary",
         key=f"runbtn_{stage}_{sub}_{ses}",
@@ -569,7 +576,9 @@ def _describe_units(units: list[pd.Series]) -> tuple[str, str]:
     if any(r["session"] for r in units):
         scope += f", {len(units)} session(s)"
     if 1 < len(per_subject) < len(units):
-        return scope, ", ".join(f"sub-{s} × {n}" for s, n in per_subject.items())
+        return scope, ", ".join(
+            f"sub-{s} × {n}" if n > 1 else f"sub-{s}" for s, n in per_subject.items()
+        )
     return scope, ", ".join(_unit_label(str(r["subject"]), str(r["session"])) for r in units)
 
 
@@ -597,7 +606,7 @@ def _bulk_popover(
     n = len(units)
     scope, listing = _describe_units(units)
     at = f"{stage}_{place}" if place else stage
-    st.markdown(f"**Run all {_stage_title(stage)}** — {scope}")
+    st.markdown(f"**Run all {_job_title(stage)}** — {scope}")
     if filters:
         st.caption(f":material/filter_alt: Limited to the board's filters: {filters}.")
     st.caption(f"{n} ready: {listing}")
@@ -609,11 +618,11 @@ def _bulk_popover(
     # filter, so a tick given for one subject isn't still set when the filter is
     # cleared and the same button means every subject.
     confirm = st.checkbox(
-        f"Yes — submit {n} {stage} job(s)",
+        f"Yes — submit {n} {_job_title(stage)} job(s)",
         key=f"bulk_confirm_{at}" + (f"_{filters}" if filters else ""),
     )
     if st.button(
-        f":material/fast_forward: Run all {n} {stage}",
+        f":material/fast_forward: Run all {n} {_job_title(stage)}",
         type="primary",
         disabled=not confirm or bool(too_many),
         key=f"bulk_run_{at}",
@@ -633,7 +642,7 @@ def _bulk_submit(stage: str, units: list[pd.Series], config: Config, *, place: s
     from duckbrain.slurm.monitor import is_submit_limit_rejection
 
     n = len(units)
-    progress = st.progress(0.0, text=f"Submitting {n} {stage} job(s)…")
+    progress = st.progress(0.0, text=f"Submitting {n} {_job_title(stage)} job(s)…")
     results: list[dict[str, str]] = []
     ok = 0
     for i, r in enumerate(units):
@@ -657,7 +666,7 @@ def _bulk_submit(stage: str, units: list[pd.Series], config: Config, *, place: s
                         }
                     )
                 break
-        progress.progress((i + 1) / n, text=f"Submitting {stage}: {i + 1}/{n}")
+        progress.progress((i + 1) / n, text=f"Submitting {_job_title(stage)}: {i + 1}/{n}")
     progress.empty()
 
     # Kept in session state and drawn by _bulk_popover, not here: the rerun
@@ -669,7 +678,7 @@ def _bulk_submit(stage: str, units: list[pd.Series], config: Config, *, place: s
         st.session_state[_bulk_results_key(stage, place)] = results
     else:
         st.session_state.pop(_bulk_results_key(stage, place), None)
-    queue_toast(f"Submitted {ok}/{n} {stage} job(s)")
+    queue_toast(f"Submitted {ok}/{n} {_job_title(stage)} job(s)")
     if ok:
         st.rerun()
 
@@ -841,6 +850,7 @@ def _paginate(view: pd.DataFrame) -> pd.DataFrame:
             max_value=pages,
             step=1,
             key="board_page",
+            width=160,
             help=f"{len(view)} units to show, {_PAGE_SIZE} per page.",
         )
     )
@@ -848,7 +858,7 @@ def _paginate(view: pd.DataFrame) -> pd.DataFrame:
     shown = view.iloc[start : start + _PAGE_SIZE]
     st.caption(
         f"Units {start + 1}–{start + len(shown)} of {len(view)} — page {page} of {pages}. "
-        "Column ▾ covers every page of what the filters show, not only this one."
+        "Run all, under a stage's name, covers every page of what the filters show."
     )
     return shown
 
@@ -1152,6 +1162,17 @@ def dashboard() -> None:
     # than laid out from STAGES here, so the board draws exactly what was graded
     # — the two lists disagreeing is how a surveyed variant goes undrawn.
     stages = stage_columns(config)
+    # A stage no unit needs gets a line, not a column: most projects use neither
+    # NORDIC, gradient correction, an external recon nor diffusion, and four
+    # empty columns squeezed the ones in use. A job there still brings it back
+    # (NORDIC can be launched from its own page while the project has it off).
+    unused = [
+        s
+        for s in stages
+        if (matrix[s] == Status.NA.value).all()
+        and not (f"{s}_job" in matrix.columns and matrix[f"{s}_job"].astype(bool).any())
+    ]
+    stages = tuple(s for s in stages if s not in unused)
 
     # ---- Per-stage rollup ----
     summary = summarize(matrix)
@@ -1210,6 +1231,9 @@ def dashboard() -> None:
         col.caption(
             " · ".join(bits) if bits else f"{_emoji(_FS_ICON[Status.COMPLETE.value])} all complete"
         )
+
+    if unused:
+        st.caption("Not used in this project: " + ", ".join(map(_stage_title, unused)) + ".")
 
     # ---- Provenance consistency (warnings) ----
     # On-disk provenance is authoritative; the submission log is an overlay that
@@ -1389,7 +1413,7 @@ def dashboard() -> None:
                 # one of its own: the headroom preflight below asks sacctmgr, and
                 # an eager body would ask once per stage on every 30 s refresh.
                 pop = hc.popover(
-                    f"{_stage_title(stage)} ▾",
+                    _stage_title(stage),
                     width="stretch",
                     on_change="rerun",
                     key=f"bulkpop_{stage}",
@@ -1437,9 +1461,9 @@ def dashboard() -> None:
             f"{_FS_ICON[Status.MISSING.value]}.  :material/play_arrow: = launch (opens params) · "
             "a running, queued or failed cell opens the "
             "SLURM job (id, live detail, log; cancel in-flight / re-run failed) · "
-            "column ▾ = run the stage for every row shown · subject ▾ = run a stage for "
-            f"that subject's sessions · {_BLOCK_ICON['held']} = held by the project "
-            "(hover for why)."
+            "a stage name that opens = run the stage for every row shown · a subject that "
+            "opens = run a stage for that subject's sessions · "
+            f"{_BLOCK_ICON['held']} = held by the project (hover for why)."
         )
 
     _all_jobs_section(jobs, config)

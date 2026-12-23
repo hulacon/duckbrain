@@ -899,7 +899,7 @@ def _page_link(path: str, label: str, **kwargs: Any) -> None:
         st.caption(label)
 
 
-def _switch_page(path: str, label: str) -> None:
+def _switch_page(path: str, label: str, params: dict[str, str] | None = None) -> None:
     """Best-effort ``st.switch_page``, degrading like :func:`_page_link` does.
 
     ``st.switch_page`` needs the ``st.navigation`` registry too, so outside the
@@ -907,7 +907,7 @@ def _switch_page(path: str, label: str) -> None:
     navigates. The caption names where the click would have gone.
     """
     try:
-        st.switch_page(path)
+        st.switch_page(path, query_params=params)
     except Exception:
         st.caption(label)
 
@@ -1366,7 +1366,14 @@ def _open_in_inspector(run_key: str, modality: str) -> None:
     """
     st.session_state["qc_run"] = run_key
     st.session_state["qc_modality"] = modality
-    _switch_page("views/5a_QC_Inspect.py", f"Open **{run_key}** on the Inspect page.")
+    # The URL travels with the switch. Left for the arriving page to publish, each
+    # parameter was a browser-history entry of its own, and Back had to be
+    # pressed three times to leave the run.
+    _switch_page(
+        "views/5a_QC_Inspect.py",
+        f"Open **{run_key}** on the Inspect page.",
+        {_SCOPE_PARAMS["qc_run"]: run_key, _SCOPE_PARAMS["qc_modality"]: modality},
+    )
 
 
 def _iqm_strips(scope: Scope) -> None:

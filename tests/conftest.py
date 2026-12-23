@@ -16,9 +16,19 @@ from pathlib import Path
 
 import pytest
 
+from duckbrain.core.presets import PRESETS_ENV
 from duckbrain.core.updates import OPT_OUT_ENV
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+
+#: What a project says it runs. A project that says nothing is refused every
+#: container stage, so a fixture that launches one states these.
+TOOL_VERSIONS = {
+    "dcm2bids_version": "3.2.0",
+    "fmriprep_version": "25.2.5",
+    "mriqc_version": "24.0.2",
+    "qsiprep_version": "26.0.0",
+}
 
 
 def page_path(relpath: str) -> str:
@@ -45,3 +55,9 @@ def page_path(relpath: str) -> str:
 @pytest.fixture(autouse=True)
 def _no_update_check(monkeypatch):
     monkeypatch.setenv(OPT_OUT_ENV, "1")
+
+
+@pytest.fixture(autouse=True)
+def _no_presets(monkeypatch, tmp_path_factory):
+    """The presets of whoever runs the suite are their checkout's, not the test's."""
+    monkeypatch.setenv(PRESETS_ENV, str(tmp_path_factory.getbasetemp() / "no-presets"))

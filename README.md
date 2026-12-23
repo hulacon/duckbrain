@@ -144,7 +144,7 @@ The GUI will walk you through project setup on first launch.
 duckbrain/
 ├── config/
 │   ├── base.toml                   # Shipped defaults (SLURM, containers, etc.)
-│   └── local.toml                  # Legacy overrides (gitignored; user + project config preferred)
+│   └── presets/                    # Starting points for new projects (a group's own; see its README)
 ├── src/duckbrain/
 │   ├── config.py                   # Layered TOML config loader (base → user → project)
 │   ├── core/
@@ -200,19 +200,21 @@ deep-merge over earlier ones:
 
 1. **`config/base.toml`** — shipped defaults (committed to git; don't edit).
 2. **User config** — `~/.config/duckbrain/config.toml` (or
-   `$DUCKBRAIN_USER_CONFIG`). Only what is about you: your SLURM email, your
-   recent projects, and your starting values for new projects.
-3. **`config/local.toml`** — *legacy*, still merged if present but no longer the
-   intended place for settings.
-4. **Project config** — `<project_dir>/code/duckbrain.toml`. Everything specific
+   `$DUCKBRAIN_USER_CONFIG`). Only your SLURM email and your recent projects.
+3. **Project config** — `<project_dir>/code/duckbrain.toml`. Everything specific
    to one study: name, `dcm_source`, `use_sessions`, SLURM account/partition, and
    **everything that can change a result**: container versions, `containers_dir`,
    `fs_license`, `nordic_toolbox_dir`, `work_dir`. Setup writes them when it
    creates a project, so everyone on it runs the same thing.
 
-A user config from an earlier version may still hold tool versions and paths.
-They still apply, and duckbrain names them and offers to write them into the
-project; until then, someone else on the project may run something different.
+A project must state its own container versions: a stage without one is refused.
+A user config or a `config/local.toml` from an earlier version may still hold
+tool versions and paths. They no longer apply. Setup names them and offers to
+write them into the project.
+
+A new project starts from duckbrain's defaults, or from a **preset** your lab or
+course has written: a file with its account, paths and versions, which Setup
+copies into the project. See [config/presets/README.md](config/presets/README.md).
 
 The **project directory is the anchor** — `bids_dir`, `sourcedata_dir`,
 `derivatives_dir`, `code_dir`, and `log_dir` are derived from it. Choose it via

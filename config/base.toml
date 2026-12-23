@@ -149,6 +149,9 @@ nd_duplicates = "corrected"
 # div = 3
 
 [containers]
+# What a NEW project starts with: Setup copies these into its code/duckbrain.toml.
+# They are never used for a project that does not state its own, whose stages are
+# refused instead, so changing one here changes no existing project.
 dcm2bids_version = "3.2.0"
 fmriprep_version = "25.2.5"
 mriqc_version = "24.0.2"
@@ -318,7 +321,7 @@ min_runs_for_flags = 10
 [slurm]
 # The two partition ROLES. A stage names its role (see `long` below), never a
 # partition directly, so a site with different partition names sets these two
-# keys once — in the user config or the project config — and every stage follows.
+# keys once, in the project config, and every stage follows.
 # `partition` was "medium" until 2026-07-22, but every stage overrode it with
 # "compute", so it never reached a job; it is spelled "compute" now so removing
 # those per-stage lines preserves exactly where jobs already land (TODO #17.2).

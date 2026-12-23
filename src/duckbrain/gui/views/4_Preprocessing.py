@@ -35,11 +35,11 @@ from duckbrain.gui.components import (
     memory_box_default,
     not_ready,
     require_project,
-    warn_personal_settings,
+    warn_unstated_versions,
 )
 
 require_project(config)
-warn_personal_settings(config)
+warn_unstated_versions(config)
 if not Path(bids_dir).is_dir():
     not_ready(
         f"This project's folder, `{bids_dir}`, can't be found. It may have moved; "
@@ -359,6 +359,7 @@ with tab_qsiprep:
         "Output resolution (mm)",
         value="" if _configured_res in (None, "") else str(_configured_res),
         key="qp_resolution",
+        placeholder="Required",
         help="The isotropic voxel size everything is resampled to, in one "
         "interpolation. QSIPrep requires it and ships no default, and neither does "
         "duckbrain: a wrong value produces data that looks entirely usable and is "

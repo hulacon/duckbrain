@@ -35,15 +35,14 @@ provided by the project**. Read the project's own config,
 `<project_dir>/code/duckbrain.toml`, and look at its `[paths]` section:
 
 - If it names `containers_dir`, `fs_license` and `work_dir`, those are the
-  ones every job in this project uses. **The project config is merged last,
-  so it wins over your own user config.** You do not need your own copies.
+  ones every job in this project uses, whoever submits it. You do not need your
+  own copies.
 - If it does not, ask the owner to open **Setup** and save the project's tools
-  and paths. Until then your jobs use the values in your own config, which may
-  be another version than theirs. duckbrain warns when that is so.
+  and paths. Until then the stages that need them cannot be launched.
 
-Your user config (`~/.config/duckbrain/config.toml`) then holds only things
-that are about you: your Slurm email, if you want one, and the list of
-recently opened projects.
+Your user config (`~/.config/duckbrain/config.toml`) holds only your Slurm
+email, if you want one, and the list of recently opened projects. Anything else
+in it is ignored.
 
 ## Opening the project
 

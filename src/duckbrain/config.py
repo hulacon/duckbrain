@@ -3,11 +3,9 @@
 Layers, deep-merged (later wins):
 
   1. base.toml       shipped defaults (repo ``config/``, or ``DUCKBRAIN_CONFIG_DIR``)
-  2. user config     what is about one person: their SLURM email, their recent
-                     projects, their starting values for new ones.
+  2. user config     the person's job-email settings, and nothing else.
                      ``~/.config/duckbrain/config.toml`` (or ``DUCKBRAIN_USER_CONFIG``)
-  3. local.toml      [legacy] optional overrides next to base.toml, if present
-  4. project config  project-specific settings that live INSIDE the project:
+  3. project config  project-specific settings that live INSIDE the project:
                      ``<project_dir>/code/duckbrain.toml``
 
 The **project directory is the anchor**: ``sourcedata/``, ``derivatives/`` and
@@ -15,17 +13,23 @@ The **project directory is the anchor**: ``sourcedata/``, ``derivatives/`` and
 duckbrain at one directory. The project is chosen via ``load_config(project_dir=...)``
 or the ``DUCKBRAIN_PROJECT_DIR`` environment variable.
 
-**Anything that can change an output belongs in the project config.** Two people
+**Anything that can change an output is read from the project config.** Two people
 on one project otherwise run different pipelines: the version, container or
-licence file came from whoever pressed the button. The user layer used to hold
-those, and a value still there is still merged, so no existing project changes
-under its owner; it is reported (:func:`inherited_settings`) until it is written
-into the project (:func:`pin_settings`). A new project starts with them written
-(:func:`seed_project_config`).
+licence file came from whoever pressed the button. The user config, and a
+``local.toml`` beside base.toml, used to supply those. Neither does now. What an
+old file still holds is offered for writing into the project
+(:func:`unstated_settings`, :func:`pin_settings`), never applied.
+
+Container versions go one step further: with a project open, one it does not
+state is empty, not the shipped default, and the stage that needs it is refused.
+A default would otherwise change under the project at the next duckbrain update.
+A new project starts with them written (:func:`seed_project_config`), from the
+defaults or from a preset (:mod:`duckbrain.core.presets`).
 """
 
 from __future__ import annotations
 
+import copy
 import getpass
 import hashlib
 import os
@@ -65,10 +69,9 @@ USER_CONFIG_ENV = "DUCKBRAIN_USER_CONFIG"
 # for them from the project directory.
 TOOL_PATH_KEYS = ("containers_dir", "fs_license", "nordic_toolbox_dir", "work_dir")
 
-# User-config sections that are about a person rather than a study, so a project
-# never has to state them. [slurm] decides where and how long a job runs, not
-# what it computes. [new_project] is only ever read by `seed_project_config`.
-_PERSONAL_SECTIONS = ("recent", "slurm", "new_project")
+# What the user config may set: how one person hears about their own jobs. Its
+# other live section, [recent], is read straight from the file, not merged.
+_PERSONAL_SLURM_KEYS = ("email", "mail_type")
 
 
 def _deep_update(base: Config, override: Config) -> Config:
@@ -295,11 +298,12 @@ def load_config(
     Parameters
     ----------
     config_dir : path, optional
-        Directory containing base.toml (and legacy local.toml). Auto-discovered
-        if None. (First positional for backward compatibility.)
+        Directory containing base.toml. Auto-discovered if None. (First
+        positional for backward compatibility.)
     project_dir : path, optional
         The active project directory. Falls back to ``$DUCKBRAIN_PROJECT_DIR``.
-        When known, the project config is merged and [paths] are derived from it.
+        When known, the project config is merged and [paths] are derived from it,
+        and a container version it does not state is empty (module docstring).
 
     Returns
     -------
@@ -316,25 +320,38 @@ def load_config(
         raise FileNotFoundError(f"base.toml not found in {config_dir}")
 
     config = _load_toml(base_path)
-    _deep_update(config, _load_toml(user_config_path()))  # shared resources
-    _deep_update(config, _load_toml(config_dir / "local.toml"))  # legacy overrides
+    slurm = _load_toml(user_config_path()).get("slurm")
+    if isinstance(slurm, dict):
+        personal = {k: v for k, v in slurm.items() if k in _PERSONAL_SLURM_KEYS}
+        _deep_update(config, {"slurm": personal})
 
     pd = resolve_project_dir(project_dir)
     if pd is not None:
+        config["containers"] = dict.fromkeys(config.get("containers", {}), "")
         _deep_update(config, _load_toml(project_config_path(pd)))  # project specifics
         derive_paths(config, pd)
 
     return config
 
 
-def _personal_layers() -> Config:
-    """What this person's own config files supply that belongs in a project."""
+def retired_settings() -> Config:
+    """What this person's files still hold that duckbrain no longer reads.
+
+    Their user config beyond the job-email keys, and a ``local.toml`` beside
+    base.toml. ``[new_project]`` held starting values, which were never in force.
+    """
     layer = _load_toml(user_config_path())
     try:
         _deep_update(layer, _load_toml(_find_config_dir() / "local.toml"))
     except FileNotFoundError:
         pass
-    return {k: v for k, v in layer.items() if k not in _PERSONAL_SECTIONS}
+    out = {k: v for k, v in layer.items() if k not in ("recent", "new_project")}
+    if isinstance(out.get("slurm"), dict):
+        kept = {k: v for k, v in out["slurm"].items() if k not in _PERSONAL_SLURM_KEYS}
+        out["slurm"] = kept
+        if not kept:
+            del out["slurm"]
+    return out
 
 
 def _missing_from(layer: Config, project: Config) -> Config:
@@ -351,13 +368,18 @@ def _missing_from(layer: Config, project: Config) -> Config:
     return out
 
 
-def inherited_settings(project_dir: str | Path) -> Config:
-    """Settings this project takes from the user's own config, as nested sections.
+def unstated_settings(project_dir: str | Path) -> Config:
+    """Values to offer a project for settings it does not state itself.
 
-    Each is a value the next person to open the project may not have, so the same
-    launch can run another version for them. Empty once the project states them.
+    Two kinds: a container version, without which its stage is refused, and
+    anything this person's own files used to supply (:func:`retired_settings`),
+    which no longer applies. A version takes the person's old value where there
+    is one, since that is what the project last ran for them, and the shipped
+    default otherwise. Empty once the project states them all.
     """
-    return _missing_from(_personal_layers(), _load_toml(project_config_path(project_dir)))
+    offer: Config = {"containers": _load_toml(_find_config_dir() / "base.toml")["containers"]}
+    _deep_update(offer, retired_settings())
+    return _missing_from(offer, _load_toml(project_config_path(project_dir)))
 
 
 def flat_settings(settings: Config, prefix: str = "") -> dict[str, Any]:
@@ -388,32 +410,20 @@ def tool_settings(config: Config) -> Config:
     }
 
 
-def seed_project_config(project_dir: str | Path) -> Path | None:
-    """Give a project with no config of its own the current starting values.
+def seed_project_config(project_dir: str | Path, preset: Config | None = None) -> Path | None:
+    """Give a project with no config of its own its starting values.
 
     They are written out, not looked up at each launch, so the project says what
-    it runs and stays that way when a default or somebody's own config changes.
-    Taken from the person's saved starting values, then the rest of their config,
-    then the shipped defaults. ``None`` when the project already has a config.
+    it runs and stays that way when a default changes. The shipped defaults,
+    then *preset* over them (the settings of a :mod:`duckbrain.core.presets`
+    file). ``None`` when the project already has a config.
     """
     path = project_config_path(project_dir)
     if path.exists():
         return None
     start = tool_settings(_load_toml(_find_config_dir() / "base.toml"))
-    _deep_update(start, _personal_layers())
-    saved = _load_toml(user_config_path()).get("new_project", {})
-    if isinstance(saved, dict):
-        _deep_update(start, saved)
-    return _dump_toml(path, {k: v for k, v in start.items() if v})
-
-
-def save_starting_values(settings: Config) -> Path:
-    """Keep *settings* as this person's starting values for new projects.
-
-    A section of its own, and never merged: writing them where the live settings
-    used to go would change every project that has not stated its own.
-    """
-    return save_user_config({"new_project": settings})
+    _deep_update(start, copy.deepcopy(preset or {}))
+    return _dump_toml(path, {k: v for k, v in start.items() if v != {}})
 
 
 def get_slurm_resources(config: Config, step: str) -> dict[str, Any]:
@@ -666,7 +676,7 @@ def _save_sections(
 
 
 def save_user_config(data: Config, owned: Mapping[str, Sequence[str]] | None = None) -> Path:
-    """Update the user-level config (one person's own settings).
+    """Update the user-level config (job email, recent projects).
 
     Section-scoped; see :func:`_save_sections`. Preserves ``[recent]``, which the
     Setup page renders but never writes.
@@ -954,8 +964,3 @@ def scaffold_project(project_dir: str | Path) -> Path:
         default.mkdir(parents=True, exist_ok=True)
     write_bidsignore(project_dir)
     return project_dir
-
-
-def save_local_config(config_dir: str | Path, data: Config) -> Path:
-    """[legacy] Write local.toml next to base.toml. Prefer save_project_config."""
-    return _dump_toml(Path(config_dir) / "local.toml", data)

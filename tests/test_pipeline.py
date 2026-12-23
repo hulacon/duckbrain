@@ -13,6 +13,7 @@ import pandas as pd
 import pytest
 
 import duckbrain.core.pipeline as P
+from conftest import TOOL_VERSIONS
 from duckbrain.config import MEM_HEADROOM_GB
 from duckbrain.core.pipeline import (
     SLURM_STAGES,
@@ -52,7 +53,8 @@ def _config(root):
             "derivatives_dir": str(root / "derivatives"),
             "log_dir": str(root / "code" / "logs"),
             "work_dir": "/tmp",
-        }
+        },
+        "containers": dict(TOOL_VERSIONS),
     }
 
 
@@ -987,11 +989,14 @@ def test_stage_runnable_use_nordic_gates_fmriprep_on_nordic():
         "mriqc_job": "",
     }
     assert stage_runnable(row, "fmriprep") is True  # static dep = converted
-    assert stage_runnable(row, "fmriprep", {}) is True  # config off = converted
-    assert stage_runnable(row, "fmriprep", {"nordic": {"use_nordic": True}}) is False
+    assert (
+        stage_runnable(row, "fmriprep", {"containers": TOOL_VERSIONS}) is True
+    )  # config off = converted
+    on = {"nordic": {"use_nordic": True}, "containers": TOOL_VERSIONS}
+    assert stage_runnable(row, "fmriprep", on) is False
     # Once NORDIC completes, the use_nordic gate opens.
     row2 = {**row, "nordic": "complete"}
-    assert stage_runnable(row2, "fmriprep", {"nordic": {"use_nordic": True}}) is True
+    assert stage_runnable(row2, "fmriprep", on) is True
 
 
 def _patch_fmriprep_deps(monkeypatch, tmp_path, denoised, raw=None):
@@ -1250,7 +1255,7 @@ def test_run_provenance_fmriprep_input_variant_nordic(monkeypatch, tmp_path):
 def test_run_provenance_degrades_when_container_unresolvable(tmp_path):
     # No containers config and no stubbed resolver — every field falls back to "",
     # never raising, so provenance can't sink a submission.
-    prov = run_provenance(_config(tmp_path), "mriqc")
+    prov = run_provenance({**_config(tmp_path), "containers": {}}, "mriqc")
     assert prov["tool"] == "mriqc"
     assert prov["tool_version"] == ""
     assert prov["runtime"] == ""
@@ -2196,7 +2201,7 @@ def test_an_na_nordic_satisfies_fmriprep_but_an_na_ingest_does_not_open_conversi
         "converted_job": "",
         "fmriprep_job": "",
     }
-    on = {"nordic": {"use_nordic": True}}
+    on = {"nordic": {"use_nordic": True}, "containers": TOOL_VERSIONS}
     assert stage_runnable(row, "fmriprep", on) is True
     # An external-BIDS project ingests nothing; that must not offer dcm2bids.
     assert stage_runnable({**row, "converted": "missing"}, "converted", on) is False
