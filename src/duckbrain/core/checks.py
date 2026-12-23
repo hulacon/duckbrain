@@ -36,8 +36,9 @@ naively. ``CHEAP`` checks read JSON, filenames and config and run inline;
 never run on the render path. They run only through :func:`run_expensive_checks`
 — an explicit user action, never a post-job hook, because jobs die, get cancelled
 and run outside duckbrain — which persists a :class:`CheckSnapshot` to
-``<log_dir>/checks.json``. That file is deliberately duckbrain's first and only
-state store: everything else re-derives live (``surveyor.py`` says why), and a
+``<log_dir>/checks.json``. That file was duckbrain's first state store, and
+:mod:`~duckbrain.core.conversion_check` holds the only other one:
+everything else re-derives live (``surveyor.py`` says why), and a
 cached *verdict* earns the exception because it carries its own falsifiability —
 a fingerprint of the inputs it was measured from, so the cockpit can render it
 with a staleness marker instead of serving a stale "clean" as current, which is
@@ -47,6 +48,8 @@ the exact failure the validation panel refused a cache over.
 check surfaces, it does not gate. Where a condition is genuinely dangerous the
 right answer is to raise at *build* time, per the silently-degrading rule in
 CLAUDE.md — a check that stops you working is a check people learn to disable.
+The conversion check (:mod:`~duckbrain.core.conversion_check`) does block, and
+is not in this registry: it is part of how the Converted stage is graded.
 """
 
 from __future__ import annotations
@@ -734,7 +737,7 @@ def run_checks(config: Config, *, include_expensive: bool = False) -> list[Consi
     return issues
 
 
-# ---- the snapshot — duckbrain's first (and only) state store ----------------
+# ---- the snapshot — duckbrain's first state store ---------------------------
 
 
 @dataclass(frozen=True)

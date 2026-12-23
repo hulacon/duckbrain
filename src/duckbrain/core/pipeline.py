@@ -126,7 +126,9 @@ def _build_dcm2bids(
         resolve_dicom_dir,
         save_dcm2bids_config,
     )
+    from .conversion_check import min_bold_volumes, results_dir
 
+    minimum = min_bold_volumes(config)  # refuses a malformed setting before any write
     sourcedata_dir = config["paths"]["sourcedata_dir"]
     bids_dir = config["paths"]["bids_dir"]
     # Top up `.bidsignore` on every conversion, not only at scaffold time. It is
@@ -205,6 +207,11 @@ def _build_dcm2bids(
         config_json_dir=str(cfg_path.parent),
         container_path=str(container_path),
         force=force,
+        # The conversion check the job ends with (core/conversion_check.py).
+        min_bold_volumes=minimum,
+        check_results_dir=str(results_dir(config)),
+        src_dir=str(Path(__file__).resolve().parents[2]),
+        python_cmd=sys.executable,
     )
     return "dcm2bids", ctx
 

@@ -354,6 +354,22 @@ def _launch(
         show_error("Could not launch", e)
 
 
+def _conversion_problems(config: Config, sub: str, ses: str) -> None:
+    """Why the conversion check failed this unit, file by file."""
+    from duckbrain.core.conversion_check import FAILED, UNCHECKED, unit_state
+
+    state = unit_state(config, sub, ses)
+    for finding in state.failures:
+        st.error(finding.message)
+    if state.status == FAILED:
+        st.caption(
+            "The conversion check found this. Correct the reviewed config if it is wrong, "
+            "delete the files named here, then convert again with Force re-convert ticked."
+        )
+    elif state.status == UNCHECKED:
+        st.caption("The converted BOLD files have not been checked.")
+
+
 def _run_popover(row: pd.Series, stage: str, config: Config) -> None:
     from duckbrain.core.surveyor import run_progress
 
@@ -368,6 +384,8 @@ def _run_popover(row: pd.Series, stage: str, config: Config) -> None:
             st.warning(
                 f"{done} of {total} expected outputs present — {total - done} still missing."
             )
+        if stage == "converted":
+            _conversion_problems(config, sub, ses)
     params = _stage_params(
         stage, config, key_prefix=f"run_{stage}_{sub}_{ses}", subject=sub, session=ses
     )
@@ -452,6 +470,10 @@ def _job_popover(
                 )
             if not shown:
                 st.caption(f"No log file yet in `{log_dir}` for job {job_id}.")
+    if stage == "converted" and job_state == "failed":
+        # The job fails when its conversion check does; the log tail names the
+        # files too, but among everything else the job printed.
+        _conversion_problems(config, sub, ses)
     if runnable:  # a failed stage is re-runnable; running/queued are gated
         st.divider()
         params = _stage_params(
@@ -882,6 +904,7 @@ def _outcome_checks_section(config: Config) -> None:
         run_expensive_checks,
         snapshot_is_stale,
     )
+    from duckbrain.core.conversion_check import FAILED, UNCHECKED, check_project, project_states
 
     snapshot = read_checks_snapshot(config)
     stale = snapshot is not None and snapshot_is_stale(config, snapshot)
@@ -893,6 +916,16 @@ def _outcome_checks_section(config: Config) -> None:
         if stale:
             state += " — :material/warning: inputs changed since"
 
+    # The conversion checks are saved per unit and by the jobs too, so they are
+    # read live rather than from the snapshot (core/conversion_check.py).
+    conversions = project_states(config)
+    bad = [u for u in conversions if u.state.status == FAILED]
+    unchecked = [u for u in conversions if u.state.status == UNCHECKED]
+    if bad:
+        state += f" · {len(bad)} conversion(s) failed their check"
+    if unchecked:
+        state += f" · {len(unchecked)} conversion(s) not checked"
+
     # The label changes once a run lands ("not measured yet" → "clean, …"), and
     # Streamlit treats a relabelled expander as a new one, which opens closed.
     # So the run's own result was hidden behind a click until it was reopened.
@@ -901,8 +934,9 @@ def _outcome_checks_section(config: Config) -> None:
         st.caption(
             "These open the tools' own output to confirm the work really happened, "
             "which the board can't tell from file names alone: that fMRIPrep "
-            "corrected distortion on each run that has a fieldmap, and that NORDIC "
-            "actually changed the data it denoised. They take a while, so they run "
+            "corrected distortion on each run that has a fieldmap, that NORDIC "
+            "actually changed the data it denoised, and that each converted BOLD file "
+            "is a whole run (a conversion job checks its own). They take a while, so they run "
             "only when you press the button, and the result is kept until the data "
             "change."
         )
@@ -914,8 +948,29 @@ def _outcome_checks_section(config: Config) -> None:
         ):
             with st.spinner("Reading tool reports and image data…"):
                 run_expensive_checks(config)
+                try:
+                    not_run = [f"{u.label}: {u.error}" for u in check_project(config) if u.error]
+                except ValueError as exc:  # a setting that means nothing
+                    not_run = [str(exc)]
+            st.session_state["_conversion_checks_not_run"] = not_run
             st.session_state["_outcome_checks_ran"] = True
             st.rerun()
+
+        for reason in st.session_state.pop("_conversion_checks_not_run", []):
+            st.error(f"Could not check a conversion. {reason}")
+        if conversions:
+            st.markdown(
+                f"- **Converted BOLD files:** {len(conversions) - len(unchecked)} of "
+                f"{len(conversions)} session(s) checked, {len(bad)} failed"
+            )
+        for unit in bad:
+            st.warning(f"**{unit.label}** — " + " ".join(f.message for f in unit.state.failures))
+        if unchecked:
+            st.caption(
+                "Not checked, so graded on the number of files only: "
+                + ", ".join(u.label for u in unchecked[:10])
+                + (f", and {len(unchecked) - 10} more" if len(unchecked) > 10 else "")
+            )
 
         if snapshot is None:
             return

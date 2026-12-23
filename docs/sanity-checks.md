@@ -268,7 +268,7 @@ Content only: presence and counts stay the surveyor's
 (`_nordic_status`/`run_progress`), which is also what keeps a running array
 from being false-flagged for outputs it hasn't written yet.
 
-**The cache — duckbrain's first and only state store.** `run_expensive_checks`
+**The cache — duckbrain's first state store.** `run_expensive_checks`
 persists a `CheckSnapshot` to `<log_dir>/checks.json`; the cockpit's outcome
 panel renders the snapshot, paying one small JSON read plus a fingerprint of
 stats per render. Re-measurement is an explicit button, never a post-job hook —
@@ -313,6 +313,66 @@ intent through the NORDIC staged tree, all five units COMPLETE, all 65 verdicts
 matched by entity key and read `PEB/PEPOLAR`; 65 NORDIC pairs compared, none
 identical. 8.4 s for the full measurement, 0.07 s for the fingerprint — the
 render path's whole cost.
+
+## The conversion check
+
+`core/conversion_check.py`. The Converted grade counts NIfTIs per datatype against
+the reviewed config, so the wrong image under a BOLD name fills its slot. The case
+that hit: an EPI run stopped by hand ends in a partial volume, and dcm2niix writes
+that volume as a separate 3D image with `SeriesNumber` + 1000 and the run's own
+`SeriesDescription`. A config that matches on the description then has two
+acquisitions for one entry, the fragment is written as a run, and the count still
+matches.
+
+**It grades, where the other checks only report.** A 3D file named `_bold` is not a
+suspicion about a conversion; it means the output the stage promises is not there.
+That is the question a grade answers, so a failed check makes the unit partial and
+gates what depends on it. The price is that a false alarm stops work, which decides
+what may be a failure: only something no correct conversion produces.
+
+| Found | Verdict | Why |
+|---|---|---|
+| a `_bold` that is not 4D, has fewer than `[conversion] min_bold_volumes` volumes, or cannot be read as an image | failure | |
+| a `_bold` numbered 1000 above another series of the session | failure, with proof | Philips counts 101, 201, … 1101, so the number alone convicts every long Philips session. Proof is that the DICOMs have no series of that number, or the sidecar says `RawImage: false`, or the scanner is a Siemens (the only make dcm2niix splits this way). A Philips or GE file is never flagged; without evidence it is a note |
+| two `_bold` files from one series | failure | unless they differ only in `echo-`, `part-` or `rec-` |
+| two `_sbref` files from one series | note | copying one SBRef to several runs is done on purpose |
+| a series the config names by exact `SeriesNumber` as BOLD, with no BIDS file | failure | the config is the statement that it was wanted |
+| a BOLD series in the DICOMs with no BIDS file | note | aborted runs, skip rules and ND twins all look like this |
+| an SBRef with no BOLD of the same entities, or the reverse | note; failure if the config asks for both under those entities | an SBRef may never have been acquired |
+| a BOLD with no `SeriesNumber` in a sidecar | note | a tree converted elsewhere; the series rules cannot be applied |
+
+Fieldmaps, anatomicals and diffusion are not looked at. One series legitimately
+gives several files there (`magnitude1`/`magnitude2`).
+
+**Where it runs.** Opening images on the board's 30 s refresh is not affordable, so
+the conversion job ends with the check and saves the result to
+`<log_dir>/conversion_checks/sub-XX[_ses-YY].json`. A failure makes the job exit 3,
+with the files named at the end of its log. If the check itself cannot run, the log
+says the files have not been checked and the job keeps dcm2bids' status. A post-job
+hook misses whatever was converted earlier or elsewhere, so there is a second way in:
+
+    python -m duckbrain.core.conversion_check project --project-dir <project>
+
+It checks the units that have no current result (`--recheck` for all of them). The
+outcome-checks button on the Project Status page does the same.
+
+**When a saved result counts.** It records the size and modification time of every
+BOLD, every SBRef and their sidecars, plus the exact series the config named and the
+minimum volume count. If any of those differ now, a pass is void: the unit is
+unchecked, is graded by count as before, and the board lists it as not checked. A
+failure is void only once the files it names have changed. Otherwise adding any
+file to the session would turn a unit with a 3D BOLD complete again.
+
+**Fixing a failed unit.** Correct the reviewed config if it asked for the wrong
+thing, delete the files named, and convert again with Force re-convert ticked. Force
+overwrites files of the same name; it does not remove ones the new config no longer
+writes.
+
+**Upstream.** The configs duckbrain generates never match a split series: every
+functional entry names one exact `SeriesNumber`, which dcm2bids compares as a whole
+string. Only a config that matches on `SeriesDescription`, written by hand or
+imported, can; adding the exact `SeriesNumber` to its criteria fixes that. A blanket
+"below 1000" was refused: it would drop the real late series of a Philips session.
 
 ## The cost field
 

@@ -3,10 +3,11 @@
 The rest of duckbrain keeps no state store: every page re-derives "what exists"
 live from the filesystem. That is nicely tool-agnostic but conflates *presence*
 with *completion* — a crashed fMRIPrep leaves a ``derivatives/fmriprep/sub-XX``
-dir that looks identical to a finished one (see TODO #6). (One deliberate
-exception exists: ``checks.json``, the expensive-checks snapshot in
-``core/checks.py``, which earns it by carrying a fingerprint of the inputs it
-was measured from — a cached verdict that can say when it has gone stale.)
+dir that looks identical to a finished one (see TODO #6). (Two deliberate
+exceptions exist: ``checks.json``, the expensive-checks snapshot in
+``core/checks.py``, and the per-unit results of ``core/conversion_check.py``.
+Each earns it by recording the inputs it was measured from — a cached verdict
+that can say when it has gone stale.)
 
 The surveyor closes that gap by borrowing Nipoppy's tracker approach: a stage is
 judged **by the presence of its expected output files** (globs), not by folder
@@ -36,7 +37,7 @@ from collections.abc import Iterator
 from enum import StrEnum
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 import pandas as pd
 
@@ -590,7 +591,7 @@ def _ingested_status(config: Config, subject: str, session: str) -> Status:
 
 
 def _expected_conversion_counts(
-    paths: dict[str, str], subject: str, session: str
+    descriptions: list[dict[str, Any]] | None,
 ) -> dict[str, int] | None:
     """How many NIfTIs each datatype should hold, per the reviewed dcm2bids config.
 
@@ -601,53 +602,54 @@ def _expected_conversion_counts(
     reconstructing dcm2bids' naming here would be a second implementation of it
     that could drift.
     """
-    import json
-
-    from .conversion import resolve_dcm2bids_config_path
-
-    cfg = resolve_dcm2bids_config_path(paths, subject, session)
-    try:
-        data = json.loads(cfg.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    # Valid JSON is not necessarily a config: a list or a string has no .get,
-    # and that AttributeError used to end the whole survey.
-    descriptions = data.get("descriptions", []) if isinstance(data, dict) else []
     counts: dict[str, int] = {}
-    for d in descriptions if isinstance(descriptions, list) else []:
-        datatype = d.get("datatype") if isinstance(d, dict) else None
+    for d in descriptions or []:
+        datatype = d.get("datatype")
         if isinstance(datatype, str) and datatype:
             counts[datatype] = counts.get(datatype, 0) + 1
     return counts or None
 
 
 def _converted_status(config: Config, subject: str, session: str) -> Status:
+    from .conversion import resolve_dcm2bids_config_path
+    from .conversion_check import FAILED, read_descriptions, unit_state
+    from .ingestion import nii_glob
+
     paths = config["paths"]
     root = Path(paths["bids_dir"])
     subtree = _fmt("{ss}", subject, session)
-    expected = _expected_conversion_counts(paths, subject, session)
+    descriptions = read_descriptions(resolve_dcm2bids_config_path(paths, subject, session))
+    expected = _expected_conversion_counts(descriptions)
 
-    from .ingestion import nii_glob
-
-    niftis = [
-        p for p in nii_glob(root, _fmt("{ss}/**/*", subject, session)) if p.stat().st_size > 0
-    ]
+    images = nii_glob(root, _fmt("{ss}/**/*", subject, session))
+    niftis = [p for p in images if p.stat().st_size > 0]
     if expected is not None:
         # Compare per datatype, so a session that converted its anat and dropped
         # half its BOLDs is partial rather than green.
         found: dict[str, int] = {}
         for p in niftis:
             found[p.parent.name] = found.get(p.parent.name, 0) + 1
-        if found and all(found.get(dt, 0) >= n for dt, n in expected.items()):
-            return Status.COMPLETE
-        if found:
+        if found and not all(found.get(dt, 0) >= n for dt, n in expected.items()):
             return Status.PARTIAL
-    elif niftis:
-        # No reviewed config to compare against — an externally converted or
-        # hand-dropped BIDS tree, which `discover_units` deliberately supports.
-        # Presence is the only claim we can make about a dataset duckbrain did
-        # not produce; grading every such unit PARTIAL would be a worse lie.
-        return Status.COMPLETE
+    if niftis:
+        # With no reviewed config to compare against this is an externally
+        # converted or hand-dropped BIDS tree, which `discover_units`
+        # deliberately supports. Presence is the only claim we can make about a
+        # dataset duckbrain did not produce; grading every such unit PARTIAL
+        # would be a worse lie.
+        #
+        # A count cannot tell a BOLD run from a 3D fragment named like one, so
+        # the conversion check's saved verdict has the last word where there is a
+        # current one. Without one the count stands, and the board says the unit
+        # has not been checked.
+        func = root / subtree / "func"
+        judged = [
+            p
+            for p in images
+            if p.parent == func and p.name.split(".")[0].endswith(("_bold", "_sbref"))
+        ]
+        check = unit_state(config, subject, session, images=judged, descriptions=descriptions or [])
+        return Status.PARTIAL if check.status == FAILED else Status.COMPLETE
 
     # A leftover tmp_dcm2bids scratch dir with no NIfTIs means a crashed run.
     # dcm2bids (2.x and 3.2.0 alike) writes it under its -o dir, the BIDS root,

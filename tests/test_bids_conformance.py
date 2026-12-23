@@ -130,6 +130,10 @@ def _render_dcm2bids(cfg, bids_dir="/b"):
         config_json_dir="/",
         container_path="/x.sif",
         force=False,
+        min_bold_volumes=2,
+        check_results_dir="/l/conversion_checks",
+        src_dir="/s/src",
+        python_cmd="/usr/bin/python3",
     )
     return render_sbatch("dcm2bids", ctx)
 
