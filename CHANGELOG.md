@@ -33,6 +33,12 @@ actual checkout (e.g. `v0.1.0-3-gabc1234`), not the release number below — see
   - The containers directory starts empty. It used to suggest `~/containers`,
     which nobody else on a project can read.
   - Each job's request record lists the tool settings it ran with.
+- **The Status board fits a laptop.** Stages nobody in the project uses are named
+  in one line instead of taking a column each. The overview's counts are no
+  longer cut short ("116/…") in a project of 100 subjects or more.
+- Buttons and messages on the board name the tool ("Run QSIPrep", "submit 3
+  Gradient correction job(s)"), not duckbrain's internal stage keys.
+- QSIPrep's empty resolution box says it is required.
 
 ### Added
 
@@ -184,6 +190,8 @@ actual checkout (e.g. `v0.1.0-3-gabc1234`), not the release number below — see
 
 ### Fixed
 
+- From a run on the QC Inspect page, one press of the browser's Back button
+  returns to the Overview. It took three.
 - **The catalog keeps the files a `.bidsignore` lists.** From bids2table 2.4 the
   indexer skips them, and fMRIPrep's `.bidsignore` names its confounds, surfaces,
   boldrefs and transforms: on the lab dataset, `derivatives/fmriprep_v1` went from

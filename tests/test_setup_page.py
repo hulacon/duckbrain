@@ -227,8 +227,8 @@ def test_tool_fields_show_what_this_projects_jobs_use(project, tmp_path):
     at = _open(project)
     assert not at.exception
     assert [ti.value for ti in at.text_input if ti.label == "fMRIPrep version"] == ["23.2.0"]
-    assert not any("Container not found" in m.value for m in at.markdown)
-    assert not any("does not exist" in m.value for m in at.markdown)
+    assert not any("Container not found" in w.value for w in at.warning)
+    assert not any("does not exist" in w.value for w in at.warning)
 
     _button(at, "Save project settings").click().run()
     assert not at.exception
@@ -273,7 +273,7 @@ def test_settings_the_project_does_not_state_are_offered_and_can_be_written(proj
 def test_no_containers_directory_is_suggested_or_saved(project):
     """~/containers was, and one save made it everybody's."""
     at = _open(project)
-    assert any("No containers directory is set" in m.value for m in at.markdown)
+    assert any("No containers directory is set" in w.value for w in at.warning)
     _button(at, "Save project settings").click().run()
     assert not at.exception
     assert not load_config(project_dir=str(project))["paths"]["containers_dir"]
@@ -885,7 +885,7 @@ def test_a_container_named_as_singularity_pull_names_it_is_found(project, tmp_pa
     )
     at = _open(project)
     assert not at.exception
-    assert not any("Container not found" in m.value for m in at.markdown)
+    assert not any("Container not found" in w.value for w in at.warning)
 
 
 # ---- audit 261202 F-59 ----

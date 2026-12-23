@@ -136,6 +136,15 @@ class TestOverviewClickThrough:
         assert not at.exception
         assert any("would have opened" in c.value for c in at.caption)
 
+    def test_the_run_travels_in_the_url_with_the_switch(self, monkeypatch):
+        """The Inspect page used to add each parameter itself, one browser-history
+        entry apiece, so Back took three presses to leave a run."""
+        sent = {}
+        monkeypatch.setattr(qc_panels.st, "switch_page", lambda path, **kw: sent.update(kw))
+        monkeypatch.setattr(qc_panels.st, "session_state", {})
+        qc_panels._open_in_inspector("sub-010_task-rest_run-1_bold", "bold")
+        assert sent["query_params"] == {"run": "sub-010_task-rest_run-1_bold", "modality": "bold"}
+
 
 class TestStripClickThrough:
     """The distribution strips' point-click, held at the same seams as the

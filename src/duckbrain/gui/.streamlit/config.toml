@@ -31,3 +31,6 @@ textColor = "#16171d"
 codeTextColor = "#04140b"
 primaryColor = "#c62828"
 grayTextColor = "#5a5c63"
+# The Status overview puts up to nine counts in one row. At the default size
+# "116/116" was cut to "116/…" on a 1280-pixel window.
+metricValueFontSize = "1.5rem"

@@ -1999,17 +1999,7 @@ plus the `ssh -L` line it prints.
 
 ### Open
 
-1. **The QSIPrep launch popover on the Status board.** `_stage_params`' new
-   `qsiprep` arm renders inside a cell popover, which is on this item's
-   don't-bother-with-AppTest list. The thing to look at is the **Output
-   resolution** box: it ships **empty** for a project that has not declared one,
-   and the submission is refused if it stays empty — deliberately, since there
-   is no defensible default. Check that the empty box reads as "you must choose"
-   rather than as a bug, that the refusal message is legible in the popover's
-   width, and that the help text is reachable. Also check the fourth
-   **QSIPrep** tab on the Preprocessing page renders beside the other three
-   (AppTest counts the tabs but does not model their contents).
-2. **[OOD] Do the *exported* dashboard's report links navigate?** The oldest
+1. **[OOD] Do the *exported* dashboard's report links navigate?** The oldest
    entry and the highest value. mmmdata's shipped dashboard carried 837 absolute
    `href="file:///gpfs/…"` links; a browser blocks `file://` navigation from an
    HTTP page, so under the proxy every "View report" did nothing at all — no
@@ -2021,7 +2011,7 @@ plus the `ssh -L` line it prints.
    *was* the click on a View-report link, the verdict is "the link resolves but
    this serving context downloads instead of rendering", a different (and
    probably livable) outcome from the dead click; pin down which it was.
-3. **[OOD] The full-window report route** (usability F37, 2026-10-07). This
+2. **[OOD] The full-window report route** (usability F37, 2026-10-07). This
    replaces the old "should the app serve tool reports itself?" entry: Ben
    decided yes, and `gui/report_route.py` serves a registered report's
    directory at `/api/duckbrain/report/<key>/…`, behind the gate. Through
@@ -2030,31 +2020,11 @@ plus the `ssh -L` line it prints.
    from a laptop (it took about 20 s on the node, embedded). Check the old
    link after a restart says "open it again from Inspect". Check the rating
    widget is hidden there too.
-4. **[OOD] The app tile's icon** (`#8`, 2026-10-08). `ondemand/icon.png` should
+3. **[OOD] The app tile's icon** (`#8`, 2026-10-08). `ondemand/icon.png` should
    replace OnDemand's generic tile icon for duckbrain under Interactive Apps
    (dev sandbox). Check that it reads at tile size. The GUI tab icon was
    checked headless on a compute node: path-only SVG, kept across pages.
-5. **The full tool report embedded on the Inspect page** — the "Open the
-   tool's own report" expander (`gui/qc_panels.py`, `full_report_panel`), which
-   ships the MRIQC/fMRIPrep HTML itself as an `st.iframe` `srcdoc`. Distinct
-   from the evidence figures above it, which the 2026-08-18 pass cleared; the
-   2026-08-18 pass asked "what report?", which is this note's reason to exist.
-   Closed 2026-08-03 (`#23`) on an assertion about the frame's `srcdoc` — the
-   right test for *what was passed*, and silent about what renders. Look for
-   what a srcdoc assertion cannot reach: does the report scroll inside its
-   frame rather than clipping, is the height sane, and do its own internal
-   anchors work.
-6. **The `#37` bar redraw.** The reorganized top nav (Status · Setup ·
-   Preprocessing · Guide · BIDSification ▾ · QC ▾) is exactly the width/strip
-   behaviour AppTest cannot judge — it asserts the declared page lists, not
-   what the frontend draws. Three looks in one: does the **BIDSification
-   dropdown** open, name its three pages, and navigate; does the bar hold at
-   the widths the 2026-08-18 pass tried now that the two longest labels are
-   gone and two groups sit in it; and does the computed landing behave in a
-   real session (a fresh launch with a project open goes to Status, one
-   without goes to Setup — AppTest pins the `default=`, not what the browser's
-   session actually restores).
-7. **[OOD] Repoint the cached OnDemand form value, then confirm the stamp.**
+4. **[OOD] Repoint the cached OnDemand form value, then confirm the stamp.**
    Narrowed 2026-08-18 from the conda-branch launch entry: the launch itself is
    now proven — the whole eyeball pass ran through the proxy on the conda env
    (the personal checkout records the shared prefix and has no `.venv`, so no
@@ -2069,73 +2039,23 @@ plus the `ssh -L` line it prints.
    version stamp shows the shared checkout's `git describe` — the commit that
    struck the old entries landed only here, so until `~/code` pulls, the stamp
    discriminates.
-8. **The ingestion "Imported" badge column** (`#38`, 2026-08-18). Rendered
-   inside `st.data_editor`, whose output AppTest does not model — the tests
-   pin the backing dataframe's values, not what the frontend draws. Look at a
-   project with ingested sessions: do the ✅/❓ glyphs render legibly in the
-   disabled column, does the column width leave the `sub-XX/ses-YY` labels
-   readable rather than truncated, and does the header tooltip open.
-9. **The Overview's IQR strips and their point-click** (`#39`, 2026-08-18).
-   AppTest asserts the section and its caption exist, not what plotly draws
-   or does. Three looks: do the strips render under the run table with the
-   subject labels legible on the reworked numeric axis (the jitter moved from
-   `boxpoints` to a scatter overlay — the look should read as before); does
-   clicking a *point* (not the box) land on the Inspect page with that run
-   selected, and does returning to the Overview stay put rather than
-   re-firing the click; does a box-select of several points open exactly one
-   run rather than misbehaving.
-10. **The external-BIDS declaration's three surfaces** (`#41`, 2026-08-18).
-   AppTest pins the toggle's save, the hidden subheader, and the NA grades;
-   what it cannot judge is the *reading* of them together. On a project
-   pointed at an existing BIDS tree with the toggle on: does Setup read
-   coherently with the DICOM-source section gone (no orphaned gap, the NORDIC
-   subheader flowing sensibly after the toggle); does the Status board's
-   **Ingested** column render "— n/a" down its length with the rollup line
-   omitting it rather than shouting 0/N; and does the Project page's
-   participants button produce a table that reads right with `n/a`
-   demographics.
-
-11. **The board's now-lazy cell popovers** (`#42.2`, 2026-08-20). A cell
-   popover tracks its open state and computes its body only while open, which
-   buys the board back at 100 subjects but changes two things AppTest cannot
-   judge. **Does opening one feel immediate?** Opening now costs a server
-   rerun before the content exists, where before the content was already in
-   the browser — a running cell reads its SLURM logs on that rerun. And
-   **does an open popover survive the 30 s auto-refresh** rather than snapping
-   shut mid-read, or worse, reopening a cell the operator closed. Look at a
-   project with a live job: open a running cell, read the log tail, and wait
-   out a refresh.
-
-12. **The board at 100 subjects** (`#42.6`, 2026-08-20). Two looks on a
-    project big enough to paginate. Does the **Page** control read as a
-    control — it is an `st.number_input` above the grid, and its caption has to
-    make clear that a column's ▾ bulk covers every page of what the filters show
-    rather than the page in front of you. And does the **adaptive auto-refresh** behave: with
-    auto on and nothing queued the board should settle to a 5-minute beat, and
-    submitting a job should return it to 30 s within one tick (the switch costs
-    a full page rerun, which AppTest cannot judge the feel of).
-13. **The Status board with every fMRIPrep option on.** `[gnc] use_gnc` and
-   `[fmriprep] subject_fit` add two stage columns, and both are there as n/a when
-   off. Check that the nine columns still fit a laptop width without the stage
-   names wrapping into each other, that the fit's refusals (a list of runs or
-   sessions) are legible in the cell popover, and that after a fit the unwritten
-   sessions read as not started.
-14. **The board's filters, held cells and subject popovers** (2026-12-23). Do the
-   **Subjects** and **Unfinished in** boxes read as "empty means everything"?
-   Does a subject label that opens a popover (only when several of its sessions
-   are ready) line up with the plain ones below it, in a column that narrow? Is
-   a held cell's reason reachable on hover, and is the confirm tick inside
-   **Run all** clear about how many subjects it covers?
-15. **What a failed conversion check looks like** (2026-12-23). A unit that failed
-   shows one red box per bad file in its cell popover: are they legible at that
-   width? The "Outcome checks" expander's label can now also count failed and
-   unchecked conversions: does it still read on one line?
+5. **The board's adaptive auto-refresh** (`#42.6`, 2026-08-20). With auto on and
+   nothing queued the board should settle to a 5-minute beat, and submitting a
+   job should return it to 30 s within one tick. The switch costs a full page
+   rerun, which only a person can judge the feel of.
 
 **Dark theme is deliberately not an entry** — it is `#8`'s, with the two specific
 traps already named there. But `#8` and this item want the same session, and that
 is the obvious economy: the theming pass has to look at every surface anyway.
 
-**Already discharged; do not re-add.** The 2026-08-18 pass (Ben, OnDemand +
+**Already discharged; do not re-add.** The 2026-12-23 pass (headless Chromium
+on a compute node, throwaway projects of up to 110 subjects) discharged eleven: the
+QSIPrep popover and tab, the embedded tool report, the top nav down to 800 px,
+the "Imported" column, the IQR strips' point-click, the external-BIDS pages, the
+lazy popovers across a refresh, the paginated board, nine stage columns, the
+filters with held cells and subject popovers, and a failed conversion check. What
+it found is in the commit that struck them. The harness is kept in
+mmmdata-agents, `docs/archive/workbench/duckbrain-usability/`. The 2026-08-18 pass (Ben, OnDemand +
 resize) discharged ten entries in one sitting — the Preprocessing tabs and
 their `.sbatch` export, the BIDS validation panel, save confirmations, cockpit
 narrowness, the before/after flicker viewer, the four-button save row, the

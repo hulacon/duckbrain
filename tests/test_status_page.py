@@ -1114,3 +1114,23 @@ def test_a_unit_with_no_reviewed_config_is_not_offered(sessions, project):
     assert any("no reviewed config" in m for m in _markdowns(at))
     _bulk_convert(at)
     assert sessions == [("converted", "01", "01")]
+
+
+def test_a_stage_nobody_here_uses_is_a_line_and_not_a_column(project, monkeypatch):
+    """Four of nine columns read "n/a" on every row of an ordinary project, and
+    the counts beside them were cut short for want of the width."""
+    at = AppTest.from_file(PAGE, default_timeout=60).run()
+    assert not at.exception
+    labels = [m.label for m in at.metric]
+    assert labels == ["Ingested", "Converted", "fMRIPrep", "MRIQC"]
+    (said,) = [c.value for c in at.caption if "Not used in this project" in c.value]
+    for title in ("NORDIC", "Gradient correction", "FreeSurfer", "fMRIPrep fit", "QSIPrep"):
+        assert title in said and f"**{title}**" not in _markdowns(at)
+
+    # Launched on purpose while the project has it off: its job has to be seen.
+    job = JobInfo(job_id="9", name="nordic_01", state="RUNNING", partition="c")
+    monkeypatch.setattr(P, "list_jobs", lambda **kw: [job])
+    at = AppTest.from_file(PAGE, default_timeout=60).run()
+    assert not at.exception
+    assert "NORDIC" in [m.label for m in at.metric]
+    assert _cell_key("nordic", "01") in at.session_state

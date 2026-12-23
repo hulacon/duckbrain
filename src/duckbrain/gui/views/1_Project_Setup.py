@@ -552,9 +552,7 @@ for _label, _value in (
             "project usually cannot read. Put it in your PIRG's space if you share the project."
         )
 if issues:
-    st.warning("Attention:")
-    for i in issues:
-        st.markdown(f"- {i}")
+    st.warning("**Attention:**\n" + "\n".join(f"- {i}" for i in issues))
 
 if st.button("Save project settings"):
     _authors = _split_authors(authors_text)
