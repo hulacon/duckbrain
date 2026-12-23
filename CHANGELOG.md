@@ -12,6 +12,19 @@ actual checkout (e.g. `v0.1.0-3-gabc1234`), not the release number below — see
 
 ### Added
 
+- **A converted BOLD is checked, not only counted.** The Converted stage graded a
+  session complete when it held enough files, so a wrong image under a BOLD name went
+  unnoticed. Runs stopped by hand produced exactly that: dcm2niix writes the
+  incomplete last volume as a separate 3D image, and it could take a run's name.
+  Each conversion job now ends by opening its BOLD files. It fails if one is not 4D,
+  has fewer than `[conversion] min_bold_volumes` volumes (default 2), is a fragment
+  of another series, shares its series with another run, or if a series the config
+  names is missing. The session then grades partial and its cell names the files.
+  Sessions converted before this keep their grade and are listed as not checked under
+  Outcome checks on the Project Status page; the button there checks them, as does
+  `python -m duckbrain.core.conversion_check project --project-dir <project>`.
+  A session that fails can become runnable again under Converted, so look before
+  using Run all. `docs/sanity-checks.md` has the rules.
 - **`docs/gradient-correction.md`: what the gradient-correction stage does and why.**
   It covers the inputs and the exact tool calls, the step-by-step map to the HCP pipelines,
   each difference from HCP with its reason (float output; the gradient Jacobian

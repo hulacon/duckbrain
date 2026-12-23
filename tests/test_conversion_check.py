@@ -546,6 +546,8 @@ def test_the_project_verb_exits_on_a_failure(tmp_path, monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "sub-01/ses-01: FAILED" in out and "1 unit(s) with BOLD files: 1 failed" in out
     assert (tmp_path / "out" / "sub-01_ses-01.json").is_file()
+    # Another member's job has to be able to save here too.
+    assert (tmp_path / "out").stat().st_mode & 0o020
     assert not (proj / "code").exists()
 
 
