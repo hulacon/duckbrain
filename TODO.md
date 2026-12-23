@@ -1053,9 +1053,9 @@ the one rejection that will refuse every remaining unit; MRIQC's flat root is
 listed once per survey rather than twice per unit; and the board paginates past
 50 units with an auto-refresh cadence that follows whether anything is queued.
 
-**What that leaves is the three design-level items below, and none is
-scheduled.** All three are real work with a decision in front of them, which is
-why they were never in the tranche. The item stays open to hold them.
+**What that leaves is the design-level items below, and none is
+scheduled.** Each is real work with a decision in front of it, which is
+why it was never in the tranche. The item stays open to hold them.
 
 **Design-level, unscheduled:**
 
