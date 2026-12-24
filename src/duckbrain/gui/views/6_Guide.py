@@ -2,7 +2,7 @@
 
 This is the old app landing page. Top nav made a dedicated welcome screen a
 detour on every launch, so the content moved here and the default landing is
-computed instead (Status with a project open, Setup without — see ``app.py``).
+computed instead (Pipeline with a project open, Setup without — see ``app.py``).
 
 The "New to Talapas?" signpost lives here too, merged in from its own page —
 one orientation page, and the best lever on nav length (its label was the
@@ -25,13 +25,14 @@ st.markdown(
 
     ## Where to work
 
-    - **Status** — the cockpit, and where you land once a project is open.
-      What's done, half-done, or left per subject; launch the next step and
-      inspect the exact SLURM job (id, live state, logs) in place. Start here
-      day to day.
-    - **Setup** — the project directory and its settings, plus the shared
-      machine resources (containers, FreeSurfer license, NORDIC toolbox) that
-      every project on this account reuses.
+    - **Pipeline** — home, once a project is open. A map of what this project
+      runs, in order, with where each step's data comes from and goes. Click a
+      step to see how far along it is, change its settings, see the exact command
+      it runs, or go to the page that runs it. Drag optional steps in or out.
+    - **Status** — the cockpit. What's done, half-done, or left per subject;
+      launch the next step and inspect the exact SLURM job (id, live state,
+      logs) in place.
+    - **Setup** — open a project, or create one.
     - **Preprocessing** — fMRIPrep, NORDIC denoising, MRIQC.
     - **BIDSification** — DICOMs in, a valid managed BIDS tree out:
       - **Ingestion** — import DICOMs from an LCNI export into sourcedata.

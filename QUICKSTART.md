@@ -194,13 +194,13 @@ it via the GUI's Project Setup page, the OnDemand form's "Project directory"
 field, or the `DUCKBRAIN_PROJECT_DIR` environment variable.
 
 > `config/local.toml` is no longer read, and neither are tool versions or paths
-> in a user config. Setup offers to write what they hold into your project.
+> in a user config. The Pipeline page offers to write what they hold into your project.
 
 If your lab or course has a **preset**, Setup asks which one a new project
 starts from and fills these in for you. To write one, see
 [config/presets/README.md](config/presets/README.md).
 
-**You do not have to hand-write these files.** The GUI's **Project Setup** page
+**You do not have to hand-write these files.** The GUI's **Pipeline** page
 writes both the user config and the project config for you, and validates that
 the containers and license it points at actually exist. Editing the TOML by hand
 is the fallback, not the happy path.
@@ -234,7 +234,7 @@ fmriprep_version = "25.2.5"
 account = "<pirg>"
 ```
 
-> `UNVALIDATED` — these hand-written shapes are illustrative. The Setup page is
+> `UNVALIDATED` — these hand-written shapes are illustrative. The Pipeline page is
 > the tested writer of these files; confirm the exact key set it emits before
 > relying on a hand-edited config. See `src/duckbrain/config.py`.
 
@@ -333,9 +333,11 @@ session card, in case a page asks for it.
 
 Once the GUI is open, the intended flow is:
 
-1. **Setup** — choose your project directory; set SLURM account and the
-   shared container/license/NORDIC locations. This writes your user + project
-   config. (A session with no project open lands here.)
+1. **Setup** — choose your project directory. (A session with no project open
+   lands here.) It takes you to the project's **Pipeline**, the home page: a map
+   of the steps this project runs. Click **Shared settings** on it to set the
+   SLURM account, containers folder and FreeSurfer license, and any step to set
+   that step's own version and options. A red **!** marks what still needs you.
 2. **BIDSification → Ingestion** — browse your LCNI DICOM export, let duckbrain
    assign BIDS subject/session labels, and symlink (or copy) sessions into
    `sourcedata/`.
@@ -347,8 +349,7 @@ Once the GUI is open, the intended flow is:
    converted correctly) freeze the study's declared expectations.
 5. **Preprocessing** — run fMRIPrep, NORDIC, and/or MRIQC.
 6. **QC** — review MRIQC metrics and record keep/exclude decisions.
-…but **Status** is where you land once a project is open, and where you will
-spend most of your time. It is the cockpit: a per-`(subject, session) × stage` matrix that grades
+…but **Status** is where you will spend most of your time. It is the cockpit: a per-`(subject, session) × stage` matrix that grades
 completion from real outputs and fuses in live SLURM state. The cells *are* the
 controls — launch the next step, or open a running/failed cell to see the exact
 SLURM job (id, live state, log tail) and cancel or re-run it. Live
@@ -359,8 +360,8 @@ project, mapping DICOMs, and recording QC decisions.
 **Already have BIDS data?** duckbrain does not need to have done the conversion.
 Point **Setup**'s project directory at your existing BIDS root (heudiconv
 output, an OpenNeuro download, a colleague's dataset — compressed or
-uncompressed NIfTI) and turn on **"This project uses an existing BIDS dataset
-(no DICOM conversion)"**. Steps 2–3 disappear from your life: the Status board
+uncompressed NIfTI) and turn on **"These scans were already in BIDS"** under
+**BIDS dataset** on the Pipeline page. Steps 2–3 disappear from your life: the Status board
 marks ingestion *n/a*, `participants.tsv` is rostered from the tree itself, and
 you go straight to preprocessing and QC. Details and caveats:
 `docs/external-bids.md`.

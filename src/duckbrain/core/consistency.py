@@ -1591,7 +1591,7 @@ def check_unstated_versions(config: Config) -> list[ConsistencyIssue]:
         ConsistencyIssue(
             "unstated-versions",
             f"This project does not say which version it runs for {listed}, so those stages "
-            "cannot be launched. The Setup page offers values and writes them into the project.",
+            "cannot be launched. The Pipeline page offers values and writes them into the project.",
         )
     ]
 

@@ -175,13 +175,14 @@ duckbrain/
 
 ## GUI Pages
 
-The top bar is **Status · Setup · Preprocessing · Guide · BIDSification ▾ · QC ▾**.
-A session with a project open lands on Status; a project-less one lands on Setup.
+The top bar is **Pipeline · Status · Setup · Preprocessing · Guide · BIDSification ▾ · QC ▾**.
+A session with a project open lands on Pipeline; a project-less one lands on Setup.
 
 | Page | Purpose |
 |------|---------|
+| **Pipeline** | Home. A map of the steps this project runs, in order, with the folder each one reads and writes and how many subjects are finished. Drag optional steps in or out. Clicking a step shows its settings, container and exact command, and links to the page that runs it; **Shared settings** holds the account, containers folder and license. Saves to `<project>/code/duckbrain.toml`, and your job email to `~/.config/duckbrain/config.toml`. |
 | **Status** | Pipeline cockpit — one actionable board. A per-`(subject, session)` × stage grid (ingested → converted → nordic → fmriprep → mriqc) grading completion by **expected outputs** (a crashed run reads *partial*, not done) fused with **live SLURM state**. Each cell *is* the control: **▶** launches the next step (params inline, dependency-gated, no double-submit); a running/queued/failed cell opens a reference to the **exact SLURM job** — id, live squeue/sacct detail, and log tail — with **cancel** for in-flight jobs and **re-run** for failed ones. Column headers run a whole stage (guarded). Job tracking (the former Job Monitor) is folded in as an **All SLURM jobs** panel — active + recent history + arbitrary-job-id log lookup — the catch-all for jobs not tied to a cell. Plus a durable submission log and provenance/consistency checks. See `docs/pipeline-cockpit.md`. |
-| **Setup** | First-run wizard — pick the project directory, set SLURM settings, tool versions, and container/license locations. Writes them to `<project>/code/duckbrain.toml`, and your own preferences to `~/.config/duckbrain/config.toml`. |
+| **Setup** | Open a project, or create one from duckbrain's defaults or a preset. |
 | **Preprocessing** | Tabbed interface for fMRIPrep, NORDIC, and MRIQC — select subjects/sessions, configure options, submit SLURM jobs or export scripts. |
 | **Guide** | Orientation — what each page is for and where to start — plus the signpost for first-time cluster users, pointing at the newcomer guide ([docs/new-to-talapas.md](docs/new-to-talapas.md)). The guide itself lives in the repo — not in the GUI — so it is readable *before* any setup, by exactly the people who can't launch the GUI yet. |
 | **BIDSification ▸ Ingestion** | Browse LCNI DICOM sessions, auto-assign BIDS subject/session labels by date, symlink or copy into sourcedata. |
@@ -209,7 +210,7 @@ deep-merge over earlier ones:
 
 A project must state its own container versions: a stage without one is refused.
 A user config or a `config/local.toml` from an earlier version may still hold
-tool versions and paths. They no longer apply. Setup names them and offers to
+tool versions and paths. They no longer apply. The Pipeline page names them and offers to
 write them into the project.
 
 A new project starts from duckbrain's defaults, or from a **preset** your lab or
@@ -221,7 +222,7 @@ The **project directory is the anchor** — `bids_dir`, `sourcedata_dir`,
 the GUI's Project Setup page, the OnDemand form's "Project directory" field, or
 the `DUCKBRAIN_PROJECT_DIR` environment variable.
 
-The GUI's **Project Setup** page writes both the user and project config for you
+The GUI's **Pipeline** page writes both the user and project config for you
 (and validates that the containers and license actually exist), so hand-editing
 is the fallback. Example shapes:
 

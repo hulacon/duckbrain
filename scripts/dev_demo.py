@@ -176,14 +176,17 @@ def _ready(root: Path, project: Path) -> None:
         _ingested(project, sub)
         if i <= 4:
             _session(project, sub)
+        out, stem = project / "derivatives", f"sub-{sub}_task-rest"
         if i <= 3:
-            _touch(
-                project / f"derivatives/mriqc/sub-{sub}/func/sub-{sub}_task-rest_bold.json", "{}"
-            )
-        if i <= 2:
-            _touch(
-                project / f"derivatives/fmriprep/sub-{sub}/anat/sub-{sub}_desc-preproc_T1w.nii.gz"
-            )
+            _touch(out / f"mriqc/sub-{sub}/func/{stem}_bold.json", "{}")
+            _touch(out / f"mriqc/sub-{sub}/anat/sub-{sub}_T1w.json", "{}")
+        if i <= 2:  # the second has no report yet: started, not finished
+            fmriprep = out / "fmriprep"
+            _touch(fmriprep / f"sub-{sub}/anat/sub-{sub}_desc-preproc_T1w.nii.gz")
+            _touch(fmriprep / f"sub-{sub}/func/{stem}_desc-preproc_bold.nii.gz")
+            _touch(fmriprep / f"sub-{sub}/func/{stem}_desc-confounds_timeseries.tsv")
+            if i == 1:
+                _touch(fmriprep / f"sub-{sub}.html")
 
 
 def _unstated(root: Path, project: Path) -> None:
@@ -199,7 +202,7 @@ def _unstated(root: Path, project: Path) -> None:
 
 
 def _problems(root: Path, project: Path) -> None:
-    """Every warning Setup can raise about a saved config, at once."""
+    """Every warning the home page can raise about a saved config, at once."""
     scaffold_project(project)
     save_project_config(
         project,
@@ -335,7 +338,7 @@ SCENARIOS = {
         user='[slurm]\nemail = "me@example.edu"\naccount = "oldlab"\n'
         '[containers]\nfmriprep_version = "24.1.1"\n',
     ),
-    "problems": Scenario("every Setup warning at once", _problems),
+    "problems": Scenario("every settings warning at once", _problems),
     "external": Scenario("an existing BIDS dataset, nothing to convert", _external),
     "board": Scenario("110 subjects in every state, two jobs queued", _board),
     "qc": Scenario("MRIQC measures for 12 subjects", _qc),
@@ -389,6 +392,11 @@ def environment(root: Path, name: str) -> dict[str, str]:
         "DUCKBRAIN_NO_UPDATE_CHECK": "1",
         "DUCKBRAIN_DEV_QUEUE": str(root / "queue" / f"{name}.txt"),
     }
+
+
+def has_project(root: Path, name: str) -> bool:
+    """Whether scenario *name* starts with a project already set up."""
+    return (root / "projects" / name / "code/duckbrain.toml").exists()
 
 
 def main() -> None:

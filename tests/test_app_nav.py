@@ -15,7 +15,7 @@ import pytest
 from streamlit.testing.v1 import AppTest
 
 from conftest import REPO_ROOT, page_path
-from duckbrain.config import remember_project, scaffold_project
+from duckbrain.config import remember_project, save_project_config, scaffold_project
 from duckbrain.gui.app import (
     _BIDS_PAGES,
     _ICON,
@@ -89,10 +89,9 @@ def test_the_qc_group_leads_with_the_overview():
     assert _QC_PAGES[0][0] == "5_QC_Overview.py"
 
 
-def test_status_leads_the_bar():
-    # The cockpit is the daily page, so it leads the bar even when a
-    # project-less session lands on Setup instead.
-    assert _PAGES[0][0] == "0_Project_Status.py"
+def test_the_pipeline_leads_the_bar():
+    # The home page, even when a project-less session lands on Setup instead.
+    assert _PAGES[0][0] == "0a_Pipeline.py"
 
 
 def test_a_projectless_session_lands_on_setup(user_cfg):
@@ -103,16 +102,17 @@ def test_a_projectless_session_lands_on_setup(user_cfg):
     assert any("Project Setup" in t.value for t in at.title)
 
 
-def test_a_session_with_a_project_lands_on_status(user_cfg, tmp_path, monkeypatch):
+def test_a_session_with_a_project_lands_on_its_pipeline(user_cfg, tmp_path, monkeypatch):
     """The other half of the computed default: a returning user with an active
-    project wants the cockpit, not a Setup detour."""
+    project wants its pipeline, not a Setup detour."""
     proj = tmp_path / "proj"
     scaffold_project(str(proj))
+    save_project_config(str(proj), {"project": {"name": "Mine"}})
     monkeypatch.setenv("DUCKBRAIN_PROJECT_DIR", str(proj))
 
     at = AppTest.from_file(APP, default_timeout=60).run()
     assert not at.exception
-    assert any("Project Status" in t.value for t in at.title)
+    assert any("Mine" in t.value for t in at.title)
 
 
 def test_app_runs_and_shows_no_project_prompt(user_cfg):

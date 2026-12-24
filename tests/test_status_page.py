@@ -1098,7 +1098,7 @@ def test_a_stage_with_no_version_is_not_offered_and_says_what_to_do(project):
     assert not at.exception
     assert _cell_key("mriqc", "01") not in at.session_state
     (cell,) = [m for m in at.markdown if "no version set" in m.value]
-    assert "Setup page" in cell.help
+    assert "Pipeline page" in cell.help
     # The other stages of the same subject are as launchable as before.
     assert _cell_key("fmriprep", "01") in at.session_state
 

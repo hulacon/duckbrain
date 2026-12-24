@@ -23,7 +23,7 @@ from duckbrain.core.ingestion import (
     normalize_use_sessions,
 )
 
-SETUP_PAGE = page_path("src/duckbrain/gui/views/1_Project_Setup.py")
+PIPELINE_PAGE = page_path("src/duckbrain/gui/views/0a_Pipeline.py")
 
 
 def _sessions():
@@ -108,30 +108,31 @@ def project(tmp_path):
     os.environ.pop("DUCKBRAIN_PROJECT_DIR", None)
 
 
-def _run_setup(proj):
-    """Run the Setup page with *proj* already open.
+def _run_page(proj):
+    """Run the Pipeline page with *proj* open, at its BIDS dataset.
 
     Seeds ``session_state["project_dir"]`` the way clicking "Open / Create
     Project" would, rather than relying on the page opening an env-var project.
     """
-    at = AppTest.from_file(SETUP_PAGE, default_timeout=60)
+    at = AppTest.from_file(PIPELINE_PAGE, default_timeout=60)
+    at.session_state["_map_selected"] = "bids"
     at.session_state["project_dir"] = str(proj)
     return at.run()
 
 
 def _use_sessions_widget(at):
-    return next(s for s in at.selectbox if "session entity" in s.label)
+    return next(s for s in at.selectbox if "ses-" in s.label)
 
 
 @pytest.mark.parametrize("stored,expected", [(True, "true"), (False, "false"), ("auto", "auto")])
-def test_setup_page_loads_toml_boolean(project, stored, expected):
-    at = _run_setup(project(stored))
+def test_the_page_loads_toml_boolean(project, stored, expected):
+    at = _run_page(project(stored))
     assert not at.exception
     assert _use_sessions_widget(at).value == expected
 
 
-def test_setup_page_surfaces_an_unrecognized_value(project):
-    at = _run_setup(project("ture"))  # a plausible typo
+def test_the_page_surfaces_an_unrecognized_value(project):
+    at = _run_page(project("ture"))  # a plausible typo
     assert not at.exception
     assert _use_sessions_widget(at).value == "auto"
     assert any("isn't a value duckbrain recognizes" in w.value for w in at.warning)

@@ -19,6 +19,7 @@ The pages keep their own ``st.set_page_config`` calls. Redundant here, but it is
 what lets each page still be run — and AppTest-driven — standalone.
 """
 
+import os
 from pathlib import Path
 
 import streamlit as st
@@ -28,7 +29,7 @@ from streamlit.navigation.page import StreamlitPage
 # no parent package and ``from ..config`` raises ImportError. The previous version
 # hid exactly that behind a bare ``except Exception``, which is why the sidebar's
 # project indicator always read "Config not found" under `streamlit run`.
-from duckbrain.config import load_config, recent_projects
+from duckbrain.config import load_config, project_config_path, recent_projects
 from duckbrain.core.bids_metadata import duckbrain_version
 from duckbrain.core.updates import update_available
 from duckbrain.gui.components import LAST_ERROR_KEY, PAGE_KEY, enter_project
@@ -41,16 +42,17 @@ _PAGES_DIR = Path(__file__).resolve().parent / "views"
 # <text>, which needs an emoji font, and Talapas compute nodes have none.
 _ICON = Path(__file__).resolve().parent / "icon.svg"
 
-# (filename, nav title). Status leads: it is the cockpit and the page you land
-# on daily. Deliberately no icons — the top bar stays legible, and glyphs in
-# chrome were exactly the thing that read as noise. Guide sits here rather than
-# last because the frontend renders every ungrouped page *before* the
-# collapsible groups regardless of dict order — last-in-the-bar would cost
-# Guide a one-item dropdown, which Ben declined (2026-08-18).
+# (filename, nav title). Pipeline leads: it is the home page, and every other page
+# is linked from the step of it that page works on. Deliberately no icons — the
+# top bar stays legible, and glyphs in chrome were exactly the thing that read as
+# noise. Guide sits here rather than last because the frontend renders every
+# ungrouped page *before* the collapsible groups regardless of dict order —
+# last-in-the-bar would cost Guide a one-item dropdown, which Ben declined
+# (2026-08-18).
 _PAGES = [
+    ("0a_Pipeline.py", "Pipeline"),
     ("0_Project_Status.py", "Status"),
     ("1_Project_Setup.py", "Setup"),
-    ("1a_Pipeline_Sketch.py", "Pipeline (sketch)"),
     ("4_Preprocessing.py", "Preprocessing"),
     ("6_Guide.py", "Guide"),
 ]
@@ -81,7 +83,7 @@ _QC_PAGES = [
 _URL_PATHS = {
     "0_Project_Status.py": "status",
     "1_Project_Setup.py": "setup",
-    "1a_Pipeline_Sketch.py": "pipeline-sketch",
+    "0a_Pipeline.py": "pipeline",
     "4_Preprocessing.py": "preprocessing",
     "6_Guide.py": "guide",
     "2_Data_Ingestion.py": "ingestion",
@@ -230,15 +232,15 @@ def _project_bar(page: str = "") -> None:
 
 
 def _default_page() -> str:
-    """Where a launch lands: Status with a project open, Setup without one.
+    """Where a launch lands: the project's pipeline, or Setup where there is none.
 
-    The "Setup first" request bundled two decisions — bar order and the default
-    page — and only the second is real: a returning user with an active
-    project wants the cockpit, a project-less session wants Setup. Computed at
-    nav time from the same source the pages read, rather than reordering the
-    bar for everyone.
+    A folder named at launch that is not a project yet lands on Setup too, which
+    is where it becomes one. Computed at nav time from the same source the pages
+    read, rather than reordering the bar for everyone.
     """
-    return "0_Project_Status.py" if active_project() else "1_Project_Setup.py"
+    active = active_project()
+    ready = bool(active) and os.path.exists(project_config_path(active))
+    return "0a_Pipeline.py" if ready else "1_Project_Setup.py"
 
 
 # Keyboard focus that Streamlit leaves invisible (WCAG 2.4.7):

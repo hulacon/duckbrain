@@ -37,8 +37,8 @@ provided by the project**. Read the project's own config,
 - If it names `containers_dir`, `fs_license` and `work_dir`, those are the
   ones every job in this project uses, whoever submits it. You do not need your
   own copies.
-- If it does not, ask the owner to open **Setup** and save the project's tools
-  and paths. Until then the stages that need them cannot be launched.
+- If it does not, ask the owner to set them under **Shared settings** on the
+  **Pipeline** page. Until then the stages that need them cannot be launched.
 
 Your user config (`~/.config/duckbrain/config.toml`) holds only your Slurm
 email, if you want one, and the list of recently opened projects. Anything else
@@ -56,8 +56,8 @@ in it is ignored.
 3. Go to **Status**. It grades every subject and session from the files on
    disk, so you will see the project's real state right away.
 
-**Read the project config before you press Save on Setup.** Saving writes
-your form values into `<project_dir>/code/duckbrain.toml`. That file is the
+**Read the project config before you press Save on the Pipeline page.** Saving
+writes what you changed into `<project_dir>/code/duckbrain.toml`. That file is the
 project's, not yours: it changes settings for everyone, starting with their
 next job. If a value looks wrong, ask the owner before you change it. The
 comments in the file often say why a value is what it is. (A save keeps those

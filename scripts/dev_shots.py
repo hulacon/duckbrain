@@ -36,19 +36,15 @@ SCENARIOS = {
         "new-project",
         "broken-preset",
         "ready",
-        "unstated",
-        "problems",
-        "external",
     ],
-    "pipeline-sketch": ["ready", "board", "problems", "external"],
+    "pipeline": ["ready", "board", "unstated", "problems", "external"],
     "status": ["ready", "board", "external", "unstated"],
     "qc-overview": ["qc"],
     "qc-inspect": ["qc"],
 }
 DEFAULT = ["ready"]
 PAGES = (
-    "pipeline-sketch setup status ingestion conversion project preprocessing "
-    "qc-overview qc-inspect guide"
+    "pipeline setup status ingestion conversion project preprocessing qc-overview qc-inspect guide"
 ).split()
 
 STYLE = """
@@ -165,7 +161,8 @@ def main() -> None:
                 tab.goto(f"{base}?token={token}")
                 _settle(tab)
                 # The landing page answers at the bare address and nowhere else.
-                landing = "setup" if scenario == "new-user" else "status"
+                no_project = ("new-user", "new-project", "broken-preset")
+                landing = "setup" if scenario in no_project else "pipeline"
                 for name in pages:
                     tab.set_viewport_size({"width": args.width, "height": 900})
                     tab.goto(base if name == landing else base + name)

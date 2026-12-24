@@ -1,4 +1,4 @@
-"""Every project setting, filed under the step of the pipeline map that uses it. SKETCH.
+"""Every project setting, filed under the step of the pipeline map that uses it.
 
 A setting is one :class:`Field`; the form is drawn from the list. What several
 steps read (the account, the containers folder) is in ``SHARED`` instead, so no
@@ -27,6 +27,8 @@ from duckbrain.core.freesurfer import SEG_PRIORS
 from duckbrain.core.ingestion import USE_SESSIONS_CHOICES, normalize_use_sessions
 from duckbrain.core.pipeline import resolve_container
 from duckbrain.core.qsiprep import parse_output_resolution
+from duckbrain.gui.components import directory_picker, reported_save
+from duckbrain.gui.pipeline_map import dicom_source
 
 if TYPE_CHECKING:
     from duckbrain.config import Config
@@ -44,6 +46,8 @@ class Field:
     choices: tuple[str, ...] = ()
     #: Turns what was typed into what is stored, or raises ``ValueError``.
     parse: Callable[[str], Any] | None = None
+    #: Where a ``folder`` picker opens when nothing is chosen yet.
+    browse_from: str = ""
 
 
 def _resources(stage: str) -> list[Field]:
@@ -65,7 +69,15 @@ def _flags(tool: str, name: str) -> Field:
 
 
 FIELDS: dict[str, list[Field]] = {
-    "ingested": [Field(("dcm_source", "dir"), "DICOM folder")],
+    "ingested": [
+        Field(
+            ("dcm_source", "dir"),
+            "DICOM folder",
+            "folder",
+            "This study's export folder: the one holding the session folders.",
+            browse_from="/projects/lcni/dcm",
+        )
+    ],
     "converted": [
         Field(("containers", "dcm2bids_version"), "Version", "version"),
         Field(
@@ -157,13 +169,28 @@ FIELDS: dict[str, list[Field]] = {
 }
 
 #: Read by several steps, so they belong to none.
-SHARED = [
-    Field(("slurm", "account"), "Account / PIRG"),
-    Field(("paths", "containers_dir"), "Containers folder"),
+FIELDS["shared"] = [
+    Field(
+        ("paths", "containers_dir"),
+        "Containers folder",
+        "folder",
+        "Holds the image (.sif or .simg) of each tool.",
+        browse_from="/projects",
+    ),
+    Field(
+        ("slurm", "account"),
+        "Account / PIRG",
+        help="What jobs are charged to. Empty uses each person's own default account.",
+    ),
     Field(("paths", "fs_license"), "FreeSurfer license file"),
     Field(("slurm", "partition"), "Partition"),
-    Field(("slurm", "partition_long"), "Partition for long jobs"),
-    Field(("paths", "work_dir"), "Scratch folder"),
+    Field(("slurm", "partition_long"), "Partition for long jobs", help="fMRIPrep, for one."),
+    Field(
+        ("paths", "work_dir"),
+        "Scratch folder",
+        help="Where jobs keep intermediate files. /tmp is the compute node's own disk; a shared "
+        "scratch folder lets a rerun on another node pick up where it stopped.",
+    ),
 ]
 
 #: Steps that run a container image, and the image's name.
@@ -189,6 +216,24 @@ def versions_found(config: Config, tool: str) -> list[str]:
     return sorted(found, key=order, reverse=True)
 
 
+def _in_force(config: Config, key: Key) -> Any:
+    node: Any = config
+    for part in key:
+        node = node.get(part, {}) if isinstance(node, dict) else {}
+    return None if node == {} else node
+
+
+def unreadable_sessions(config: Config) -> str:
+    """A ``use_sessions`` nobody can act on, or ``""``.
+
+    It decides whether the dataset gets ``ses-`` folders, so a typo that quietly
+    means ``auto`` has to be said, and a save has to replace it.
+    """
+    raw = _in_force(config, ("project", "use_sessions"))
+    known = raw in (None, "") or str(raw).strip().lower() in USE_SESSIONS_CHOICES
+    return "" if known else str(raw)
+
+
 def current(config: Config, field: Field) -> Any:
     """The value in force, in the form its widget shows."""
     if field.key[:2] == ("slurm", "overrides"):
@@ -196,10 +241,9 @@ def current(config: Config, field: Field) -> Any:
         if field.kind == "cpus":
             return int(value)
         return parse_mem_gb(value) if field.kind == "memory" else str(value)
-    node: Any = config
-    for part in field.key:
-        node = node.get(part, {}) if isinstance(node, dict) else {}
-    value = None if node == {} else node
+    value = _in_force(config, field.key)
+    if field.key == ("dcm_source", "dir"):
+        return dicom_source(config)
     if field.kind == "toggle":
         return bool(value)
     if field.kind == "number":
@@ -250,6 +294,20 @@ def save_changes(project: str, changes: Mapping[Key, Any]) -> None:
 def _widget(config: Config, field: Field, key: str) -> Any:
     now = current(config, field)
     note = field.help or None
+    if field.kind == "folder":
+        return directory_picker(
+            field.label,
+            key=key,
+            default=now,
+            must_exist=True,
+            browse_from=field.browse_from,
+            help=note,
+            reset_on=now,
+        )
+    # The value is part of the key, so a box always starts from what is in force. A
+    # keyed widget otherwise keeps what it held when the setting changes elsewhere
+    # on the page, and the next Save would put the old value back.
+    key = f"{key}={now}"
     if field.kind == "version":
         tool = field.key[-1].removesuffix("_version")
         found = versions_found(config, tool)
@@ -278,35 +336,52 @@ def _widget(config: Config, field: Field, key: str) -> Any:
     return st.text_input(field.label, now, help=note, key=key)
 
 
-def settings_form(config: Config, project: str, name: str, fields: list[Field]) -> bool:
-    """Draw *fields* with one save button. True when something was saved."""
-    with st.form(f"_settings_{name}_{project}", border=False):
-        shown: dict[Key, Any] = {}
-        resources = [f for f in fields if f.key[:2] == ("slurm", "overrides")]
-        own = [f for f in fields if f not in resources]
-        columns = st.columns(2)
-        for i, field in enumerate(own):
-            with columns[i % 2]:
-                shown[field.key] = _widget(config, field, f"_set_{project}_{name}_{field.key}")
-        if resources:
-            for column, field in zip(st.columns(3), resources, strict=True):
-                with column:
-                    shown[field.key] = _widget(config, field, f"_set_{project}_{name}_{field.key}")
-        if not st.form_submit_button("Save", type="primary"):
-            return False
+def settings_form(config: Config, project: str, name: str) -> bool:
+    """Draw step *name*'s settings with one save button. True when something was saved.
+
+    Not an ``st.form``: the folder pickers hold buttons, which a form refuses, and
+    without one the page can say that a change is not saved yet.
+    """
+    fields = FIELDS[name]
+    shown: dict[Key, Any] = {}
+
+    def draw(field: Field) -> None:
+        shown[field.key] = _widget(config, field, f"_set_{name}_{'_'.join(field.key)}")
+
+    resources = [f for f in fields if f.key[:2] == ("slurm", "overrides")]
+    for field in (f for f in fields if f.kind == "folder"):
+        draw(field)
+    columns = st.columns(2)
+    for i, field in enumerate(f for f in fields if f not in resources and f.kind != "folder"):
+        with columns[i % 2]:
+            draw(field)
+    if resources:
+        for column, field in zip(st.columns(3), resources, strict=True):
+            with column:
+                draw(field)
+
+    changed = [f for f in fields if shown[f.key] != current(config, f)]
+    if name == "bids" and unreadable_sessions(config):
+        changed += [f for f in fields if f.kind == "sessions" and f not in changed]
+    button, note = st.columns([1, 7], vertical_alignment="center")
+    if changed:
+        note.caption("Not saved yet: " + ", ".join(f.label for f in changed))
+    # Never disabled: leaving a text box and pressing the button are one action to
+    # the person, and a button that was disabled when they pressed ignores it.
+    if not button.button("Save", type="primary", key=f"_save_{name}", width="stretch"):
+        return False
     changes = {}
-    for field in fields:
-        value = shown[field.key]
-        if value == current(config, field):
-            continue
+    for field in changed:
         try:
-            changes[field.key] = stored(field, value)
+            changes[field.key] = stored(field, shown[field.key])
         except ValueError as exc:
             st.error(f"{field.label}: {exc}")
             return False
-    if changes:
-        save_changes(project, changes)
-    return bool(changes)
+    with reported_save(project_config_path(project)):
+        if changes:
+            save_changes(project, changes)
+        return True
+    return False
 
 
 def image_path(config: Config, stage: str) -> tuple[str, bool] | None:

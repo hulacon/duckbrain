@@ -1,0 +1,420 @@
+"""Home page: the project's pipeline as a map, and below it the step you clicked.
+
+The map says what runs, in what order, where the data goes and how far along it
+is. A step's panel holds everything about that step: what it reads and writes,
+its settings, its container, the command it runs, and a link to the page where
+the work is done. ``gui/pipeline_map.py`` draws, ``gui/step_settings.py`` files
+each setting under its step.
+"""
+
+import time
+from pathlib import Path
+
+import streamlit as st
+
+from duckbrain.config import (
+    _load_toml,
+    flat_settings,
+    load_config,
+    pin_settings,
+    project_config_path,
+    retired_settings,
+    save_project_config,
+    save_user_config,
+    unstated_settings,
+    user_config_path,
+)
+from duckbrain.core.gnc import GncError, coefficient_file, gradunwarp_path
+from duckbrain.core.pipeline import (
+    PipelineError,
+    container_command,
+    preview_script,
+    resolve_container,
+)
+from duckbrain.core.qsiprep import QsiprepConfigError, output_resolution
+from duckbrain.core.surveyor import Status, discover_units, summarize, survey_project
+from duckbrain.gui.components import (
+    SETUP_PAGE,
+    enter_project,
+    flush_toasts,
+    not_ready,
+    queue_toast,
+    reported_save,
+    session_project,
+)
+from duckbrain.gui.pipeline_map import (
+    NOT_STAGES,
+    STEPS,
+    Folder,
+    dicom_source,
+    is_on,
+    locations,
+    pipeline_map,
+)
+from duckbrain.gui.step_settings import image_path, settings_form, unreadable_sessions
+from duckbrain.slurm import monitor
+
+st.set_page_config(page_title="Pipeline — duckbrain", layout="wide")
+
+project = session_project()
+if not project or not project_config_path(project).exists():
+    not_ready(
+        "No project is open yet. Open one or create one in Project Setup.",
+        SETUP_PAGE,
+        "Go to Project Setup",
+    )
+if not st.session_state.get("project_dir"):
+    enter_project(project)  # named at launch: remember it like any other
+config = load_config(project_dir=project)
+
+ABOUT = {
+    "ingested": "The scanner's own export. duckbrain copies it into your project and never "
+    "changes the original.",
+    "bids": "Your scans in the standard BIDS layout, at the top of the project folder. "
+    "Every later step reads from here, and nothing after dcm2bids changes the images.",
+    "converted": "Turns scanner files into BIDS, the folder layout every later step reads.",
+    "mriqc": "Measures image quality on the raw scans, so you can spot bad runs before "
+    "spending hours on fMRIPrep. Nothing waits for it.",
+    "nordic": "Removes thermal noise before fMRIPrep. Add it only if your lab has decided to.",
+    "gnc": "Corrects distortion from the scanner's gradients, for images the scanner "
+    "saved uncorrected. It needs a coefficient file from your MR physicist.",
+    "freesurfer": "Builds each brain's surfaces with FreeSurfer 8. Without it, fMRIPrep "
+    "builds them itself, which suits most projects.",
+    "fmriprep_fit": "Aligns all of a subject's sessions in one job. For studies that scan "
+    "each person several times.",
+    "fmriprep": "Corrects motion and distortion, and puts every brain in a common space.",
+    "qsiprep": "The same job for diffusion scans. It runs only for sessions that have them, "
+    "so leaving it in costs a study without diffusion nothing.",
+    "review": "You look at each run and decide whether to keep it. The measures come from "
+    "MRIQC, and the pictures from fMRIPrep and QSIPrep. No job waits for this, so MRIQC "
+    "results are worth a look before you spend hours on fMRIPrep.",
+    "shared": "What several steps use, for everyone who works on this project.",
+}
+
+#: Where the work of each step is done. The rest are launched from Preprocessing.
+PAGES = {
+    "ingested": ("2_Data_Ingestion.py", "Import scans"),
+    "converted": ("3_BIDS_Conversion.py", "Convert scans"),
+    "bids": ("3a_Project.py", "Manage the dataset"),
+    "gnc": ("0_Project_Status.py", "Run it from Status"),
+    "freesurfer": ("0_Project_Status.py", "Run it from Status"),
+    "fmriprep_fit": ("0_Project_Status.py", "Run it from Status"),
+    "review": ("5_QC_Overview.py", "Review runs"),
+}
+
+
+# ---- What needs attention ------------------------------------------------
+
+
+def _private(path: str) -> bool:
+    """Read by every job of everyone on the project, and a home folder is private."""
+    return bool(path) and Path(path).exists() and Path(path).is_relative_to(Path.home())
+
+
+@st.cache_data(ttl=600, show_spinner=False)
+def _partitions() -> set[str]:
+    """Cached, because every click redraws the page and a busy Slurm answers slowly."""
+    return monitor.known_partitions()
+
+
+def find_issues() -> dict[str, list[str]]:
+    """What would stop each step in use, or ruin its result, in plain words."""
+    out: dict[str, list[str]] = {}
+
+    def add(step: str, message: str) -> None:
+        out.setdefault(step, []).append(message)
+
+    paths, slurm = config.get("paths", {}), config.get("slurm", {})
+    external = config.get("project", {}).get("external_bids")
+    if not external:
+        source = dicom_source(config)
+        if not source:
+            add("ingested", "No DICOM folder chosen yet.")
+        elif not Path(source).is_dir():
+            add("ingested", f"The DICOM folder `{source}` does not exist.")
+    if typed := unreadable_sessions(config):
+        add(
+            "bids",
+            f"`use_sessions = {typed!r}` isn't a value duckbrain recognizes, so **auto** is "
+            "being used. Save below to replace it.",
+        )
+
+    containers = paths.get("containers_dir")
+    if not containers:
+        add("shared", "No containers folder is set, so no step that runs a container can launch.")
+    elif not Path(containers).is_dir():
+        add("shared", f"The containers folder `{containers}` does not exist.")
+    bids = Path(paths["bids_dir"])
+    # Two levels named, not ``**``: this runs on every click, and a study with no
+    # diffusion would have its whole tree walked each time to find none.
+    has_diffusion = any(any(bids.glob(p)) for p in ("sub-*/dwi", "sub-*/ses-*/dwi"))
+    for stage in ("converted", "mriqc", "fmriprep", "qsiprep"):
+        if (external and stage == "converted") or not is_on(config, stage):
+            continue
+        if stage == "qsiprep" and not has_diffusion:
+            continue  # nothing to run on, so it needs nothing
+        section, key = STEPS[stage].version or ("", "")
+        version = config.get(section, {}).get(key)
+        if not version:
+            add(stage, "No version chosen, so it cannot run.")
+        elif containers and Path(containers).is_dir():
+            image = resolve_container(config, stage)
+            if image is None or not image.exists():
+                add(stage, f"Version {version} is not in the containers folder.")
+    if is_on(config, "qsiprep") and has_diffusion:
+        try:
+            if output_resolution(config) is None:
+                add("qsiprep", "Choose an output voxel size. QSIPrep has no default for it.")
+        except QsiprepConfigError as exc:
+            add("qsiprep", str(exc))
+    if is_on(config, "gnc"):
+        try:
+            coefficient_file(config)
+            gradunwarp_path(config)
+        except GncError as exc:
+            add("gnc", str(exc))
+    toolbox = paths.get("nordic_toolbox_dir")
+    if is_on(config, "nordic"):
+        if not toolbox or not Path(toolbox).is_dir():
+            add("nordic", "The NORDIC toolbox folder is not set, or does not exist.")
+        elif _private(toolbox):
+            add("nordic", f"`{toolbox}` is in your home directory, which others cannot read.")
+
+    license_file = paths.get("fs_license")
+    if license_file and not Path(license_file).exists():
+        add("shared", f"The FreeSurfer license `{license_file}` does not exist.")
+    for name, path in (("containers folder", containers), ("FreeSurfer license", license_file)):
+        if _private(path or ""):
+            add(
+                "shared",
+                f"The {name} is in your home directory, which other people on this project "
+                "usually cannot read. Put it in your PIRG's space if you share the project.",
+            )
+    # Empty means sinfo could not be asked, which is no reason to accuse anyone.
+    known = _partitions()
+    for name in dict.fromkeys([slurm.get("partition"), slurm.get("partition_long")]):
+        if name and known and name not in known:
+            add(
+                "shared",
+                f"`{name}` is not a partition on this cluster, so every job sent to it is "
+                f"rejected. Available: {', '.join(f'`{p}`' for p in sorted(known))}.",
+            )
+    return out
+
+
+def save_one(section: str, key: str, value: object, said: str) -> None:
+    with reported_save(project_config_path(project)):
+        save_project_config(project, {section: {key: value}}, owned={section: (key,)})
+        queue_toast(said)
+        st.rerun()
+
+
+# ---- How far along -------------------------------------------------------
+
+#: Seconds a count is shown before it is taken again.
+_FRESH = 300
+
+
+@st.cache_data(ttl=_FRESH, show_spinner=False)
+def _survey(project_dir: str, changed: float) -> tuple[float, dict[str, tuple[int, int, int]]]:
+    """``(when, {stage: (finished, started, applies to)})`` over every subject and session.
+
+    Reads every unit's outputs, seconds on a large project. *changed* is the
+    config's timestamp: a setting can change what counts as finished.
+    """
+    counts = summarize(survey_project(load_config(project_dir=project_dir)))
+    out = {}
+    for stage, by in counts.items():
+        done, partial = by[Status.COMPLETE.value], by[Status.PARTIAL.value]
+        out[stage] = (done, partial, done + partial + by[Status.MISSING.value])
+    return time.time(), out
+
+
+stamp = project_config_path(project).stat().st_mtime
+# The last count stays up while a new one is taken; a different project's does not
+# (switching clears the session state).
+counted = st.session_state.get("_map_counted")
+progress = (
+    {s: (done, total) for s, (done, _, total) in counted["stages"].items()} if counted else None
+)
+stale = not counted or counted["stamp"] != stamp or time.time() - counted["at"] > _FRESH
+
+# ---- The page ------------------------------------------------------------
+
+issues = find_issues()
+st.title(config.get("project", {}).get("name") or Path(project).name)
+line, refresh = st.columns([5, 1], vertical_alignment="center")
+if issues:
+    line.markdown(
+        f"**{len(issues)} {'box needs' if len(issues) == 1 else 'boxes need'} attention.** "
+        "Click the ones marked with a red **!**"
+    )
+else:
+    line.markdown("**Ready to run.** Click a step to see or change it.")
+if refresh.button(
+    "Count again", icon=":material/refresh:", type="tertiary", help="Check what is finished."
+):
+    _survey.clear()
+    stale = True
+
+# Never applied on their own: a version nobody chose for this project, or one from
+# the config of whoever has the page open, is what this offer replaced.
+offered = unstated_settings(project)
+if offered:
+    own = flat_settings(retired_settings())
+    st.warning(
+        "**This project does not state these settings.** A step whose container version is "
+        "missing cannot be launched. Check the values offered here before writing them.\n"
+        + "\n".join(
+            f"- `{k}` = `{v}` ({'from your own config' if k in own else 'duckbrain default'})"
+            for k, v in sorted(flat_settings(offered).items())
+        )
+    )
+    if st.button("Write them into this project", key="write_unstated"):
+        with reported_save(project_config_path(project)):
+            pin_settings(project, offered)
+            queue_toast(f"Wrote {len(flat_settings(offered))} setting(s)")
+            st.rerun()
+
+selected = st.session_state.get("_map_selected") or next(iter(issues), "fmriprep")
+picked, toggled = pipeline_map(
+    config, selected, {k: " ".join(v) for k, v in issues.items()}, progress
+)
+if toggled:
+    switch = STEPS[toggled].switch
+    if switch:
+        turn_on = not is_on(config, toggled)
+        st.session_state["_map_selected"] = toggled if turn_on else "fmriprep"
+        save_one(*switch, turn_on, f"{'Added' if turn_on else 'Removed'} {STEPS[toggled].name}")
+if picked and picked != selected:
+    st.session_state["_map_selected"] = picked
+    st.rerun()
+
+
+def show_folders(title: str, folders: list[Folder]) -> None:
+    st.markdown(f"**{title}**")
+    for folder in folders:
+        st.caption(f"{folder.what} · {folder.summary()}")
+        if folder.path:
+            st.code(folder.path, language=None, wrap_lines=True)
+
+
+def show_progress(stage: str) -> None:
+    if not counted or stage not in counted["stages"]:
+        return
+    done, partial, total = counted["stages"][stage]
+    unit = "session" if any(ses for _, ses in discover_units(config["paths"])) else "subject"
+    if not total:
+        st.caption(f"No {unit} has anything for this step.")
+        return
+    started = f", {partial} started" if partial else ""
+    st.progress(done / total, f"{done} of {total} {unit}s finished{started}")
+
+
+def show_command(stage: str) -> None:
+    """The job as it would be submitted, for a unit the reader picks."""
+    if not st.toggle("Show the full command", key=f"_map_command_{stage}"):
+        return
+    units = discover_units(config["paths"])
+    if not units:
+        st.caption("There is no subject to write it for yet.")
+        return
+    labels = {f"sub-{sub}" + (f" ses-{ses}" if ses else ""): (sub, ses) for sub, ses in units}
+    chosen = st.selectbox("For", list(labels), key=f"_map_unit_{stage}", width=280)
+    try:
+        script = preview_script(config, stage, *labels[chosen])
+    except (PipelineError, OSError) as exc:
+        st.info(f"It would not launch for {chosen}: {exc}")
+        return
+    command = container_command(script)
+    if command:
+        st.code(command, language="bash")
+        with st.expander("The whole job script"):
+            st.code(script, language="bash")
+    else:
+        st.code(script, language="bash", height=420)
+
+
+def show_my_email() -> None:
+    """The one setting that is a person's and not the project's."""
+    st.divider()
+    st.markdown("**Only you**")
+    mine = str(_load_toml(user_config_path()).get("slurm", {}).get("email", ""))
+    email = st.text_input("Email me about my jobs", mine, key="_map_email", width=420).strip()
+    projects = str(config.get("slurm", {}).get("email", ""))
+    if projects != mine:
+        st.caption(f"This project sends its job emails to `{projects}` instead.")
+    if st.button("Save my email", key="_save_email"):
+        with reported_save(user_config_path()):
+            save_user_config({"slurm": {"email": email}} if email else {}, {"slurm": ("email",)})
+            queue_toast("Saved your email")
+            st.rerun()
+    leftover = flat_settings(retired_settings())
+    if leftover:
+        st.caption(
+            "Your own config still holds settings duckbrain no longer reads, because each "
+            "project states its own: "
+            + ", ".join(f"`{k}`" for k in sorted(leftover))
+            + f". You can delete them from `{user_config_path()}`."
+        )
+
+
+step = STEPS[selected]
+with st.container(border=True):
+    head, go = st.columns([3, 1], vertical_alignment="center")
+    head.subheader(step.name)
+    if selected != "shared":
+        page, label = PAGES.get(selected, ("4_Preprocessing.py", f"Run {step.name}"))
+        with go:
+            try:
+                st.page_link(f"views/{page}", label=label, icon=":material/arrow_forward:")
+            except Exception:  # outside st.navigation (page tests); see `not_ready`
+                st.caption(label)
+    st.write(ABOUT[selected])
+    for issue in issues.get(selected, []):
+        st.warning(issue)
+    if selected == "review" and not is_on(config, "mriqc"):
+        st.info("Without MRIQC you review from fMRIPrep's pictures, with fewer measures.")
+    show_progress("converted" if selected == "bids" else selected)
+    reads, writes = locations(config)[selected]
+    if reads:
+        left, right = st.columns(2)
+        with left:
+            show_folders("Reads", reads)
+        with right:
+            show_folders("Writes", writes)
+    elif writes:
+        show_folders("Lives in", writes)
+    if selected != "shared":
+        st.markdown("**Settings**")
+    if selected == "fmriprep_fit":
+        st.caption("It runs fMRIPrep, so its version and arguments are set there.")
+    if settings_form(config, project, selected):
+        queue_toast(f"Saved {step.name}")
+        st.rerun()
+    image = image_path(config, "fmriprep" if selected == "fmriprep_fit" else selected)
+    if image:
+        path, exists = image
+        st.caption("Container" if exists else "Container · not found")
+        st.code(path, language=None, wrap_lines=True)
+    if selected not in NOT_STAGES:
+        show_command(selected)
+    if selected == "shared":
+        show_my_email()
+    if step.switch and st.button(f"Remove {step.name}", icon=":material/close:"):
+        st.session_state["_map_selected"] = "fmriprep"
+        save_one(*step.switch, False, f"Removed {step.name}")
+
+# Last, so the page is up and usable before a count that can take seconds.
+if stale:
+    try:
+        at, stages = _survey(project, stamp)
+    except Exception as exc:  # the map still works; only the counts are missing
+        st.caption(f"Could not count what is finished: {exc}")
+    else:
+        st.session_state["_map_counted"] = {"at": at, "stamp": stamp, "stages": stages}
+        st.rerun()
+
+# Here and not at the top: a save changes the config, which makes the count above
+# stale, and its rerun would discard a message already raised on this run.
+flush_toasts()

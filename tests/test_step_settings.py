@@ -8,7 +8,6 @@ from duckbrain.config import load_config, project_config_path, scaffold_project
 from duckbrain.gui.pipeline_map import STEPS
 from duckbrain.gui.step_settings import (
     FIELDS,
-    SHARED,
     current,
     save_changes,
     stored,
@@ -30,11 +29,11 @@ def _saved(project):
 
 def test_every_step_has_settings_and_no_setting_has_two_homes():
     assert set(FIELDS) == set(STEPS)
-    keys = [f.key for fields in [*FIELDS.values(), SHARED] for f in fields]
+    keys = [f.key for fields in FIELDS.values() for f in fields]
     assert len(keys) == len(set(keys))
 
 
-@pytest.mark.parametrize("field", [f for fs in [*FIELDS.values(), SHARED] for f in fs])
+@pytest.mark.parametrize("field", [f for fs in FIELDS.values() for f in fs])
 def test_a_value_survives_being_shown_and_saved(field, project):
     """Saving what a widget shows must leave what it shows unchanged."""
     shown = current(load_config(project_dir=project), field)

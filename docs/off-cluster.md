@@ -13,7 +13,8 @@ Apptainer containers, and neither exists on a laptop.
 
 | Page | Off the cluster |
 |---|---|
-| **Setup** | Works. It warns that the LCNI DICOM folder and the containers folder don't exist. On a laptop that's expected. |
+| **Setup** | Works. |
+| **Pipeline** | Works. It marks the steps whose DICOM folder or containers folder doesn't exist. On a laptop that's expected. |
 | **Status** | Works. The completion grid reads the demo dataset: *converted* and *MRIQC* complete, *fMRIPrep* partial, because the demo leaves out fMRIPrep's preprocessed images. The SLURM job panel is always empty. |
 | **Preprocessing** | The forms all work. **Export Scripts** writes the SLURM scripts duckbrain would submit, so you can read them. **Submit** fails for each subject with `No such file or directory: 'sbatch'`. That is expected. |
 | **QC Overview**, **QC Inspect** | Work fully. The demo carries MRIQC measures for all 26 subjects, plus MRIQC and fMRIPrep reports and figures for subjects 01–03. Keep/exclude decisions save to `derivatives/duckbrain/` in the demo folder. |

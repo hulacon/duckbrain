@@ -1,4 +1,4 @@
-"""The project's pipeline drawn as a map: SKETCH, not wired into Setup.
+"""The project's pipeline drawn as a map: the home page's picture.
 
 The picture is computed, never stored. Which steps run comes from the project's
 own on/off settings, and the lines come from ``effective_dependencies``, the
@@ -11,6 +11,7 @@ step the one it writes to. ``locations`` says where each really is.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -20,11 +21,14 @@ import streamlit as st
 from duckbrain.config import uses_tool
 from duckbrain.core.freesurfer import import_subjects_dir
 from duckbrain.core.gnc import GncError, gnc_bids_input_dir, gnc_dir
+from duckbrain.core.ingestion import build_dcm_source_path
 from duckbrain.core.nordic import nordic_bids_input_dir
 from duckbrain.core.pipeline import effective_dependencies
 from duckbrain.core.qc import decisions_dir
 
 if TYPE_CHECKING:
+    from streamlit.components.v2.types import ComponentRenderer
+
     from duckbrain.config import Config
 
 
@@ -81,6 +85,8 @@ STEPS: dict[str, Step] = {
         ("qsiprep", "use_qsiprep"),
         ("containers", "qsiprep_version"),
     ),
+    # Read by several steps and joined to none, so it stands apart.
+    "shared": Step("Shared settings", "Account, paths", 0, 3, "shared"),
     # Not a stage: no job runs it and nothing waits for it. It is drawn because
     # the pipeline isn't finished until somebody has looked.
     "review": Step("Your review", "Keep or drop", 7, 1, "human"),
@@ -88,6 +94,18 @@ STEPS: dict[str, Step] = {
 
 #: What a reviewer looks at, so what leads to the last step.
 _REVIEWED = ("mriqc", "fmriprep", "qsiprep")
+
+
+#: Steps no job runs: places on the map, not stages.
+NOT_STAGES = ("ingested", "converted", "bids", "review", "shared")
+
+
+def dicom_source(config: Config) -> str:
+    """The study's DICOM export, older ``group``/``project`` settings included."""
+    try:
+        return str(build_dcm_source_path(config))
+    except ValueError:
+        return ""
 
 
 def is_on(config: Config, stage: str) -> bool:
@@ -129,9 +147,7 @@ def locations(config: Config) -> dict[str, tuple[list[Folder], list[Folder]]]:
     """
     paths = config["paths"]
     out = Path(paths["derivatives_dir"])
-    scans = Folder(
-        "Scanner export", str(config.get("dcm_source", {}).get("dir", "")), "*/", "folder"
-    )
+    scans = Folder("Scanner export", dicom_source(config), "*/", "folder")
     copied = Folder("Your copy of the scans", str(paths["sourcedata_dir"]))
     bids = Folder("BIDS dataset", str(paths["bids_dir"]))
     denoised = Folder("Denoised scans", str(out / "nordic"))
@@ -169,11 +185,22 @@ def locations(config: Config) -> dict[str, tuple[list[Folder], list[Folder]]]:
         "fmriprep": (functional, [fmriprep]),
         "qsiprep": ([bids], [qsiprep]),
         "review": (reviewed, [decisions]),
+        "shared": ([], []),
     }
 
 
-def map_data(config: Config, selected: str, issues: dict[str, str]) -> dict[str, Any]:
-    """What the drawing needs: the steps, and the lines between those in use."""
+#: ``{stage: (units finished, units it applies to)}``.
+Progress = Mapping[str, tuple[int, int]]
+
+
+def map_data(
+    config: Config, selected: str, issues: dict[str, str], progress: Progress | None = None
+) -> dict[str, Any]:
+    """What the drawing needs: the steps, and the lines between those in use.
+
+    *progress* is ``None`` until the project has been surveyed, which takes seconds
+    in a large one; the map is drawn first and says it is still counting.
+    """
     external = bool(config.get("project", {}).get("external_bids"))
     hidden = ("ingested", "converted") if external else ()
     on = [s for s in STEPS if is_on(config, s) and s not in hidden]
@@ -181,7 +208,7 @@ def map_data(config: Config, selected: str, issues: dict[str, str]) -> dict[str,
     if not external:
         edges += [["ingested", "converted"], ["converted", "bids"]]
     for stage in on:
-        if stage in ("ingested", "converted", "bids", "review"):
+        if stage in NOT_STAGES:
             continue
         deps = effective_dependencies(config, stage)
         # The fit takes what fMRIPrep would have, so those lines go to it alone. Only
@@ -199,21 +226,38 @@ def map_data(config: Config, selected: str, issues: dict[str, str]) -> dict[str,
         version = ""
         if step.version:
             version = str(config.get(step.version[0], {}).get(step.version[1], ""))
-        folder = where[key][0 if key == "ingested" else 1][0]
+        places = where[key][0 if key == "ingested" else 1]
+        folder = places[0] if places else Folder("", "")
+        blurb, tally, filled = step.blurb, "", False
+        if step.kind == "folder":
+            blurb = folder.summary()
+            done, total = (progress or {}).get("converted", (0, 0))
+            if key == "bids" and not external and total:
+                blurb = f"{done} of {total} done"
+        elif key == "review":
+            filled = folder.count() > 0
+            tally = str(folder.count() or "")
+        elif progress is None:
+            tally = "…"
+        elif key in progress:
+            done, total = progress[key]
+            filled = done > 0
+            tally = f"{done}/{total}" if total else "n/a"
         steps.append(
             {
                 "key": key,
                 "name": step.name,
-                "blurb": folder.summary() if step.kind == "folder" else step.blurb,
+                "blurb": blurb,
                 "col": step.col,
                 "row": step.row,
                 "kind": step.kind,
                 "version": version,
                 # dcm2bids writes the BIDS dataset, which has its own place on the map.
                 "folder": ""
-                if step.kind == "folder" or key == "converted"
+                if not folder.path or step.kind == "folder" or key == "converted"
                 else Path(folder.path).name,
-                "count": folder.count(),
+                "tally": tally,
+                "filled": filled,
                 "path": folder.path,
                 "optional": step.switch is not None,
                 "on": key in on,
@@ -243,7 +287,7 @@ border-radius:0 0 10px 10px;display:flex;align-items:center;gap:5px;font-size:13
 .out svg{position:static;width:15px;height:15px;flex:none}.out i{margin-left:auto;font-style:normal;
 font-weight:700}.out.none{background:#f0f2f6;color:#5a5c63}
 .has{border-radius:14px 14px 0 0}
-.prep{background:#fff0b8}.func{background:#ffd9cc}.check{background:#cfeee3}.dwi{background:#dcd9f7}
+.prep{background:#fff0b8}.func{background:#ffd9cc}.check{background:#cfeee3}.dwi{background:#dcd9f7}.shared{background:#f8d7e8}
 .human{background:#16171d;color:#fff}
 .issue::after{content:"!";position:absolute;top:-10px;right:-8px;width:24px;height:24px;
 border-radius:50%;background:#c62828;color:#fff;font-weight:700;display:grid;place-items:center}
@@ -315,11 +359,11 @@ export default function ({ data, parentElement, setTriggerValue }) {
       }
       place(b); map.append(b);
       if (s.folder) {
-        const f = el('button', 'out' + (s.count ? '' : ' none'));
-        f.append(folderIcon(s.count), el('span', '', s.folder + '/'), el('i', '', s.count || ''));
+        const f = el('button', 'out' + (s.filled ? '' : ' none'));
+        f.append(folderIcon(s.filled), el('span', '', s.folder + '/'), el('i', '', s.tally));
         f.title = s.path;
-        f.setAttribute('aria-label', `${s.name} writes to ${s.path}, `
-          + (s.count ? `holding ${s.count}` : 'empty so far'));
+        f.setAttribute('aria-label', `${s.name} writes to ${s.path}`
+          + (s.tally ? `, ${s.tally.replace('/', ' of ')} finished` : ''));
         f.onclick = b.onclick;
         f.style.left = x + 'px'; f.style.top = y + H + 'px';
         map.append(f);
@@ -355,17 +399,32 @@ export default function ({ data, parentElement, setTriggerValue }) {
 }
 """
 
-_component = st.components.v2.component(
-    "duckbrain_pipeline_map", html='<div class="wrap"></div>', css=_CSS, js=_JS
-)
 
-
-def pipeline_map(config: Config, selected: str, issues: dict[str, str]) -> tuple[str, str]:
-    """Draw the map. Returns ``(step clicked, step added or removed)``, each maybe empty."""
-    result = _component(
-        key="pipeline_map",
-        data=map_data(config, selected, issues),
-        on_picked_change=lambda: None,
-        on_toggled_change=lambda: None,
+def _register() -> ComponentRenderer:
+    return st.components.v2.component(
+        "duckbrain_pipeline_map", html='<div class="wrap"></div>', css=_CSS, js=_JS
     )
+
+
+_component = _register()
+
+
+def pipeline_map(
+    config: Config, selected: str, issues: dict[str, str], progress: Progress | None = None
+) -> tuple[str, str]:
+    """Draw the map. Returns ``(step clicked, step added or removed)``, each maybe empty."""
+    global _component
+    drawing: dict[str, Any] = {
+        "key": "pipeline_map",
+        "data": map_data(config, selected, issues, progress),
+        "on_picked_change": lambda: None,
+        "on_toggled_change": lambda: None,
+    }
+    try:
+        result = _component(**drawing)
+    except ValueError:
+        # Registered with a Streamlit runtime that has since been replaced, which
+        # happens in page tests: each starts its own, and this module is imported once.
+        _component = _register()
+        result = _component(**drawing)
     return result.picked or "", result.toggled or ""

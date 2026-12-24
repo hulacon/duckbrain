@@ -87,7 +87,9 @@ def _refuse_unusable(settings: dict[str, Any], sections: set[str]) -> None:
             + ", ".join(TOOL_PATH_KEYS)
         )
     if "email" in settings.get("slurm", {}):
-        raise PresetError("[slurm] email is one person's; each user sets their own on Setup")
+        raise PresetError(
+            "[slurm] email is one person's; each user sets their own on the Pipeline page"
+        )
 
 
 def read_preset(path: Path) -> Preset:

@@ -268,7 +268,9 @@ def _fmriprep_setup(config: Config, params: JobParams) -> tuple[str, Path, Path,
     container = get_container_path(config)
     fs_license = find_fs_license(config)
     if not fs_license:
-        raise PipelineError("FreeSurfer license not found. Set it in Project Setup.")
+        raise PipelineError(
+            "FreeSurfer license not found. Set it under Shared settings on the Pipeline page."
+        )
 
     # One output directory serves both input variants, so a launch whose input
     # disagrees with what the tree already holds is a clobber, not a second arm
@@ -281,17 +283,29 @@ def _fmriprep_setup(config: Config, params: JobParams) -> tuple[str, Path, Path,
     return extra_flags, container, fs_license, f"{config['paths']['derivatives_dir']}/fmriprep"
 
 
-def _fmriprep_input(config: Config, subject: str, session: str) -> tuple[str, dict[str, Any]]:
+def _fmriprep_input(
+    config: Config, subject: str, session: str, *, stage_tree: bool = True
+) -> tuple[str, dict[str, Any]]:
     """``(bids_dir, gnc_args)``: the tree fMRIPrep reads for one unit, staged.
 
     Input source is the only variable between with- and without-NORDIC runs
     (TODO #5b Case 1). Default: raw BIDS. With ``use_nordic``, the unit's
     self-contained bids_format tree (denoised BOLDs + anat/fmap/sidecars + root
     files) is assembled and read instead.
+
+    ``stage_tree=False`` names the tree without assembling it, for
+    :func:`preview_script`. The gradient-corrected one cannot be named without
+    being assembled, so it refuses.
     """
     paths = config["paths"]
     derivatives_dir = paths["derivatives_dir"]
     if _use_gnc(config):
+        if not stage_tree:
+            raise PipelineError(
+                "With gradient correction on, fMRIPrep's command is put together from the "
+                "corrected images when the job is launched. Export Scripts on the "
+                "Preprocessing page writes it out."
+            )
         # The gradient-corrected tree replaces NORDIC's: it is made from the
         # denoised runs when use_nordic is on, and refuses unless every raw run
         # has been through both.
@@ -326,12 +340,13 @@ def _fmriprep_input(config: Config, subject: str, session: str) -> tuple[str, di
                 f"NORDIC output yet: {', '.join(missing)}. Wait for the NORDIC job "
                 "to finish (or re-run it for the failed runs) before fMRIPrep."
             )
-        build_nordic_bids_input(
-            bids_dir=paths["bids_dir"],
-            subject=subject,
-            session=session,
-            nordic_derivatives_dir=nordic_root,
-        )
+        if stage_tree:
+            build_nordic_bids_input(
+                bids_dir=paths["bids_dir"],
+                subject=subject,
+                session=session,
+                nordic_derivatives_dir=nordic_root,
+            )
         return str(nordic_bids_input_dir(derivatives_dir)), {}
     return str(paths["bids_dir"]), {}
 
@@ -509,7 +524,9 @@ def _build_fmriprep(
         fit_args = _subject_fit_write_args(config, subject, session)
         use_derivatives = True
 
-    fmriprep_input, gnc_args = _fmriprep_input(config, subject, session)
+    fmriprep_input, gnc_args = _fmriprep_input(
+        config, subject, session, stage_tree=not params.get("preview")
+    )
 
     # A session filter restricts fMRIPrep to one session (multi-session only);
     # a declared T1w rec- label restricts the anatomical to the image the
@@ -606,7 +623,9 @@ def _build_fmriprep_fit(
             raise PipelineError(str(exc)) from exc
     fmriprep_input = ""
     for ses in sessions:
-        fmriprep_input, _ = _fmriprep_input(config, subject, ses)
+        fmriprep_input, _ = _fmriprep_input(
+            config, subject, ses, stage_tree=not params.get("preview")
+        )
     filter_file = write_bids_filter(
         Path(log_dir) / f"bids_filter_{subject}_fit.json", fit_sessions=sessions, t1w_rec=rec
     )
@@ -768,7 +787,7 @@ def _build_nordic(
     if not toolbox:
         raise PipelineError(
             "paths.nordic_toolbox_dir is not set. Point it at a NORDIC_Raw checkout "
-            "(Setup page, or [paths] in the project config)."
+            "(the NORDIC step on the Pipeline page, or [paths] in the project config)."
         )
     if not (Path(toolbox) / "NIFTI_NORDIC.m").is_file():
         raise PipelineError(
@@ -897,7 +916,9 @@ def _build_freesurfer(
         )
     fs_license = find_fs_license(config)
     if not fs_license:
-        raise PipelineError("FreeSurfer license not found. Set it in Project Setup.")
+        raise PipelineError(
+            "FreeSurfer license not found. Set it under Shared settings on the Pipeline page."
+        )
 
     # How the recon is built (core/freesurfer.py, "How the recon was built").
     # Checked before the existing-recon test so a typo is named as one, not
@@ -1123,7 +1144,9 @@ def _build_qsiprep(
 
     fs_license = find_fs_license(config)
     if not fs_license:
-        raise PipelineError("FreeSurfer license not found. Set it in Project Setup.")
+        raise PipelineError(
+            "FreeSurfer license not found. Set it under Shared settings on the Pipeline page."
+        )
 
     qp_slurm = get_slurm_resources(config, "qsiprep")
     cpus = int(params.get("nprocs", qp_slurm["cpus"]))
@@ -1426,7 +1449,7 @@ def launch_block(config: Config, stage: str, subject: str, session: str) -> Laun
         return LaunchBlock(
             "unset",
             f"This project does not say which {tool} version it runs ([containers] {key}). "
-            "Set it on the Setup page.",
+            "Set it on the Pipeline page.",
         )
     if stage == "converted":
         return _unreviewed_block(config, subject, session)
@@ -1567,6 +1590,43 @@ def advance_one(
     except Exception:
         pass
     return job_id
+
+
+def preview_script(config: Config, stage: str, subject: str, session: str = "") -> str:
+    """The job script :func:`advance_one` would submit, without writing anything.
+
+    The same builder and template, so what is shown is what runs. The small files
+    a builder leaves beside the logs (a BIDS filter, a plan) go to a temporary
+    folder, and the script names where a launch would put them. Raises
+    :class:`PipelineError` with the reason a launch would be refused.
+
+    dcm2bids is not offered: its builder writes the dataset's own metadata files.
+    """
+    import tempfile
+
+    spec = STAGE_SPECS.get(stage)
+    if spec is None or spec.build is None or stage == "converted":
+        raise PipelineError(f"Stage {stage!r} has no command to preview.")
+    if spec.unit == "subject":
+        session = ""
+    blocked = launch_block(config, stage, subject, session)
+    if blocked is not None:
+        raise PipelineError(blocked.reason)
+    with tempfile.TemporaryDirectory(prefix="duckbrain-preview-") as scratch:
+        template, ctx = spec.build(config, subject, session, scratch, {"preview": True})
+        return render_sbatch(template, ctx).replace(scratch, str(_resolve_log_dir(config)))
+
+
+def container_command(script: str) -> str:
+    """The ``singularity run`` command in *script*, continuation lines and all."""
+    lines = script.splitlines()
+    for start, line in enumerate(lines):
+        if line.startswith("singularity run"):
+            end = start
+            while end < len(lines) - 1 and lines[end].endswith("\\"):
+                end += 1
+            return "\n".join(lines[start : end + 1])
+    return ""
 
 
 # ---- durable submission log (cockpit phase 4) -------------------------------

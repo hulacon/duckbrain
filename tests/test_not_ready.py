@@ -65,7 +65,7 @@ def test_ingestion_without_a_dicom_source_asks_in_plain_words(project):
     at = _run(INGESTION)
     assert not at.exception
     assert any("doesn't say where its DICOMs are" in i for i in _infos(at))
-    assert "Go to Project Setup" in _captions(at)
+    assert "Go to Pipeline" in _captions(at)
     # The old message named config keys a student has never seen.
     assert not any("dcm_source" in m for m in _infos(at) + [e.value for e in at.error])
 

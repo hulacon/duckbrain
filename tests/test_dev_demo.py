@@ -28,24 +28,28 @@ def _enter(monkeypatch, root, name):
 
 
 @pytest.mark.parametrize("name", list(dev_demo.SCENARIOS))
-def test_setup_opens_on_every_scenario(name, tmp_path, monkeypatch):
+def test_every_scenario_opens(name, tmp_path, monkeypatch):
     root = tmp_path / "dev"
     dev_demo.build(root, name)
     _enter(monkeypatch, root, name)
-    at = AppTest.from_file(page_path("src/duckbrain/gui/views/1_Project_Setup.py"))
+    page = "0a_Pipeline" if dev_demo.has_project(root, name) else "1_Project_Setup"
+    at = AppTest.from_file(page_path(f"src/duckbrain/gui/views/{page}.py"))
     at.run(timeout=60)
     assert not at.exception
 
 
-def test_problems_shows_each_kind_of_warning(tmp_path, monkeypatch):
+def test_problems_marks_a_box_for_each_kind_of_warning(tmp_path, monkeypatch):
     root = tmp_path / "dev"
     dev_demo.build(root, "problems")
     _enter(monkeypatch, root, "problems")
-    at = AppTest.from_file(page_path("src/duckbrain/gui/views/1_Project_Setup.py"))
-    at.run(timeout=60)
-    shown = " ".join(e.value for e in [*at.warning, *at.error])
-    for part in ("use_sessions", "Not a partition", "Container not found", "license"):
-        assert part in shown
+    shown = {}
+    for step in ("bids", "fmriprep", "shared"):
+        at = AppTest.from_file(page_path("src/duckbrain/gui/views/0a_Pipeline.py"))
+        at.session_state["_map_selected"] = step
+        shown[step] = " ".join(w.value for w in at.run(timeout=60).warning)
+    assert "use_sessions" in shown["bids"]
+    assert "not in the containers folder" in shown["fmriprep"]
+    assert "not a partition" in shown["shared"] and "license" in shown["shared"]
 
 
 @pytest.mark.parametrize("command", ["sbatch", "scancel", "singularity", "apptainer"])

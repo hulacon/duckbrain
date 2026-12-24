@@ -134,6 +134,7 @@ def enter_project(project_dir: str) -> None:
 # data first" with no project open (usability F15).
 
 SETUP_PAGE = "views/1_Project_Setup.py"
+PIPELINE_PAGE = "views/0a_Pipeline.py"
 
 
 def not_ready(message: str, page: str, link_label: str) -> NoReturn:

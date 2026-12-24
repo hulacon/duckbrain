@@ -12,6 +12,24 @@ actual checkout (e.g. `v0.1.0-3-gabc1234`), not the release number below — see
 
 ### Changed
 
+- **The home page is a map of your pipeline.** A project now opens on **Pipeline**:
+  the steps it runs, in order, with the folder each one reads and writes and how
+  many subjects are finished. Click a step for its settings, its container, the
+  exact command it runs, and a link to the page that runs it. Optional steps
+  (NORDIC, gradient correction, FreeSurfer 8, the whole-subject fit, MRIQC,
+  QSIPrep) can be dragged in or out, or clicked. A red **!** marks a step that
+  cannot run yet.
+  - The settings that were on **Setup** are each under the step that uses them.
+    What several steps use (account, partitions, containers folder, FreeSurfer
+    license, scratch folder) is under **Shared settings**. Setup now only opens
+    and creates projects. Nothing in a project's config file changes.
+  - Tool versions are picked from the images in the containers folder.
+  - Some settings that needed a text editor are on the page now: each step's CPUs,
+    memory and time limit, fMRIPrep's output spaces, extra arguments, and the
+    QC flagging thresholds.
+- **A project can say it does not use MRIQC or QSIPrep** (`[mriqc] use_mriqc`,
+  `[qsiprep] use_qsiprep`). The stage reads n/a and nothing asks for its
+  container. Both are on unless you turn them off.
 - **Tool versions and paths belong to the project, not to whoever launches.**
   Container versions, the containers directory, the FreeSurfer license, the
   NORDIC toolbox and the scratch directory are now project settings on the Setup

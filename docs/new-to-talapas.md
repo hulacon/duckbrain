@@ -77,8 +77,8 @@ and the right answer is whatever your lab has standardized on, not
 whatever a tutorial (or the GUI) defaults to. Before setting these,
 ask your PI or lab manager:
 
-- **Your PIRG and SLURM account.** Every job charges to it, and the Setup
-  page and OnDemand launch form both ask for it. If you don't know yours,
+- **Your PIRG and SLURM account.** Every job charges to it, and
+  duckbrain and the OnDemand launch form both ask for it. If you don't know yours,
   that's the first question.
 - **The shared conda environment.** `scripts/setup_env.sh` builds one
   environment per lab at a shared prefix

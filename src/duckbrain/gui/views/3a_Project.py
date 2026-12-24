@@ -94,7 +94,7 @@ with col1:
                     "No ingested subjects in sourcedata — ingest sessions on "
                     "**Ingestion** first (or, if this dataset was converted "
                     "outside duckbrain, declare it an existing BIDS dataset on "
-                    "**Project Setup**)."
+                    "the **Pipeline** page, under BIDS dataset)."
                 )
             else:
                 from duckbrain.core.bids_metadata import generate_participants_from_sourcedata

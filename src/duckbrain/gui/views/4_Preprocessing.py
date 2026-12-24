@@ -219,7 +219,7 @@ with tab_nordic:
     if not uses_nordic:
         st.info(
             "Not used by this project: fMRIPrep reads the raw data, so Status marks "
-            "NORDIC n/a. You can still run it here, or turn it on in Project Setup."
+            "NORDIC n/a. You can still run it here, or add it on the Pipeline page."
         )
 
     col1, col2 = st.columns(2)

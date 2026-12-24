@@ -20,7 +20,7 @@ except FileNotFoundError:
     st.stop()
 
 from duckbrain.config import external_bids
-from duckbrain.gui.components import SETUP_PAGE, not_ready, require_project
+from duckbrain.gui.components import PIPELINE_PAGE, SETUP_PAGE, not_ready, require_project
 
 require_project(config)
 if external_bids(config):
@@ -47,23 +47,23 @@ try:
 except ValueError:
     not_ready(
         "This project doesn't say where its DICOMs are yet. Set the DICOM source "
-        "directory (the scanner's export folder for your study) in Project Setup.",
-        SETUP_PAGE,
-        "Go to Project Setup",
+        "directory (the scanner's export folder for your study) under Scanner files on the "
+        "Pipeline page.",
+        PIPELINE_PAGE,
+        "Go to Pipeline",
     )
 
 if not dcm_source_dir.is_dir():
     not_ready(
         f"The DICOM source directory, `{dcm_source_dir}`, can't be found. Check the "
-        "path in Project Setup.",
-        SETUP_PAGE,
-        "Go to Project Setup",
+        "path under Scanner files on the Pipeline page.",
+        PIPELINE_PAGE,
+        "Go to Pipeline",
     )
 
 if not sourcedata_dir:
     not_ready(
-        "This project has no sourcedata folder set. Save the project once in "
-        "Project Setup to create it.",
+        "This project has no sourcedata folder set. Open it once in Project Setup to create it.",
         SETUP_PAGE,
         "Go to Project Setup",
     )

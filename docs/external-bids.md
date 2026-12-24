@@ -18,8 +18,8 @@ duckbrain provenance as a first-class citizen rather than a foreigner
    (or a fresh directory you then fill — the project directory *is* the BIDS
    root; `sourcedata/`, `derivatives/`, `code/` are created beneath it and an
    existing tree is never touched by scaffolding).
-2. Turn on **"This project uses an existing BIDS dataset (no DICOM
-   conversion)"** and save. This writes `[project] external_bids = true` to
+2. On the **Pipeline** page, click **BIDS dataset**, turn on **"These scans
+   were already in BIDS (nothing to convert)"** and save. This writes `[project] external_bids = true` to
    `<project>/code/duckbrain.toml`.
 3. Work from **Status** as usual: conversion reads COMPLETE wherever the tree
    holds data, and fMRIPrep / MRIQC / NORDIC are launchable per unit.
@@ -37,7 +37,8 @@ duckbrain provenance as a first-class citizen rather than a foreigner
   `sub-*` directory, other columns left at `n/a` rather than invented. Rows are
   appended in the existing file's own column order; a curated file gains its
   missing subjects and loses nothing.
-- **Setup stops asking for a DICOM source or a dcm2bids container.**
+- **The Pipeline page drops the scanner files and dcm2bids**, and stops asking
+  for either.
 
 ## What holds with or without the declaration (fixed 2026-08-18)
 

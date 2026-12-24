@@ -271,7 +271,7 @@ def output_arm_conflict(config: Config) -> str:
         f"it {described[wanted]}. fMRIPrep writes to that one directory whichever "
         "input it reads, overwriting the subject's outputs and the tree's own "
         f"provenance record — the two arms cannot share it. Either set {names} "
-        "to match the tree in Project Setup, or move the existing tree aside first "
+        "to match the tree on the Pipeline page, or move the existing tree aside first "
         f"(e.g. rename it to {tree.name}_{on_disk.replace('+', '_')}; the Status board "
         "reports every fmriprep_* tree beside the canonical one) and launch into an empty "
         f"{tree.name}."

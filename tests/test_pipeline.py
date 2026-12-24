@@ -2069,7 +2069,7 @@ def test_fmriprep_refusal_names_the_tree_and_both_remedies(monkeypatch, tmp_path
         advance_one(_nordic_config(tmp_path, True), "fmriprep", "008", "")
     msg = str(excinfo.value)
     assert str(tmp_path / "derivatives" / "fmriprep") in msg
-    assert "Project Setup" in msg  # remedy 1: make the toggle match the tree
+    assert "Pipeline page" in msg  # remedy 1: make the toggle match the tree
     assert "fmriprep_raw" in msg  # remedy 2: move the tree aside, named for what it holds
 
 

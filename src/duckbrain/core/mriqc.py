@@ -156,7 +156,7 @@ def output_format_conflict(config: Config) -> str:
         f"MRIQC {had[other]} (e.g. {found.name}), and mriqc_version is {version}, "
         f"which writes *{IQM_EXTENSIONS[wanted]} beside them. The two versions' "
         "values are not comparable, so one tree cannot hold both. Either set "
-        "mriqc_version to match the tree in Project Setup, or move the existing "
+        "mriqc_version to match the tree on the Pipeline page, or move the existing "
         f"tree aside first (e.g. rename it to {tree.name}_v1) and launch into an "
         f"empty {tree.name}."
     )
