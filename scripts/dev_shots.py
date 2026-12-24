@@ -40,14 +40,16 @@ SCENARIOS = {
         "problems",
         "external",
     ],
+    "pipeline-sketch": ["ready", "board", "problems", "external"],
     "status": ["ready", "board", "external", "unstated"],
     "qc-overview": ["qc"],
     "qc-inspect": ["qc"],
 }
 DEFAULT = ["ready"]
 PAGES = (
-    "setup status ingestion conversion project preprocessing qc-overview qc-inspect guide".split()
-)
+    "pipeline-sketch setup status ingestion conversion project preprocessing "
+    "qc-overview qc-inspect guide"
+).split()
 
 STYLE = """
 :root{color-scheme:light dark;--bg:light-dark(#fff,#1a1a19);--ink:light-dark(#16171d,#ededea);

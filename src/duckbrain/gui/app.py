@@ -50,6 +50,7 @@ _ICON = Path(__file__).resolve().parent / "icon.svg"
 _PAGES = [
     ("0_Project_Status.py", "Status"),
     ("1_Project_Setup.py", "Setup"),
+    ("1a_Pipeline_Sketch.py", "Pipeline (sketch)"),
     ("4_Preprocessing.py", "Preprocessing"),
     ("6_Guide.py", "Guide"),
 ]
@@ -80,6 +81,7 @@ _QC_PAGES = [
 _URL_PATHS = {
     "0_Project_Status.py": "status",
     "1_Project_Setup.py": "setup",
+    "1a_Pipeline_Sketch.py": "pipeline-sketch",
     "4_Preprocessing.py": "preprocessing",
     "6_Guide.py": "guide",
     "2_Data_Ingestion.py": "ingestion",

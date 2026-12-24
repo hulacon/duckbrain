@@ -1,0 +1,110 @@
+"""SKETCH: the project's pipeline as a map you edit, with one step's settings below."""
+
+from pathlib import Path
+
+import streamlit as st
+
+from duckbrain.config import load_config, save_project_config
+from duckbrain.core.gnc import GncError, coefficient_file, gradunwarp_path
+from duckbrain.core.pipeline import resolve_container
+from duckbrain.gui.components import flush_toasts, queue_toast, session_project
+from duckbrain.gui.pipeline_map import STEPS, is_on, pipeline_map
+
+st.set_page_config(page_title="Pipeline — duckbrain", layout="wide")
+flush_toasts()
+project = session_project()
+if not project:
+    st.info("Open a project in Setup first.")
+    st.stop()
+config = load_config(project_dir=project)
+
+ABOUT = {
+    "ingested": "Where this study's scans come from.",
+    "converted": "Turns scanner files into BIDS, the folder layout every later step reads.",
+    "mriqc": "Measures image quality on the raw scans, so you can spot bad runs before "
+    "spending hours on fMRIPrep. Nothing waits for it.",
+    "nordic": "Removes thermal noise before fMRIPrep. Add it only if your lab has decided to.",
+    "gnc": "Corrects distortion from the scanner's gradients, for images the scanner "
+    "saved uncorrected. It needs a coefficient file from your MR physicist.",
+    "freesurfer": "Builds each brain's surfaces with FreeSurfer 8. Without it, fMRIPrep "
+    "builds them itself, which suits most projects.",
+    "fmriprep_fit": "Aligns all of a subject's sessions in one job. For studies that scan "
+    "each person several times.",
+    "fmriprep": "Corrects motion and distortion, and puts every brain in a common space.",
+    "qsiprep": "The same job for diffusion scans. It runs only for sessions that have them.",
+}
+
+
+def find_issues() -> dict[str, str]:
+    out = {}
+    external = config.get("project", {}).get("external_bids")
+    if not external and not config.get("dcm_source", {}).get("dir"):
+        out["ingested"] = "No DICOM folder chosen yet."
+    for stage in ("converted", "mriqc", "fmriprep"):
+        if external and stage == "converted":
+            continue
+        section, key = STEPS[stage].version or ("", "")
+        version = config.get(section, {}).get(key)
+        if not version:
+            out[stage] = "No version chosen, so it cannot run."
+            continue
+        image = resolve_container(config, stage)
+        if image is None or not image.exists():
+            out[stage] = f"Version {version} is not in the containers folder."
+    if is_on(config, "gnc"):
+        try:
+            coefficient_file(config)
+            gradunwarp_path(config)
+        except GncError as exc:
+            out["gnc"] = str(exc)
+    if is_on(config, "nordic"):
+        toolbox = config.get("paths", {}).get("nordic_toolbox_dir")
+        if not toolbox or not Path(toolbox).is_dir():
+            out["nordic"] = "The NORDIC toolbox folder is not set."
+    return out
+
+
+def save(section: str, key: str, value: object, said: str) -> None:
+    save_project_config(project, {section: {key: value}}, owned={section: (key,)})
+    queue_toast(said)
+    st.rerun()
+
+
+issues = find_issues()
+st.title(config.get("project", {}).get("name") or "Pipeline")
+if issues:
+    count = len(issues)
+    st.markdown(f"**{count} step{'s need' if count > 1 else ' needs'} attention.** Click the red !")
+else:
+    st.markdown("**Ready to run.** Click a step to see or change it.")
+
+selected = st.session_state.get("_map_selected", "fmriprep")
+picked, toggled = pipeline_map(config, selected, issues)
+if toggled:
+    switch = STEPS[toggled].switch
+    if switch:
+        turn_on = not is_on(config, toggled)
+        st.session_state["_map_selected"] = toggled if turn_on else "fmriprep"
+        verb = "Added" if turn_on else "Removed"
+        save(*switch, turn_on, f"{verb} {STEPS[toggled].name}")
+if picked and picked != selected:
+    st.session_state["_map_selected"] = picked
+    st.rerun()
+
+step = STEPS[selected]
+with st.container(border=True):
+    st.subheader(step.name)
+    st.write(ABOUT[selected])
+    if selected in issues:
+        st.warning(issues[selected])
+    if step.version:
+        section, key = step.version
+        current = str(config.get(section, {}).get(key, ""))
+        value = st.text_input("Version", current, key=f"_map_version_{selected}", width=240)
+        if value != current:
+            save(section, key, value, f"{step.name} set to {value}")
+    if selected == "ingested":
+        st.text_input("DICOM folder", config.get("dcm_source", {}).get("dir", ""), disabled=True)
+    if step.switch and st.button(f"Remove {step.name}", icon=":material/close:"):
+        st.session_state["_map_selected"] = "fmriprep"
+        save(*step.switch, False, f"Removed {step.name}")
