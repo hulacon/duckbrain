@@ -28,6 +28,7 @@ from duckbrain.config import (
     seed_project_config,
     unstated_settings,
     user_config_path,
+    uses_tool,
 )
 from duckbrain.core.presets import Preset, list_presets
 from duckbrain.gui.components import (
@@ -514,7 +515,9 @@ else:
     # An external-BIDS project never converts, so don't warn about the one
     # container it will never launch. fMRIPrep/MRIQC stay checked — they are
     # the half such a project is here for.
-    _needed = [("fmriprep", fmriprep_ver), ("mriqc", mriqc_ver)]
+    _needed = [("fmriprep", fmriprep_ver)]
+    if uses_tool(config, "mriqc"):
+        _needed.append(("mriqc", mriqc_ver))
     if not external_bids:
         _needed.insert(0, ("dcm2bids", dcm2bids_ver))
     # QSIPrep only where there is diffusion to run it on — the stage's whole
@@ -522,7 +525,9 @@ else:
     # a missing image in a study that has no dwi/ at all would be noise on every
     # BOLD-only project. Same "don't warn about a container this project will
     # never launch" rule the dcm2bids line above follows.
-    if any(Path(paths.get("bids_dir") or "/nonexistent").glob("sub-*/**/dwi")):
+    if uses_tool(config, "qsiprep") and any(
+        Path(paths.get("bids_dir") or "/nonexistent").glob("sub-*/**/dwi")
+    ):
         _needed.append(("qsiprep", qsiprep_ver))
     # Asked of the resolver each stage launches through, not a second list of
     # names: this one lacked `{name}_{ver}.sif` (singularity pull's default),

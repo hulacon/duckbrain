@@ -12,7 +12,7 @@ try:
     # get_slurm_resources is imported here, not in the fMRIPrep tab: all three
     # tabs read it, and a tab body that returns early would leave the others
     # with a NameError.
-    from duckbrain.config import MEM_HEADROOM_GB, get_slurm_resources, load_config
+    from duckbrain.config import MEM_HEADROOM_GB, get_slurm_resources, load_config, uses_tool
     from duckbrain.core.pipeline import DEFAULT_OUTPUT_SPACES
     from duckbrain.gui import preproc_panels
     from duckbrain.gui.components import session_project
@@ -85,8 +85,8 @@ tab_fmriprep, tab_nordic, tab_mriqc, tab_qsiprep = st.tabs(
     [
         "fMRIPrep",
         "NORDIC" if uses_nordic else "NORDIC (n/a)",
-        "MRIQC",
-        "QSIPrep" if any_dwi else "QSIPrep (n/a)",
+        "MRIQC" if uses_tool(config, "mriqc") else "MRIQC (n/a)",
+        "QSIPrep" if any_dwi and uses_tool(config, "qsiprep") else "QSIPrep (n/a)",
     ]
 )
 

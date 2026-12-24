@@ -901,3 +901,16 @@ def test_saving_into_a_read_only_project_says_why(project):
         code.chmod(0o755)
     assert not at.exception
     assert any("Could not save" in e.value for e in at.error)
+
+
+def test_setup_asks_for_no_mriqc_container_when_the_project_does_not_use_it(project, tmp_path):
+    from duckbrain.config import save_project_config
+
+    containers = tmp_path / "containers"
+    containers.mkdir()
+    settings = {"paths": {"containers_dir": str(containers)}, "containers": TOOL_VERSIONS}
+    save_project_config(str(project), settings)
+    assert any("`mriqc`" in w.value for w in _open(project).warning)
+    save_project_config(str(project), {"mriqc": {"use_mriqc": False}})
+    shown = " ".join(w.value for w in _open(project).warning)
+    assert "`fmriprep`" in shown and "`mriqc`" not in shown

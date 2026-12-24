@@ -222,7 +222,18 @@ unwarped_dir = ""
 gradunwarp = ""
 fsl_module = "fsl"
 
+[mriqc]
+# Whether this project uses MRIQC at all. Off marks the stage n/a on the board
+# and stops asking for its container. Nothing downstream waits for MRIQC, but the
+# QC pages take their measures from it and show only fMRIPrep's figures without.
+use_mriqc = true
+
 [qsiprep]
+# Whether this project uses QSIPrep at all. On costs a study without diffusion
+# nothing: a session with no dwi/ is n/a either way. Turn it off for a study that
+# has diffusion scans and does not want them preprocessed here.
+use_qsiprep = true
+#
 # The diffusion branch (docs/pipeline-extras.md §1). Orthogonal to the BOLD
 # pipeline: it reads raw dwi/ and shares nothing with fMRIPrep — not even the
 # anatomical, which QSIPrep produces in LPS+ AC-PC-realigned space where

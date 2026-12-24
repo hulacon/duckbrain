@@ -386,6 +386,36 @@ def test_na_unit_is_not_runnable_and_counts_as_done(tmp_path):
     assert stage_runnable(survey_project(on).loc[0], "nordic", on)
 
 
+@pytest.mark.parametrize("tool", ["mriqc", "qsiprep"])
+def test_a_project_can_do_without_a_tool(tool, tmp_path):
+    """Off means n/a on the board, not runnable, and no version asked for."""
+    from duckbrain.core.consistency import check_unstated_versions
+    from duckbrain.core.pipeline import stage_runnable
+
+    _touch(tmp_path / "sourcedata" / "sub-01" / "dicom" / "0001.dcm")
+    _bids_anat_func(tmp_path)
+    for suffix in (".nii.gz", ".bval", ".bvec"):
+        _touch(tmp_path / "sub-01" / "dwi" / f"sub-01_dwi{suffix}")
+    _touch(tmp_path / "code" / "duckbrain.toml", "")
+    config = _config(tmp_path)
+    config["paths"]["code_dir"] = str(tmp_path / "code")
+    config["containers"] = {**TOOL_VERSIONS, f"{tool}_version": ""}
+    assert survey_project(config).loc[0, tool] == Status.MISSING
+    assert check_unstated_versions(config)
+
+    config[tool] = {f"use_{tool}": False}
+    row = survey_project(config).loc[0]
+    assert row[tool] == Status.NA
+    assert not stage_runnable(row, tool, config)
+    assert not check_unstated_versions(config)
+
+
+def test_a_malformed_tool_switch_keeps_the_stage_on_the_board(tmp_path):
+    _touch(tmp_path / "sourcedata" / "sub-01" / "dicom" / "0001.dcm")
+    config = {**_config(tmp_path), "mriqc": {"use_mriqc": "no"}}
+    assert survey_project(config).loc[0, "mriqc"] == Status.MISSING
+
+
 # ---- TODO #41.2: an external-BIDS project doesn't ingest, ever ---------------
 
 

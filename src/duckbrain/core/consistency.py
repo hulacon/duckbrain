@@ -1574,10 +1574,16 @@ def check_unstated_versions(config: Config) -> list[ConsistencyIssue]:
     One line for the project, beside the cells' own. Not for a project with no
     config: it is not set up yet, and Setup writes them when it creates it.
     """
+    from ..config import uses_tool
+
     code_dir = config.get("paths", {}).get("code_dir")
     if not code_dir or not (Path(code_dir) / "duckbrain.toml").exists():
         return []
-    unset = [k for k, v in config.get("containers", {}).items() if not v]
+    unset = [
+        k
+        for k, v in config.get("containers", {}).items()
+        if not v and uses_tool(config, k.removesuffix("_version"))
+    ]
     if not unset:
         return []
     listed = ", ".join(f"`{key}`" for key in sorted(unset))

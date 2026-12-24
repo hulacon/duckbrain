@@ -1246,7 +1246,7 @@ def survey_project(config: Config) -> pd.DataFrame:
         :func:`stage_columns`, which callers should use to lay them out. Empty
         (with the right columns) when the project has no subjects yet.
     """
-    from ..config import external_bids
+    from ..config import external_bids, uses_tool
 
     paths = config["paths"]
     units = discover_units(paths)
@@ -1280,6 +1280,10 @@ def survey_project(config: Config) -> pd.DataFrame:
     applies["freesurfer"] = bool(config.get("freesurfer", {}).get("use_external", False))
     # Opt-in: without it each session's own fMRIPrep job does the estimation.
     applies["fmriprep_fit"] = _split_fit(config)
+    # Opt-out: a project may do without either. QSIPrep is also n/a per unit, for
+    # one with no diffusion; that is its tracker's answer, not this map's.
+    applies["mriqc"] = uses_tool(config, "mriqc")
+    applies["qsiprep"] = uses_tool(config, "qsiprep")
     # A declared external-BIDS project ingests no DICOMs, ever — the tree was
     # converted elsewhere and dropped in (#41.2, #17.4's shape again). Only
     # `ingested` goes NA: `converted` keeps grading, deliberately, because its

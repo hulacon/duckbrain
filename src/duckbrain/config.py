@@ -175,6 +175,15 @@ def derive_paths(config: Config, project_dir: str | Path) -> Config:
     return config
 
 
+def uses_tool(config: Config, tool: str) -> bool:
+    """Whether this project runs *tool* (``mriqc`` or ``qsiprep``) at all.
+
+    Opt-out, unlike NORDIC: only a literal ``false`` leaves it out, so a
+    malformed value keeps the stage on the board rather than hiding it.
+    """
+    return config.get(tool, {}).get(f"use_{tool}", True) is not False
+
+
 def external_bids(config: Config) -> bool:
     """Whether the project declared its BIDS tree was produced outside duckbrain.
 
@@ -379,7 +388,11 @@ def unstated_settings(project_dir: str | Path) -> Config:
     """
     offer: Config = {"containers": _load_toml(_find_config_dir() / "base.toml")["containers"]}
     _deep_update(offer, retired_settings())
-    return _missing_from(offer, _load_toml(project_config_path(project_dir)))
+    stated = _load_toml(project_config_path(project_dir))
+    for tool in ("mriqc", "qsiprep"):
+        if not uses_tool(stated, tool):
+            offer["containers"].pop(f"{tool}_version", None)
+    return _missing_from(offer, stated)
 
 
 def flat_settings(settings: Config, prefix: str = "") -> dict[str, Any]:
