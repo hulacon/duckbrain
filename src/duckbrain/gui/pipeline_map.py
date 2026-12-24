@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 import streamlit as st
 
+from duckbrain.config import uses_tool
 from duckbrain.core.pipeline import effective_dependencies
 
 if TYPE_CHECKING:
@@ -34,16 +35,22 @@ class Step:
 STEPS: dict[str, Step] = {
     "ingested": Step("Scanner files", "DICOMs from LCNI", 0, 1, "data"),
     "converted": Step(
-        "dcm2bids", "Names and sorts them", 1, 1, "prep", version=("containers", "dcm2bids_version")
+        "dcm2bids", "Sorts into BIDS", 1, 1, "prep", version=("containers", "dcm2bids_version")
     ),
     "mriqc": Step(
-        "MRIQC", "Grades the raw scans", 2, 0, "check", version=("containers", "mriqc_version")
+        "MRIQC",
+        "Grades raw scans",
+        2,
+        0,
+        "check",
+        ("mriqc", "use_mriqc"),
+        ("containers", "mriqc_version"),
     ),
-    "nordic": Step("NORDIC", "Removes thermal noise", 2, 1, "func", ("nordic", "use_nordic")),
-    "gnc": Step("Gradient fix", "Undoes scanner warping", 3, 1, "func", ("gnc", "use_gnc")),
+    "nordic": Step("NORDIC", "Removes noise", 2, 1, "func", ("nordic", "use_nordic")),
+    "gnc": Step("Gradient fix", "Undoes warping", 3, 1, "func", ("gnc", "use_gnc")),
     "freesurfer": Step(
         "FreeSurfer 8",
-        "Builds brain surfaces",
+        "Builds surfaces",
         3,
         2,
         "func",
@@ -51,18 +58,32 @@ STEPS: dict[str, Step] = {
         ("freesurfer", "version"),
     ),
     "fmriprep_fit": Step(
-        "Subject fit", "Lines up all sessions", 4, 1, "func", ("fmriprep", "subject_fit")
+        "Subject fit", "Aligns sessions", 4, 1, "func", ("fmriprep", "subject_fit")
     ),
     "fmriprep": Step(
-        "fMRIPrep", "Cleaned-up fMRI", 5, 1, "func", version=("containers", "fmriprep_version")
+        "fMRIPrep", "Cleans up fMRI", 5, 1, "func", version=("containers", "fmriprep_version")
     ),
     "qsiprep": Step(
-        "QSIPrep", "Diffusion, if any", 2, 3, "check", version=("containers", "qsiprep_version")
+        "QSIPrep",
+        "Diffusion scans",
+        5,
+        3,
+        "dwi",
+        ("qsiprep", "use_qsiprep"),
+        ("containers", "qsiprep_version"),
     ),
+    # Not a stage: no job runs it and nothing waits for it. It is drawn because
+    # the pipeline isn't finished until somebody has looked.
+    "review": Step("Your review", "Keep or exclude", 6, 1, "human"),
 }
+
+#: What a reviewer looks at, so what leads to the last step.
+_REVIEWED = ("mriqc", "fmriprep", "qsiprep")
 
 
 def is_on(config: Config, stage: str) -> bool:
+    if stage in ("mriqc", "qsiprep"):
+        return uses_tool(config, stage)
     switch = STEPS[stage].switch
     return switch is None or bool(config.get(switch[0], {}).get(switch[1], False))
 
@@ -70,14 +91,15 @@ def is_on(config: Config, stage: str) -> bool:
 def map_data(config: Config, selected: str, issues: dict[str, str]) -> dict[str, Any]:
     """What the drawing needs: the steps, and the lines between those in use."""
     external = bool(config.get("project", {}).get("external_bids"))
-    on = [s for s in STEPS if is_on(config, s)]
-    if external:
-        on = [s for s in on if s != "ingested"]
-    edges = []
+    on = [s for s in STEPS if is_on(config, s) and not (external and s == "ingested")]
+    edges = [[s, "review"] for s in _REVIEWED if s in on]
     for stage in on:
         deps = [d for d in effective_dependencies(config, stage) if d in on]
-        # Waiting for the fit already means waiting for what the fit waits for.
-        implied = {up for d in deps for up in effective_dependencies(config, d)}
+        # The fit takes what fMRIPrep would have, so those lines go to it alone. Only
+        # the fit: fMRIPrep reads the scans themselves as well as FreeSurfer's recon,
+        # and without the direct line the scans would seem to pass through FreeSurfer.
+        fit = "fmriprep_fit"
+        implied = set(effective_dependencies(config, fit)) if fit in deps else set()
         edges += [[d, stage] for d in deps if d not in implied]
     steps = []
     for key, step in STEPS.items():
@@ -108,19 +130,20 @@ def map_data(config: Config, selected: str, issues: dict[str, str]) -> dict[str,
 
 _CSS = """
 .wrap{overflow-x:auto;font-family:var(--st-font)}
-.map{position:relative;width:1116px;height:432px}
+.map{position:relative;width:1120px;height:432px}
 svg{position:absolute;inset:0;pointer-events:none}
 path{fill:none;stroke:#9aa1ad;stroke-width:3;stroke-linecap:round}
 button{font:inherit;color:#16171d;cursor:pointer;text-align:left}
 button:focus-visible{outline:3px solid #16171d;outline-offset:2px}
-.step{position:absolute;width:156px;height:84px;padding:10px 12px;border:2px solid transparent;
+.step{position:absolute;width:134px;height:84px;padding:10px 12px;border:2px solid transparent;
 border-radius:14px;display:flex;flex-direction:column;justify-content:center;gap:1px}
 .step b{font-size:16px;line-height:1.2}.step span,.step small{font-size:13px;line-height:1.3}
 .step.sel{border-color:#c62828}
-.data{background:#e6e8ec}.prep{background:#fff0b8}.func{background:#ffd9cc}.check{background:#cfeee3}
+.data{background:#e6e8ec}.prep{background:#fff0b8}.func{background:#ffd9cc}.check{background:#cfeee3}.dwi{background:#dcd9f7}
+.human{background:#16171d;color:#fff}
 .issue::after{content:"!";position:absolute;top:-10px;right:-8px;width:24px;height:24px;
 border-radius:50%;background:#c62828;color:#fff;font-weight:700;display:grid;place-items:center}
-.slot{position:absolute;width:156px;height:84px;border:2px dashed #c62828;border-radius:14px;
+.slot{position:absolute;width:134px;height:84px;border:2px dashed #c62828;border-radius:14px;
 background:#fff;display:none;place-items:center;font-size:13px;color:#c62828}
 .slot.show{display:grid}
 .tray{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:8px;min-height:48px;
@@ -130,7 +153,7 @@ font-size:14px}
 """
 
 _JS = """
-const W = 156, H = 84, CX = 192, CY = 112, X0 = 0, Y0 = 6, GAP = CX - W;
+const W = 134, H = 84, CX = 164, CY = 112, X0 = 0, Y0 = 6, GAP = CX - W;
 const at = s => [X0 + s.col * CX, Y0 + s.row * CY];
 const el = (tag, cls, text) => {
   const e = document.createElement(tag);
@@ -144,19 +167,17 @@ export default function ({ data, parentElement, setTriggerValue }) {
   const by = Object.fromEntries(data.steps.map(s => [s.key, s]));
   const NS = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(NS, 'svg');
-  svg.setAttribute('width', 1116); svg.setAttribute('height', 432);
+  svg.setAttribute('width', 1120); svg.setAttribute('height', 432);
   svg.setAttribute('aria-hidden', 'true');
   for (const [a, b] of data.edges) {
     const [ax, ay] = at(by[a]), [bx, by_] = at(by[b]);
     const x1 = ax + W, y1 = ay + H / 2, x2 = bx, y2 = by_ + H / 2;
     // Every turn is made in the gap between two columns. A longer curve runs behind
-    // the steps it passes, and then seems to come out of one of them.
-    const bend = GAP;
+    // the steps it passes, and then seems to come out of one of them. A branch
+    // leaves the main row at once and rejoins it at the last moment.
+    const x = by[b].row === 1 ? x2 - GAP : x1, m = x + GAP / 2;
     const p = document.createElementNS(NS, 'path');
-    p.setAttribute('d', y1 === y2 ? `M${x1} ${y1}H${x2}`
-      : ay < by_ ? `M${x1} ${y1}C${x1 + bend / 2} ${y1} ${x1 + bend / 2} ${y2} ${x1 + bend} ${y2}`
-        + `H${x2}`
-      : `M${x1} ${y1}H${x2 - bend}C${x2 - bend / 2} ${y1} ${x2 - bend / 2} ${y2} ${x2} ${y2}`);
+    p.setAttribute('d', `M${x1} ${y1}H${x}C${m} ${y1} ${m} ${y2} ${x + GAP} ${y2}H${x2}`);
     svg.append(p);
   }
   map.append(svg);

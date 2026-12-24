@@ -31,7 +31,11 @@ ABOUT = {
     "fmriprep_fit": "Aligns all of a subject's sessions in one job. For studies that scan "
     "each person several times.",
     "fmriprep": "Corrects motion and distortion, and puts every brain in a common space.",
-    "qsiprep": "The same job for diffusion scans. It runs only for sessions that have them.",
+    "qsiprep": "The same job for diffusion scans. It runs only for sessions that have them, "
+    "so leaving it in costs a study without diffusion nothing.",
+    "review": "You look at each run and decide whether to keep it. The measures come from "
+    "MRIQC, and the pictures from fMRIPrep and QSIPrep. No job waits for this, so MRIQC "
+    "results are worth a look before you spend hours on fMRIPrep.",
 }
 
 
@@ -40,9 +44,12 @@ def find_issues() -> dict[str, str]:
     external = config.get("project", {}).get("external_bids")
     if not external and not config.get("dcm_source", {}).get("dir"):
         out["ingested"] = "No DICOM folder chosen yet."
-    for stage in ("converted", "mriqc", "fmriprep"):
-        if external and stage == "converted":
+    has_diffusion = any(Path(config["paths"]["bids_dir"]).glob("sub-*/**/dwi"))
+    for stage in ("converted", "mriqc", "fmriprep", "qsiprep"):
+        if (external and stage == "converted") or not is_on(config, stage):
             continue
+        if stage == "qsiprep" and not has_diffusion:
+            continue  # it has nothing to run on, so it needs nothing
         section, key = STEPS[stage].version or ("", "")
         version = config.get(section, {}).get(key)
         if not version:
@@ -51,6 +58,9 @@ def find_issues() -> dict[str, str]:
         image = resolve_container(config, stage)
         if image is None or not image.exists():
             out[stage] = f"Version {version} is not in the containers folder."
+    if is_on(config, "qsiprep") and has_diffusion and "qsiprep" not in out:
+        if not config.get("qsiprep", {}).get("output_resolution"):
+            out["qsiprep"] = "Choose an output voxel size. QSIPrep has no default for it."
     if is_on(config, "gnc"):
         try:
             coefficient_file(config)
@@ -105,6 +115,10 @@ with st.container(border=True):
             save(section, key, value, f"{step.name} set to {value}")
     if selected == "ingested":
         st.text_input("DICOM folder", config.get("dcm_source", {}).get("dir", ""), disabled=True)
+    if selected == "review":
+        if not is_on(config, "mriqc"):
+            st.info("Without MRIQC you review from fMRIPrep's pictures, with fewer measures.")
+        st.page_link("views/5_QC_Overview.py", label="Open QC", icon=":material/arrow_forward:")
     if step.switch and st.button(f"Remove {step.name}", icon=":material/close:"):
         st.session_state["_map_selected"] = "fmriprep"
         save(*step.switch, False, f"Removed {step.name}")
