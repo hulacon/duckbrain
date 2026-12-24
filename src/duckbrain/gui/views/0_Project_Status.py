@@ -70,6 +70,7 @@ from duckbrain.core.pipeline import (
 )
 from duckbrain.core.surveyor import Status, stage_columns, summarize
 from duckbrain.gui.components import flush_toasts, queue_toast, show_error
+from duckbrain.gui.run_panel import queue_headroom
 
 # A launch or cancel on the previous run confirms itself here; see
 # `components.queue_toast` for why it cannot confirm itself at the call site.
@@ -504,34 +505,6 @@ def _someone_elses(info: JobInfo | None) -> bool:
     return info is not None and bool(info.user) and info.user != current_user()
 
 
-def _queue_headroom(config: Config, n: int, queued: int) -> str:
-    """Empty unless SLURM would refuse some of *n* submissions for a full queue.
-
-    A ceiling nobody has met here — Talapas allows 30001 submitted jobs — and one
-    that is ordinary at 100 or 500 elsewhere, where a 200-unit bulk run walks
-    into it halfway and reports as a pile of identical rejections. ``None`` from
-    ``submit_limit`` means the question could not be asked, which is not the same
-    as no headroom: say nothing rather than refuse a submission the cluster would
-    have taken.
-
-    *queued* comes from the render's own squeue pull rather than a fresh one —
-    the cockpit makes exactly one squeue and one sacct call per render on
-    purpose (``docs/pipeline-cockpit.md``), and this is a bulk popover per stage.
-    """
-    from duckbrain.slurm.monitor import submit_limit
-
-    limit = submit_limit(account=config.get("slurm", {}).get("account", ""))
-    if limit is None:
-        return ""
-    if queued + n <= limit:
-        return ""
-    return (
-        f"SLURM allows you {limit} submitted job(s) at once and {queued} are already "
-        f"queued, so at most {max(limit - queued, 0)} of these {n} would be accepted. "
-        "Submit in batches, or wait for the queue to drain."
-    )
-
-
 def _describe_units(units: list[pd.Series]) -> tuple[str, str]:
     """What a bulk run covers: a short scope for its title, and the list under it.
 
@@ -584,7 +557,7 @@ def _bulk_popover(
         st.caption(f":material/filter_alt: Limited to the board's filters: {filters}.")
     st.caption(f"{n} ready: {listing}")
     st.caption("Bulk runs use config-default parameters. For per-unit knobs, open a cell.")
-    too_many = _queue_headroom(config, n, queued)
+    too_many = queue_headroom(config, n, queued)
     if too_many:
         st.error(too_many)
     # Per-stage confirm key so ticking one column can't arm another; and per

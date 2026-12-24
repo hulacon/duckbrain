@@ -64,7 +64,7 @@ def _links_in(source: Path) -> str:
     return text
 
 
-def test_the_bar_links_back_to_the_map_and_to_setup(user_cfg, tmp_path, monkeypatch):
+def test_the_bar_leads_to_both_views_the_guide_and_setup(user_cfg, tmp_path, monkeypatch):
     """Without a nav bar these are the only way back, and the only way to open a
     project that is not in the recent list."""
     from duckbrain.gui import app
@@ -72,8 +72,13 @@ def test_the_bar_links_back_to_the_map_and_to_setup(user_cfg, tmp_path, monkeypa
     proj = tmp_path / "proj"
     monkeypatch.setenv("DUCKBRAIN_PROJECT_DIR", str(proj))
 
+    views: list[str | None] = []
+
     def links(page: str) -> list[str]:
         seen: list[str] = []
+        monkeypatch.setattr(
+            app.st, "segmented_control", lambda *a, default, **kw: views.append(default)
+        )
         # AppTest cannot switch pages under st.navigation, so the bar is drawn bare.
         monkeypatch.setattr(app.st, "page_link", lambda path, **kwargs: seen.append(path))
         monkeypatch.setattr(
@@ -82,11 +87,12 @@ def test_the_bar_links_back_to_the_map_and_to_setup(user_cfg, tmp_path, monkeypa
         app._project_bar(page)
         return seen
 
-    assert links("Setup") == [app.SETUP_PAGE]  # a folder that is no project has no map
+    assert links("Setup") == [app.GUIDE_PAGE, app.SETUP_PAGE]
+    assert not views  # a folder that is no project has no map
     scaffold_project(str(proj))
     save_project_config(str(proj), {"project": {"name": "Mine"}})
-    assert links("Pipeline") == [app.SETUP_PAGE]
-    assert links("Status") == [app.PIPELINE_PAGE, app.SETUP_PAGE]
+    links("Pipeline"), links("Status"), links("Conversion")
+    assert views == ["Pipeline", "Status", None]  # what is lit on each
 
 
 def test_the_pipeline_leads():

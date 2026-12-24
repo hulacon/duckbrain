@@ -33,10 +33,12 @@ from duckbrain.config import load_config, project_config_path, recent_projects
 from duckbrain.core.bids_metadata import duckbrain_version
 from duckbrain.core.updates import update_available
 from duckbrain.gui.components import (
+    GUIDE_PAGE,
     LAST_ERROR_KEY,
     PAGE_KEY,
     PIPELINE_PAGE,
     SETUP_PAGE,
+    STATUS_PAGE,
     enter_project,
 )
 
@@ -49,8 +51,9 @@ _PAGES_DIR = Path(__file__).resolve().parent / "views"
 _ICON = Path(__file__).resolve().parent / "icon.svg"
 
 # (filename, title). The map is the navigation: there is no bar of pages, and every
-# page but Setup is opened from the step it does the work of. Setup is opened from
-# the project switcher.
+# page is opened from the step it does the work of, except four in the project bar:
+# the two views of a project, Pipeline and Status, the Guide, and Setup, which is in
+# the project menu.
 _PAGES = [
     ("0a_Pipeline.py", "Pipeline"),
     ("1_Project_Setup.py", "Setup"),
@@ -60,6 +63,7 @@ _PAGES = [
     ("3a_Project.py", "Project"),
     ("5_QC_Overview.py", "QC Overview"),
     ("5a_QC_Inspect.py", "Inspect a run"),
+    ("6_Guide.py", "Guide"),
 ]
 
 # Stable URL per page (see the module docstring), keyed by filename.
@@ -72,6 +76,7 @@ _URL_PATHS = {
     "3a_Project.py": "project",
     "5_QC_Overview.py": "qc-overview",
     "5a_QC_Inspect.py": "qc-inspect",
+    "6_Guide.py": "guide",
 }
 
 
@@ -180,8 +185,27 @@ def _report_popover(active: str) -> None:
             )
 
 
+def _view_toggle(page: str) -> None:
+    """Pipeline (what runs, and running it) or Status (every subject, job and warning).
+
+    Neither is lit on any other page, and either one leads back from it.
+    """
+    pages = {"Pipeline": PIPELINE_PAGE, "Status": STATUS_PAGE}
+    here = page if page in pages else None
+    chosen = st.segmented_control(
+        "View",
+        list(pages),
+        default=here,
+        required=True,
+        key=f"_view_{page}",
+        label_visibility="collapsed",
+    )
+    if chosen and chosen != here:
+        st.switch_page(pages[chosen])
+
+
 def _project_bar(page: str = "") -> None:
-    """The way back to the map, the active project, version, report button + switcher.
+    """Pipeline or Status, the active project, version, guide, report button + switcher.
 
     Rendered *before* ``nav.run()`` for two reasons: it appears above whichever
     page is showing, and it settles the active project before the page body reads it.
@@ -190,14 +214,13 @@ def _project_bar(page: str = "") -> None:
     st.session_state[PAGE_KEY] = page
 
     others = [p for p in recent_projects() if p != active]
-    away = page != "Pipeline" and _default_page() == "0a_Pipeline.py"
-    widths = [4.7, 1.9, 2.2, 1.2]
-    if away:
-        widths = [1.3, 3.4, *widths[1:]]
-    *back, label, version, report, switcher = st.columns(widths, vertical_alignment="center")
-
-    if away:
-        back[0].page_link(PIPELINE_PAGE, label="Pipeline", icon=":material/arrow_back:")
+    views, label, version, guide, report, switcher = st.columns(
+        [1.9, 3, 1.7, 0.9, 2, 1.25], vertical_alignment="center"
+    )
+    if _default_page() == "0a_Pipeline.py":
+        with views:
+            _view_toggle(page)
+    guide.page_link(GUIDE_PAGE, label="Guide", icon=":material/menu_book:")
     with label:
         st.caption(f"Project: `{active}`" if active else "No project open — start in **Setup**.")
     with version:

@@ -63,6 +63,23 @@ def test_nothing_can_be_run_from_a_dev_session(command, tmp_path):
     assert "runs nothing" in result.stderr
 
 
+def test_a_job_submitted_in_a_dev_session_only_joins_the_made_up_queue(tmp_path, monkeypatch):
+    from duckbrain.config import load_config
+    from duckbrain.core.pipeline import advance_one, survey_live
+
+    root = tmp_path / "dev"
+    dev_demo.build(root, "ready")
+    _enter(monkeypatch, root, "ready")
+    config = load_config(project_dir=str(root / "projects/ready"))
+    job = advance_one(config, "fmriprep", "03")
+    assert job in (root / "queue/ready.txt").read_text()
+    board = survey_live(config).set_index("subject")
+    assert board["fmriprep_job"].to_dict() == {
+        "01": "", "02": "failed", "03": "queued", "04": "", "05": "", "06": ""
+    }  # fmt: skip
+    assert board["mriqc_job"]["04"] == "running"
+
+
 def test_a_folder_it_did_not_make_is_left_alone(tmp_path):
     (tmp_path / "projects/ready").mkdir(parents=True)
     with pytest.raises(SystemExit, match="something else"):

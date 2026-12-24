@@ -6,8 +6,9 @@ it is invented and nearly all of it is empty files, so it builds in seconds, a
 screenshot of it can go anywhere, and clicking around in it can do no harm.
 
 The Slurm and container commands are stubs that come first on ``PATH``. The
-queue is a text file and ``sbatch`` always refuses, so a dev session cannot
-submit a job, cancel one, or start a container.
+queue is a text file. ``sbatch`` adds a line to it and runs nothing, so a job
+"submitted" here stays queued, and a dev session cannot start a job, cancel one,
+or start a container.
 
 Usage (``dev.sh`` calls these)::
 
@@ -52,6 +53,7 @@ VERSIONS = {
     "mriqc_version": "24.0.2",
     "qsiprep_version": "26.0.0",
 }
+TEMPLATES = ("fsaverage", "fsaverage5", "fsaverage6")
 PARTITIONS = ["compute*", "computelong", "gpu", "interactive", "memory"]
 
 
@@ -99,10 +101,27 @@ def _stub(path: Path, body: str) -> None:
 
 def _build_shared(root: Path) -> None:
     refuse = 'echo "{0}: this is a duckbrain dev session, which runs nothing" >&2; exit 1\n'
-    for name in ("sbatch", "scancel", "apptainer", "singularity"):
+    for name in ("scancel", "apptainer"):
         _stub(root / "bin" / name, refuse.format(name))
-    for name in ("sacct", "sacctmgr"):
-        _stub(root / "bin" / name, "exit 0\n")
+    # Before fMRIPrep's first job, duckbrain asks its image which surface templates it
+    # carries. The answer is the one file `_ready` puts in the project.
+    listing = json.dumps({space: ["LICENSE"] for space in TEMPLATES})
+    _stub(
+        root / "bin/singularity",
+        f'case "$*" in "exec "*"json.dumps(out)"*) echo {shlex.quote(listing)}; exit 0;; esac\n'
+        + refuse.format("singularity"),
+    )
+    _stub(
+        root / "bin/sbatch",
+        f'q="$DUCKBRAIN_DEV_QUEUE"; [ -f "$1" ] && [ -n "$q" ] || {{ {refuse.format("sbatch")}}}\n'
+        'of() { sed -n "s/^#SBATCH --$2=//p" "$1" | head -1 | tr -d "\'\\""; }\n'
+        "id=$((90100 + RANDOM))\n"
+        'echo "$id|$(of "$1" job-name)|PENDING|$(of "$1" partition)|0:00|$(of "$1" time)||'
+        'Priority|$(id -un)|$(of "$1" comment)" >> "$q"\n'
+        'echo "Submitted batch job $id"\n',
+    )
+    _stub(root / "bin/sacctmgr", "exit 0\n")
+    _stub(root / "bin/sacct", 'h="$DUCKBRAIN_DEV_QUEUE.history"; [ -f "$h" ] && cat "$h"; exit 0\n')
     _stub(root / "bin/sinfo", f"printf '%s\\n' {' '.join(map(shlex.quote, PARTITIONS))}\n")
     # squeue honours -n (the pages ask for one job by name) and ignores the rest.
     _stub(
@@ -188,11 +207,29 @@ def _ready(root: Path, project: Path) -> None:
             _touch(fmriprep / f"sub-{sub}/func/{stem}_desc-confounds_timeseries.tsv")
             if i == 1:
                 _touch(fmriprep / f"sub-{sub}.html")
+    for space in TEMPLATES:
+        _touch(project / "derivatives/fmriprep/sourcedata/freesurfer" / space / "LICENSE")
     # What a first launch leaves in a results folder, so that changing a version or
     # adding a step asks what to do with these.
     config = load_config(project_dir=project)
     for tree in ("fmriprep", "mriqc"):
         claim(config, tree, None, list)
+    # The unfinished fMRIPrep failed, and the fourth MRIQC is running.
+    tag, user = project_job_comment(config), os.environ.get("USER", "demo")
+    record_submission(config, "fmriprep", "02", "", "90011")
+    record_submission(config, "mriqc", "04", "", "90012")
+    _touch(project / "code/logs/fmriprep_90011.out", "Exceeded memory limit\n")
+    _touch(project / "code/logs/mriqc_90012.out", "working\n" * 40)
+    _touch(
+        root / "queue/ready.txt",
+        f"90012|mriqc_04|RUNNING|compute|0:42:10|12:00:00|n0001|None|{user}|{tag}\n",
+    )
+    day = "2026-01-02T"
+    _touch(
+        root / "queue/ready.txt.history",
+        f"90011|fmriprep_02|OUT_OF_MEMORY|compute|3:10:00|24:00:00|n0002|{day}08:00:00|"
+        f"{day}08:01:00|{day}11:11:00|0:125|{user}|{tag}\n",
+    )
 
 
 def _unstated(root: Path, project: Path) -> None:

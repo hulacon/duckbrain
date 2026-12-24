@@ -135,6 +135,8 @@ def enter_project(project_dir: str) -> None:
 
 SETUP_PAGE = "views/1_Project_Setup.py"
 PIPELINE_PAGE = "views/0a_Pipeline.py"
+STATUS_PAGE = "views/0_Project_Status.py"
+GUIDE_PAGE = "views/6_Guide.py"
 
 
 def not_ready(message: str, page: str, link_label: str) -> NoReturn:

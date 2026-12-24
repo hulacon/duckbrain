@@ -1616,13 +1616,14 @@ def advance_one(
 
     script = render_sbatch(template, ctx)
 
-    if export_only:
-        return str(export_script(script, Path(log_dir) / f"{job_name}.sbatch"))
-
+    # An export too: nothing of duckbrain's runs when somebody submits it by hand.
     try:
         claim(config, stage, params, lambda: tree_jobs(config, tree_for(stage) or ""))
     except RecipeError as exc:
         raise PipelineError(str(exc)) from exc
+    if export_only:
+        return str(export_script(script, Path(log_dir) / f"{job_name}.sbatch"))
+
     job_id = submit_job(script, job_name, scripts_dir=log_dir)
     if spec.after_submit is not None:
         spec.after_submit(config, subject, session)
@@ -2370,13 +2371,14 @@ def stage_runnable(row: pd.Series, stage: str, config: Config | None = None) -> 
     )
 
 
-def stage_ready(row: pd.Series, stage: str, config: Config | None = None) -> bool:
+def stage_ready(
+    row: pd.Series, stage: str, config: Config | None = None, *, again: bool = False
+) -> bool:
     """Whether the pipeline's own state allows launching *stage* for this unit.
 
     True when the stage is SLURM-launchable, not already complete, has no active
-    (running/queued) job, and its dependency stage is complete. It deliberately
-    excludes re-running a COMPLETE stage (that's a separate "advanced"
-    affordance).
+    (running/queued) job, and its dependency stage is complete. *again* allows a
+    COMPLETE stage too, for a caller that offers to run finished units again.
 
     When *config* is supplied, dependencies are resolved via
     :func:`effective_dependencies`, so a ``use_nordic`` project gates fMRIPrep on
@@ -2392,7 +2394,7 @@ def stage_ready(row: pd.Series, stage: str, config: Config | None = None) -> boo
     # COMPLETE: nothing left to do. NA: nothing to do at all — the stage does not
     # apply to this project (NORDIC without use_nordic), and offering it launched
     # days of compute for a derivative nothing would read (TODO #17.4).
-    if row[stage] in (Status.COMPLETE.value, Status.NA.value):
+    if row[stage] == Status.NA.value or (row[stage] == Status.COMPLETE.value and not again):
         return False
     deps = (
         effective_dependencies(config, stage)

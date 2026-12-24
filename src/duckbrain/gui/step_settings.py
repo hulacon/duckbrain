@@ -418,3 +418,46 @@ def image_path(config: Config, stage: str) -> tuple[str, bool] | None:
         return None
     image = resolve_container(config, stage)
     return (str(image), image.exists()) if image else None
+
+
+def given(config: Config, name: str) -> tuple[str, str]:
+    """What step *name* is given: the part worth a line on the map, and all of it."""
+
+    def shown(*key: str) -> str:
+        found = next(f for f in FIELDS[name] if f.key == key)
+        try:
+            value = current(config, found)
+        except ValueError:  # a value nobody can read; the step's panel says so
+            return ""
+        if found.kind == "toggle":
+            return "yes" if value else ""
+        return " ".join(str(value).split())
+
+    said = []
+    for found in FIELDS[name]:
+        if (not found.when or _in_force(config, found.when)) and (value := shown(*found.key)):
+            said.append(f"{found.label}: {value}")
+    line = ""
+    if name == "converted" and shown("conversion", "require_reviewed_config"):
+        line = "reviewed only"
+    elif name == "mriqc":
+        at = ("slurm", "overrides", "mriqc")
+        line = f"{shown(*at, 'cpus')} CPUs, {shown(*at, 'memory')} GB"
+    elif name == "nordic":
+        line = shown("nordic", "matlab_module")
+    elif name == "gnc":
+        line = Path(shown("gnc", "coefficients")).name
+    elif name == "freesurfer":
+        line = shown("freesurfer", "seg_prior")
+    elif name == "fmriprep":
+        n = len(shown("fmriprep", "output_spaces").split())
+        spaces = f"{n} output space{'' if n == 1 else 's'}" if n else ""  # names don't fit
+        line = shown("fmriprep", "extra_flags") or spaces
+    elif name == "qsiprep":
+        size = shown("qsiprep", "output_resolution")
+        line = " ".join(filter(None, [size and f"{size} mm", shown("qsiprep", "extra_flags")]))
+    elif name == "review":
+        line = f"motion > {shown('qc', 'fd_threshold')} mm"
+    elif name == "shared":
+        line = shown("slurm", "account") or shown("slurm", "partition")
+    return line, "\n".join(said)

@@ -25,30 +25,30 @@ st.markdown(
 
     ## Where to work
 
+    The switch at the top left goes between the two views of a project:
+
     - **Pipeline** — home, once a project is open. A map of what this project
-      runs, in order, with where each step's data comes from and goes. Click a
-      step to see how far along it is, change its settings, see the exact command
-      it runs, or go to the page that runs it. Drag optional steps in or out.
-    - **Status** — the cockpit. What's done, half-done, or left per subject;
-      launch the next step and inspect the exact SLURM job (id, live state,
-      logs) in place.
-    - **Setup** — open a project, or create one.
-    - **Preprocessing** — fMRIPrep, NORDIC denoising, MRIQC.
-    - **BIDSification** — DICOMs in, a valid managed BIDS tree out:
-      - **Ingestion** — import DICOMs from an LCNI export into sourcedata.
-      - **Conversion** — inspect a session's series, check fieldmap detection,
-        fix the task/run mapping, and convert to BIDS via dcm2bids.
-      - **Project** — manage the dataset itself: `participants.tsv` /
-        `dataset_description.json`, BIDS validation, and the study's declared
-        expectations.
-    - **QC** — review quality metrics and record keep/exclude decisions.
+      runs, in order, and how far along it is. Click a step to run it or export
+      its job scripts, change its settings, or see its folders and the exact
+      command. Drag optional steps in or out.
+    - **Status** — every subject and session, one row each: what is done,
+      running, failed or left. Open a job's log, cancel it, and read warnings
+      about the project.
+
+    Three parts of the work have a page of their own, opened from the map:
+
+    - **Scanner files** and **dcm2bids** — import scans, then check each series
+      and convert to BIDS.
+    - **BIDS dataset** — `participants.tsv` and `dataset_description.json`, BIDS
+      validation, and what every session should contain.
+    - **Your review** — look at each run's quality and decide whether to keep it.
 
     ## First time here?
 
-    Go to **Setup** and point duckbrain at a project directory — it is the anchor
-    everything else is derived from (`sourcedata/`, `derivatives/`, `code/`).
-    Projects you open are remembered, so the **Switch** control at the top right
-    gets you back to them without browsing.
+    Choose **Projects** at the top right, then **Open or create a project**, and
+    point duckbrain at a project directory — it is the anchor everything else is
+    derived from (`sourcedata/`, `derivatives/`, `code/`). Projects you open are
+    remembered there, so you can get back to them without browsing.
 
     `QUICKSTART.md` in the repo covers install, container builds, and the layered
     config in more detail.

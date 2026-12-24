@@ -65,3 +65,14 @@ def test_the_review_reads_only_what_the_project_makes():
         "/p/derivatives/fmriprep",
         "/p/derivatives/qsiprep",
     ]
+
+
+def test_the_jobs_under_a_box_fit_and_say_when_one_failed():
+    """Both passes of fMRIPrep are one box, so their jobs are added up."""
+    config = {"paths": PATHS, "fmriprep": {"subject_fit": True}}
+    traffic = {"fmriprep_fit": (1, 0, 0), "fmriprep": (2, 3, 1), "mriqc": (2, 0, 0)}
+    steps = {s["key"]: s for s in map_data(config, "", {}, None, traffic)["steps"]}
+    assert steps["fmriprep"]["jobs"] == "6 active, 1 failed"
+    assert steps["fmriprep"]["jobsFull"] == "3 running, 3 queued, 1 failed"
+    assert steps["fmriprep"]["failed"] and not steps["mriqc"]["failed"]
+    assert (steps["mriqc"]["jobs"], steps["qsiprep"]["jobs"]) == ("2 running", "")
