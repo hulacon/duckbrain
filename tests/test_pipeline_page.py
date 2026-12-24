@@ -365,3 +365,55 @@ def test_a_folder_that_is_no_project_yet_points_at_setup(tmp_path, monkeypatch):
     at = AppTest.from_file(PAGE, default_timeout=60).run()
     assert not at.exception
     assert any("No project is open yet" in i.value for i in at.info)
+
+
+# ---- fMRIPrep in two passes ----
+
+
+def test_aligning_sessions_together_is_a_switch_on_fmriprep(project, images):
+    for ses in ("01", "02"):
+        func = project / f"sub-01/ses-{ses}/func"
+        func.mkdir(parents=True)
+        (func / f"sub-01_ses-{ses}_task-rest_bold.nii.gz").touch()
+    at = _open("fmriprep")
+    assert [w.label for w in at.number_input] == ["CPUs", "Memory (GB)"]
+    _field(at, "Align all of a subject's sessions together").set_value(True)
+    _save(at, "fmriprep")
+    assert _load_toml(project_config_path(project))["fmriprep"] == {"subject_fit": True}
+
+    at = _open("fmriprep")
+    said = " ".join(m.value for m in at.markdown)
+    assert "First pass, one job per subject" in said and "First pass: **0 of 2**" in said
+    memory = [w for w in at.number_input if w.label == "Memory (GB)"]
+    memory[0].set_value(200)
+    _save(at, "fmriprep")
+    overrides = _load_toml(project_config_path(project))["slurm"]["overrides"]
+    assert overrides == {"fmriprep_fit": {"memory": "200G"}}, "the first row is the first pass"
+
+
+def test_the_first_pass_is_offered_once_per_subject(project, images):
+    for ses in ("01", "02"):
+        (project / f"sub-01/ses-{ses}/func").mkdir(parents=True)
+    save_project_config(str(project), {"fmriprep": {"subject_fit": True}})
+    at = _open("fmriprep")
+    at.toggle(key="_map_command_fmriprep").set_value(True).run()
+    assert not at.exception
+    assert at.selectbox(key="_map_unit_fmriprep_fit").options == ["sub-01"]
+    at.radio(key="_map_pass").set_value("fmriprep").run()
+    assert at.selectbox(key="_map_unit_fmriprep").options == ["sub-01 ses-01", "sub-01 ses-02"]
+
+
+def test_an_fmriprep_too_old_for_it_is_flagged(project, images):
+    save_project_config(
+        str(project),
+        {"fmriprep": {"subject_fit": True}, "containers": {"fmriprep_version": "25.2.5"}},
+    )
+    assert "needs fMRIPrep 26 or later" in _warnings(_open("fmriprep"))
+    save_project_config(str(project), {"fmriprep": {"subject_fit": False}})
+    assert "needs fMRIPrep 26 or later" not in _warnings(_open("fmriprep"))
+
+
+def test_a_dataset_without_sessions_has_none_to_align(project, images):
+    save_project_config(str(project), {"fmriprep": {"subject_fit": True}})
+    _bold(project, "01")
+    assert "no session folders" in _warnings(_open("fmriprep"))

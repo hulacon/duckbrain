@@ -16,9 +16,11 @@ actual checkout (e.g. `v0.1.0-3-gabc1234`), not the release number below — see
   the steps it runs, in order, with the folder each one reads and writes and how
   many subjects are finished. Click a step for its settings, its container, the
   exact command it runs, and a link to the page that runs it. Optional steps
-  (NORDIC, gradient correction, FreeSurfer 8, the whole-subject fit, MRIQC,
-  QSIPrep) can be dragged in or out, or clicked. A red **!** marks a step that
-  cannot run yet.
+  (NORDIC, gradunwarp, FreeSurfer 8, MRIQC, QSIPrep) can be dragged in or out,
+  or clicked. A red **!** marks a step that cannot run yet.
+  - Aligning all of a subject's sessions together (`[fmriprep] subject_fit`) is a
+    switch in fMRIPrep's panel, which then shows the progress, resources and
+    command of each of its two passes.
   - The settings that were on **Setup** are each under the step that uses them.
     What several steps use (account, partitions, containers folder, FreeSurfer
     license, scratch folder) is under **Shared settings**. Setup now only opens

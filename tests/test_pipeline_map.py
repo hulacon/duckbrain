@@ -21,10 +21,11 @@ def test_the_scans_reach_fmriprep_directly_beside_an_external_recon():
     assert {("bids", "fmriprep"), ("freesurfer", "fmriprep")} <= edges
 
 
-def test_a_subject_fit_takes_over_what_fmriprep_waited_for():
-    edges = _edges(fmriprep={"subject_fit": True}, freesurfer={"use_external": True})
-    assert {("bids", "fmriprep_fit"), ("freesurfer", "fmriprep_fit")} <= edges
-    assert {a for a, b in edges if b == "fmriprep"} == {"fmriprep_fit"}
+def test_an_fmriprep_in_two_passes_is_one_box_with_the_same_lines():
+    on = {"fmriprep": {"subject_fit": True}, "freesurfer": {"use_external": True}}
+    assert _edges(**on) == _edges(freesurfer={"use_external": True})
+    steps = {s["key"]: s for s in map_data({"paths": PATHS, **on}, "fmriprep", {})["steps"]}
+    assert "2 passes" in steps["fmriprep"]["version"] and "fmriprep_fit" not in steps
 
 
 def test_optional_steps_join_in_order():

@@ -70,16 +70,13 @@ STEPS: dict[str, Step] = {
         ("freesurfer", "use_external"),
         ("freesurfer", "version"),
     ),
-    "fmriprep_fit": Step(
-        "Subject fit", "Aligns sessions", 5, 1, "func", ("fmriprep", "subject_fit")
-    ),
     "fmriprep": Step(
-        "fMRIPrep", "Cleans fMRI", 6, 1, "func", version=("containers", "fmriprep_version")
+        "fMRIPrep", "Cleans fMRI", 5, 1, "func", version=("containers", "fmriprep_version")
     ),
     "qsiprep": Step(
         "QSIPrep",
         "Diffusion",
-        6,
+        5,
         3,
         "dwi",
         ("qsiprep", "use_qsiprep"),
@@ -89,7 +86,7 @@ STEPS: dict[str, Step] = {
     "shared": Step("Shared settings", "Account, paths", 0, 3, "shared"),
     # Not a stage: no job runs it and nothing waits for it. It is drawn because
     # the pipeline isn't finished until somebody has looked.
-    "review": Step("Your review", "Keep or drop", 7, 1, "human"),
+    "review": Step("Your review", "Keep or drop", 6, 1, "human"),
 }
 
 #: What a reviewer looks at, so what leads to the last step.
@@ -113,6 +110,18 @@ def is_on(config: Config, stage: str) -> bool:
         return uses_tool(config, stage)
     switch = STEPS[stage].switch
     return switch is None or bool(config.get(switch[0], {}).get(switch[1], False))
+
+
+def passes(config: Config, step: str) -> tuple[str, ...]:
+    """The stages behind one box, in the order they run.
+
+    One each, except fMRIPrep with ``subject_fit``: a fit per subject, then a job
+    per session that writes from it. Those are two stages to launch and wait for,
+    but one tool, container, set of arguments and output folder, so one box.
+    """
+    if step == "fmriprep" and config.get("fmriprep", {}).get("subject_fit", False):
+        return ("fmriprep_fit", "fmriprep")
+    return (step,)
 
 
 @dataclass(frozen=True)
@@ -181,7 +190,6 @@ def locations(config: Config) -> dict[str, tuple[list[Folder], list[Folder]]]:
         "nordic": ([bids], [denoised]),
         "gnc": ([source], [Folder("Warps and records", str(gnc_dir(config))), corrected]),
         "freesurfer": ([bids], [recon]),
-        "fmriprep_fit": (functional, [fmriprep]),
         "fmriprep": (functional, [fmriprep]),
         "qsiprep": ([bids], [qsiprep]),
         "review": (reviewed, [decisions]),
@@ -210,14 +218,11 @@ def map_data(
     for stage in on:
         if stage in NOT_STAGES:
             continue
-        deps = effective_dependencies(config, stage)
-        # The fit takes what fMRIPrep would have, so those lines go to it alone. Only
-        # the fit: fMRIPrep reads the scans themselves as well as FreeSurfer's recon,
-        # and without the direct line the scans would seem to pass through FreeSurfer.
-        fit = "fmriprep_fit"
-        implied = set(effective_dependencies(config, fit)) if fit in deps else set()
+        # What the first pass waits for: a later one waits for that and for the pass
+        # before it, which is inside the same box.
+        deps = effective_dependencies(config, passes(config, stage)[0])
         # Waiting for the conversion is reading the dataset it wrote.
-        edges += [["bids" if d == "converted" else d, stage] for d in deps if d not in implied]
+        edges += [["bids" if d == "converted" else d, stage] for d in deps]
     where = locations(config)
     steps = []
     for key, step in STEPS.items():
@@ -226,6 +231,8 @@ def map_data(
         version = ""
         if step.version:
             version = str(config.get(step.version[0], {}).get(step.version[1], ""))
+        if len(passes(config, key)) > 1:
+            version = " · ".join(filter(None, [version, "2 passes"]))
         places = where[key][0 if key == "ingested" else 1]
         folder = places[0] if places else Folder("", "")
         blurb, tally, filled = step.blurb, "", False
@@ -274,7 +281,7 @@ svg{position:absolute;inset:0;pointer-events:none}
 path{fill:none;stroke:#9aa1ad;stroke-width:3;stroke-linecap:round}
 button{font:inherit;color:#16171d;cursor:pointer;text-align:left}
 button:focus-visible{outline:3px solid #16171d;outline-offset:2px}
-.step{position:absolute;width:118px;height:70px;padding:6px 10px;border:2px solid transparent;
+.step{position:absolute;width:132px;height:70px;padding:6px 10px;border:2px solid transparent;
 border-radius:14px;display:flex;flex-direction:column;justify-content:center;gap:1px}
 .step b{font-size:15px;line-height:1.2}.step span,.step small{font-size:13px;line-height:1.3}
 .step.sel{border-color:#c62828}
@@ -282,7 +289,7 @@ border-radius:14px;display:flex;flex-direction:column;justify-content:center;gap
 .step.folder{background:#dbe7f7;border-radius:4px 10px 10px 10px}
 .step.folder::before{content:"";position:absolute;left:-2px;top:-10px;width:46px;height:10px;
 background:#dbe7f7;border-radius:6px 6px 0 0}
-.out{position:absolute;width:118px;height:26px;padding:0 8px;border:0;background:#dbe7f7;
+.out{position:absolute;width:132px;height:26px;padding:0 8px;border:0;background:#dbe7f7;
 border-radius:0 0 10px 10px;display:flex;align-items:center;gap:5px;font-size:13px}
 .out svg{position:static;width:15px;height:15px;flex:none}.out i{margin-left:auto;font-style:normal;
 font-weight:700}.out.none{background:#f0f2f6;color:#5a5c63}
@@ -291,7 +298,7 @@ font-weight:700}.out.none{background:#f0f2f6;color:#5a5c63}
 .human{background:#16171d;color:#fff}
 .issue::after{content:"!";position:absolute;top:-10px;right:-8px;width:24px;height:24px;
 border-radius:50%;background:#c62828;color:#fff;font-weight:700;display:grid;place-items:center}
-.slot{position:absolute;width:118px;height:70px;border:2px dashed #c62828;border-radius:14px;
+.slot{position:absolute;width:132px;height:70px;border:2px dashed #c62828;border-radius:14px;
 background:#fff;display:none;place-items:center;font-size:13px;color:#c62828}
 .slot.show{display:grid}
 .tray{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:8px;min-height:48px;
@@ -301,7 +308,7 @@ font-size:14px}
 """
 
 _JS = """
-const W = 118, H = 70, CX = 143, CY = 112, X0 = 0, Y0 = 12, GAP = CX - W;
+const W = 132, H = 70, CX = 164, CY = 112, X0 = 0, Y0 = 12, GAP = CX - W;
 const at = s => [X0 + s.col * CX, Y0 + s.row * CY];
 const el = (tag, cls, text) => {
   const e = document.createElement(tag);

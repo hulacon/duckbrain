@@ -48,14 +48,16 @@ class Field:
     parse: Callable[[str], Any] | None = None
     #: Where a ``folder`` picker opens when nothing is chosen yet.
     browse_from: str = ""
+    #: Shown only while this on/off setting is on.
+    when: Key = ()
 
 
-def _resources(stage: str) -> list[Field]:
+def _resources(stage: str, when: Key = ()) -> list[Field]:
     at = ("slurm", "overrides", stage)
     return [
-        Field((*at, "cpus"), "CPUs", "cpus"),
-        Field((*at, "memory"), "Memory (GB)", "memory"),
-        Field((*at, "time"), "Time limit", help="Hours:minutes:seconds for one job."),
+        Field((*at, "cpus"), "CPUs", "cpus", when=when),
+        Field((*at, "memory"), "Memory (GB)", "memory", when=when),
+        Field((*at, "time"), "Time limit", help="Hours:minutes:seconds for one job.", when=when),
     ]
 
 
@@ -67,6 +69,12 @@ def _flags(tool: str, name: str) -> Field:
         "sets: CPUs, memory, work folder, license and subject.",
     )
 
+
+#: What to call the two jobs of an fMRIPrep that aligns a subject's sessions together.
+PASSES = {
+    "fmriprep_fit": "First pass, one job per subject",
+    "fmriprep": "Second pass, one job per session",
+}
 
 FIELDS: dict[str, list[Field]] = {
     "ingested": [
@@ -128,7 +136,6 @@ FIELDS: dict[str, list[Field]] = {
         Field(("freesurfer", "seg_prior"), "Segmentation from", "choice", "", SEG_PRIORS),
         *_resources("freesurfer"),
     ],
-    "fmriprep_fit": _resources("fmriprep_fit"),
     "fmriprep": [
         Field(("containers", "fmriprep_version"), "Version", "version"),
         Field(
@@ -138,6 +145,16 @@ FIELDS: dict[str, list[Field]] = {
             "The brain templates and grids to write results in, separated by spaces.",
         ),
         _flags("fmriprep", "fMRIPrep"),
+        Field(
+            ("fmriprep", "subject_fit"),
+            "Align all of a subject's sessions together",
+            "toggle",
+            "For people scanned several times. fMRIPrep then runs in two passes: one job per "
+            "subject works out a single alignment from every session, and one job per session "
+            "writes the data from it. Needs fMRIPrep 26 or later. Run the first pass again "
+            "after adding a session.",
+        ),
+        *_resources("fmriprep_fit", when=("fmriprep", "subject_fit")),
         *_resources("fmriprep"),
     ],
     "qsiprep": [
@@ -342,7 +359,7 @@ def settings_form(config: Config, project: str, name: str) -> bool:
     Not an ``st.form``: the folder pickers hold buttons, which a form refuses, and
     without one the page can say that a change is not saved yet.
     """
-    fields = FIELDS[name]
+    fields = [f for f in FIELDS[name] if not f.when or _in_force(config, f.when)]
     shown: dict[Key, Any] = {}
 
     def draw(field: Field) -> None:
@@ -355,8 +372,12 @@ def settings_form(config: Config, project: str, name: str) -> bool:
     for i, field in enumerate(f for f in fields if f not in resources and f.kind != "folder"):
         with columns[i % 2]:
             draw(field)
-    if resources:
-        for column, field in zip(st.columns(3), resources, strict=True):
+    stages = list(dict.fromkeys(f.key[2] for f in resources))
+    for stage in stages:
+        if len(stages) > 1:
+            st.markdown(f"**{PASSES[stage]}**")
+        of_stage = [f for f in resources if f.key[2] == stage]
+        for column, field in zip(st.columns(3), of_stage, strict=True):
             with column:
                 draw(field)
 

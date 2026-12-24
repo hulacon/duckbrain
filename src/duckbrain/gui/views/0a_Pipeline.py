@@ -26,12 +26,14 @@ from duckbrain.config import (
 )
 from duckbrain.core.gnc import GncError, coefficient_file, gradunwarp_path
 from duckbrain.core.pipeline import (
+    STAGE_SPECS,
     PipelineError,
     container_command,
     preview_script,
     resolve_container,
 )
 from duckbrain.core.qsiprep import QsiprepConfigError, output_resolution
+from duckbrain.core.subject_fit import flags_conflict, version_conflict
 from duckbrain.core.surveyor import Status, discover_units, summarize, survey_project
 from duckbrain.gui.components import (
     SETUP_PAGE,
@@ -49,9 +51,15 @@ from duckbrain.gui.pipeline_map import (
     dicom_source,
     is_on,
     locations,
+    passes,
     pipeline_map,
 )
-from duckbrain.gui.step_settings import image_path, settings_form, unreadable_sessions
+from duckbrain.gui.step_settings import (
+    PASSES,
+    image_path,
+    settings_form,
+    unreadable_sessions,
+)
 from duckbrain.slurm import monitor
 
 st.set_page_config(page_title="Pipeline — duckbrain", layout="wide")
@@ -81,8 +89,6 @@ ABOUT = {
     "pipelines. It needs a coefficient file from your MR physicist.",
     "freesurfer": "Builds each brain's surfaces with FreeSurfer 8. Without it, fMRIPrep "
     "builds them itself, which suits most projects.",
-    "fmriprep_fit": "Aligns all of a subject's sessions in one job. For studies that scan "
-    "each person several times.",
     "fmriprep": "Corrects motion and distortion, and puts every brain in a common space.",
     "qsiprep": "The same job for diffusion scans. It runs only for sessions that have them, "
     "so leaving it in costs a study without diffusion nothing.",
@@ -99,7 +105,6 @@ PAGES = {
     "bids": ("3a_Project.py", "Manage the dataset"),
     "gnc": ("0_Project_Status.py", "Run it from Status"),
     "freesurfer": ("0_Project_Status.py", "Run it from Status"),
-    "fmriprep_fit": ("0_Project_Status.py", "Run it from Status"),
     "review": ("5_QC_Overview.py", "Review runs"),
 }
 
@@ -162,6 +167,23 @@ def find_issues() -> dict[str, list[str]]:
             image = resolve_container(config, stage)
             if image is None or not image.exists():
                 add(stage, f"Version {version} is not in the containers folder.")
+    if len(passes(config, "fmriprep")) > 1:
+        version = config.get("containers", {}).get("fmriprep_version")
+        if version and version_conflict(version):
+            add(
+                "fmriprep",
+                "Aligning a subject's sessions together needs fMRIPrep 26 or later, and this "
+                f"project uses {version}. Choose a newer version, or turn that off.",
+            )
+        if clash := flags_conflict(config.get("fmriprep", {}).get("extra_flags", "")):
+            add("fmriprep", clash)
+        sessions = [ses for _, ses in discover_units(paths)]
+        if sessions and not any(sessions):
+            add(
+                "fmriprep",
+                "This dataset has no session folders, so there are no sessions to align "
+                "together and fMRIPrep cannot launch. Turn that off.",
+            )
     if is_on(config, "qsiprep") and has_diffusion:
         try:
             if output_resolution(config) is None:
@@ -300,7 +322,7 @@ def show_folders(title: str, folders: list[Folder]) -> None:
             st.code(folder.path, language=None, wrap_lines=True)
 
 
-def show_progress(stage: str) -> None:
+def show_progress(stage: str, called: str = "") -> None:
     if not counted or stage not in counted["stages"]:
         return
     done, partial, total = counted["stages"][stage]
@@ -310,14 +332,25 @@ def show_progress(stage: str) -> None:
         return
     started = f", {partial} started" if partial else ""
     # Words, not a bar: Streamlit draws bars in the theme's red, which reads as failure.
-    st.markdown(f"**{done} of {total}** {unit}{'' if total == 1 else 's'} finished{started}")
+    st.markdown(
+        f"{called + ': ' if called else ''}**{done} of {total}** "
+        f"{unit}{'' if total == 1 else 's'} finished{started}"
+    )
 
 
-def show_command(stage: str) -> None:
+def show_command(step: str) -> None:
     """The job as it would be submitted, for a unit the reader picks."""
-    if not st.toggle("Show the full command", key=f"_map_command_{stage}"):
+    if not st.toggle("Show the full command", key=f"_map_command_{step}"):
         return
+    stages = passes(config, step)
+    stage = stages[0]
+    if len(stages) > 1:
+        stage = st.radio(
+            "Pass", stages, format_func=PASSES.__getitem__, horizontal=True, key="_map_pass"
+        )
     units = discover_units(config["paths"])
+    if STAGE_SPECS[stage].unit == "subject":
+        units = list(dict.fromkeys((sub, "") for sub, _ in units))
     if not units:
         st.caption("There is no subject to write it for yet.")
         return
@@ -361,12 +394,14 @@ def show_my_email() -> None:
         )
 
 
-step = STEPS[selected]
+step, stages = STEPS[selected], passes(config, selected)
 with st.container(border=True):
     head, go = st.columns([3, 1], vertical_alignment="center")
     head.subheader(step.name)
     if selected != "shared":
         page, label = PAGES.get(selected, ("4_Preprocessing.py", f"Run {step.name}"))
+        if len(stages) > 1:  # Preprocessing launches only the second pass
+            page, label = "0_Project_Status.py", "Run both passes from Status"
         with go:
             try:
                 st.page_link(f"views/{page}", label=label, icon=":material/arrow_forward:")
@@ -377,7 +412,9 @@ with st.container(border=True):
         st.warning(issue)
     if selected == "review" and not is_on(config, "mriqc"):
         st.info("Without MRIQC you review from fMRIPrep's pictures, with fewer measures.")
-    show_progress("converted" if selected == "bids" else selected)
+    for stage in stages:
+        called = PASSES[stage].split(",")[0] if len(stages) > 1 else ""
+        show_progress("converted" if stage == "bids" else stage, called)
     reads, writes = locations(config)[selected]
     if reads:
         left, right = st.columns(2)
@@ -389,12 +426,10 @@ with st.container(border=True):
         show_folders("Lives in", writes)
     if selected != "shared":
         st.markdown("**Settings**")
-    if selected == "fmriprep_fit":
-        st.caption("It runs fMRIPrep, so its version and arguments are set there.")
     if settings_form(config, project, selected):
         queue_toast(f"Saved {step.name}")
         st.rerun()
-    image = image_path(config, "fmriprep" if selected == "fmriprep_fit" else selected)
+    image = image_path(config, selected)
     if image:
         path, exists = image
         st.caption("Container" if exists else "Container · not found")
@@ -410,11 +445,11 @@ with st.container(border=True):
 # Last, so the page is up and usable before a count that can take seconds.
 if stale:
     try:
-        at, stages = _survey(project, stamp)
+        at, counts = _survey(project, stamp)
     except Exception as exc:  # the map still works; only the counts are missing
         st.caption(f"Could not count what is finished: {exc}")
     else:
-        st.session_state["_map_counted"] = {"at": at, "stamp": stamp, "stages": stages}
+        st.session_state["_map_counted"] = {"at": at, "stamp": stamp, "stages": counts}
         st.rerun()
 
 # Here and not at the top: a save changes the config, which makes the count above

@@ -11,6 +11,7 @@ import subprocess
 import sys
 
 import pytest
+import streamlit as st
 from streamlit.testing.v1 import AppTest
 
 from conftest import REPO_ROOT, page_path
@@ -22,6 +23,7 @@ _spec.loader.exec_module(dev_demo)
 
 
 def _enter(monkeypatch, root, name):
+    st.cache_data.clear()  # another test's partitions are not this cluster's
     for key, value in dev_demo.environment(root, name).items():
         monkeypatch.setenv(key, value)
     monkeypatch.setenv("PATH", f"{root / 'bin'}{os.pathsep}{os.environ['PATH']}")
