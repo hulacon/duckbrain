@@ -60,9 +60,13 @@ export PATH="$ROOT/bin:$PATH"
 DUCKBRAIN_ACCESS_TOKEN="$(cat "$ROOT/token")"
 export DUCKBRAIN_ACCESS_TOKEN
 
+# A login node is reached directly; a compute node only through one.
+JUMP="-J $(id -un)@login.talapas.uoregon.edu "
+[[ "$(hostname)" == login* ]] && JUMP=
+
 echo "duckbrain dev: scenario '$SCENARIO', code from $REPO"
 echo "  Once, from your own computer:"
-echo "    ssh -N -L ${PORT}:localhost:${PORT} -J $(id -un)@talapas-login.uoregon.edu $(id -un)@$(hostname)"
+echo "    ssh -N -o ServerAliveInterval=30 -L ${PORT}:localhost:${PORT} ${JUMP}$(id -un)@$(hostname)"
 echo "  Then open (it is your key to this session; don't share it):"
 echo "    http://localhost:${PORT}/?token=${DUCKBRAIN_ACCESS_TOKEN}"
 

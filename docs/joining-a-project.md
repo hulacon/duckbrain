@@ -14,7 +14,7 @@ new things can go wrong.
 
 | Need | How to check |
 |---|---|
-| A Talapas account | You can log in to `talapas-login.uoregon.edu` |
+| A Talapas account | You can log in to `login.talapas.uoregon.edu` |
 | Membership in the PIRG that owns the project | `id -Gn` lists `is.racs.pirg.<pirg>` |
 | A Slurm association with the project's account | `sacctmgr -nP show assoc user=$USER format=Account` lists it |
 | Write access to the project root | `test -w <project_dir> && echo ok` |

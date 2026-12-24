@@ -118,7 +118,7 @@ The script prints an SSH tunnel command for the node it landed on and a link,
 open the link:
 
 ```bash
-ssh -L 8501:localhost:8501 -J youruser@talapas-login.uoregon.edu youruser@<compute-node>
+ssh -L 8501:localhost:8501 -J youruser@login.talapas.uoregon.edu youruser@<compute-node>
 ```
 
 The GUI acts as you, so it listens only on the node's `localhost` and answers

@@ -269,7 +269,7 @@ reach it one of two ways:
 
 - **SSH tunnel from your laptop.** The script prints the exact command for the
   node it landed on, of the form
-  `ssh -L 8501:localhost:8501 -J <you>@talapas-login.uoregon.edu <you>@<node>`.
+  `ssh -L 8501:localhost:8501 -J <you>@login.talapas.uoregon.edu <you>@<node>`.
   Run that in a second terminal on your own machine, then open the link. The
   `-J` hops through the login node to the compute node, which Talapas allows
   while you hold a job there. The GUI listens only on the node's own
