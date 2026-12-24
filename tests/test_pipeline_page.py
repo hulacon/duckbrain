@@ -308,8 +308,8 @@ def test_progress_counts_finished_units_not_folders(project):
     (done / "sub-01_task-rest_bold.json").write_text(json.dumps({"fd_mean": 0.1}))
     (project / "derivatives/mriqc/sub-02").mkdir()
     at = _open("mriqc")
-    finished, _, total = at.session_state["_map_counted"]["stages"]["mriqc"]
-    assert (finished, total) == (1, 3)
+    n = at.session_state["_map_counted"]["tallies"]["mriqc"]
+    assert (n.done, n.missing, n.partial, n.total) == (1, 2, 1, 3)
 
 
 # ---- the command ----
@@ -384,7 +384,9 @@ def test_aligning_sessions_together_is_a_switch_on_fmriprep(project, images):
 
     at = _open("fmriprep")
     said = " ".join(m.value for m in at.markdown)
-    assert "First pass, one job per subject" in said and "First pass: **0 of 2**" in said
+    assert (
+        "First pass, one job per subject" in said and "**First pass** · 1 subject: 0 done" in said
+    )
     memory = [w for w in at.number_input if w.label == "Memory (GB)"]
     memory[0].set_value(200)
     _save(at, "fmriprep")

@@ -10,9 +10,11 @@ from streamlit.testing.v1 import AppTest
 from conftest import TOOL_VERSIONS, page_path
 from duckbrain.config import USER_CONFIG_ENV, load_config, save_project_config, scaffold_project
 from duckbrain.core.pipeline import PipelineError, advance_one
+from duckbrain.core.qc import decisions_dir, save_decision
 from duckbrain.core.recipe import RECIPE_FILE
 from duckbrain.gui import run_panel
 from duckbrain.gui.step_settings import given
+from duckbrain.gui.tally import Tally, review_tally, tally
 from duckbrain.slurm import monitor
 
 PAGE = page_path("src/duckbrain/gui/views/0a_Pipeline.py")
@@ -154,3 +156,81 @@ def test_the_map_says_what_a_step_is_given(project):
     assert line == "--dummy-scans 2"
     assert "Output spaces: T1w fsaverage6" in everything.splitlines()
     assert f"Version: {TOOL_VERSIONS['fmriprep_version']}" in everything.splitlines()
+
+
+# ---- every panel is laid out alike ----
+
+
+@pytest.mark.parametrize("step", ["ingested", "converted", "bids", "mriqc", "fmriprep", "review"])
+def test_every_step_has_settings_actions_and_details(project, step):
+    """The same three places on every step, and red only on what submits jobs."""
+    at = _open(step)
+    assert [m.value for m in at.markdown if m.value.startswith("####")] == [
+        "#### Settings and files",
+        "#### Actions",
+    ]
+    assert at.button(key="_go_details").label == "Subject-level details"
+    red = [b.key for b in at.button if b.proto.type == "primary"]
+    assert red in ([], [f"_run_{step}"])
+
+
+def test_details_open_status_narrowed_to_the_step(project):
+    at = _open("mriqc")
+    at.button(key="_go_details").click().run()
+    assert at.session_state["board_steps"] == ["mriqc"]
+
+    board = AppTest.from_file(
+        page_path("src/duckbrain/gui/views/0_Project_Status.py"), default_timeout=60
+    )
+    board.session_state["board_steps"] = ["mriqc"]
+    board.session_state["board_unfinished"] = False
+    board.run()
+    assert not board.exception
+    assert [m.label for m in board.metric] == ["MRIQC"]
+    rows = [m.value for m in board.markdown if m.value.startswith("sub-")]
+    assert rows == ["sub-01", "sub-02", "sub-03"], "finished subjects are listed too"
+
+
+def test_converting_again_writes_over_what_is_there(project, sent, monkeypatch):
+    for sub in ("01", "02"):
+        scan = project / f"sourcedata/sub-{sub}/dicom/0001.dcm"
+        scan.parent.mkdir(parents=True)
+        scan.write_text("x")
+    at = _open("converted")
+    at.checkbox(key="_run_again_converted").check().run()
+    at.multiselect(key="_run_units_converted").select("sub-01").run()
+    at.button(key="_run_converted").click().run()
+    assert sent == [("converted", "01", False, {"force": True})]
+
+
+# ---- counting ----
+
+
+def test_every_unit_is_counted_once(project):
+    config = load_config(project_dir=str(project))
+    config["holds"] = {"sub-06": "waiting"}
+    matrix = pd.DataFrame(
+        [
+            _row("01"),
+            _row("02", "partial", "failed"),
+            _row("03", "missing", "running"),
+            _row("04", "partial"),
+            _row("05", "n/a"),
+            _row("06", "missing"),
+        ]
+    )
+    n = tally(matrix, "mriqc", config)
+    assert n == Tally(done=1, missing=1, partial=1, running=1, failed=1, held=1)
+    assert n.total == 5
+    assert n.in_full() == "1 done, 1 missing (1 partly done), 1 running, 1 failed, 1 held"
+
+
+def test_a_review_counts_runs_a_person_decided_on(project):
+    config = load_config(project_dir=str(project))
+    func = project / "derivatives/mriqc/sub-01/func"
+    (func / "sub-01_task-rest_run-2_bold.json").write_text("{}")
+    assert review_tally(config) == Tally(done=0, missing=2)
+    folder = decisions_dir(config)
+    save_decision(folder, "sub-01_task-rest_bold", "keep", reviewer="Jane")
+    save_decision(folder, "sub-01_task-rest_run-2_bold", "pending", automated=True)
+    assert review_tally(config) == Tally(done=1, missing=1)

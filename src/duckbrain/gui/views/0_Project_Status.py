@@ -1099,6 +1099,16 @@ def dashboard() -> None:
         and not (f"{s}_job" in matrix.columns and matrix[f"{s}_job"].astype(bool).any())
     ]
     stages = tuple(s for s in stages if s not in unused)
+    # Set by a step's "Subject-level details" on the Pipeline page.
+    shown = _filter_choice(
+        "Steps shown",
+        list(stages),
+        "board_steps",
+        format_func=_stage_title,
+        placeholder="Every step",
+    )
+    if shown:
+        stages = tuple(s for s in stages if s in shown)
 
     # ---- Per-stage rollup ----
     summary = summarize(matrix)
@@ -1121,7 +1131,7 @@ def dashboard() -> None:
         )
         bits = []
         job_col = f"{stage}_job"
-        # A unit with a live job is reported once, by its job state. Its outputs
+        # A unit with a live or failed job is reported once, by its job state. Its outputs
         # are still missing (or half-written) on disk, and counting it there too
         # made one queued unit read "1 running · 1 missing" — two claims about
         # one unit, one of them wrong — while its own cell said queued.
@@ -1130,7 +1140,7 @@ def dashboard() -> None:
             running = int((matrix[job_col] == "running").sum())
             queued = int((matrix[job_col] == "queued").sum())
             failed = int((matrix[job_col] == "failed").sum())
-            in_flight = matrix[job_col].isin(("running", "queued"))
+            in_flight = matrix[job_col].isin(("running", "queued", "failed"))
             if running:
                 bits.append(f"{_JOB_ICON['running'].split()[0]} {running} running")
             if queued:
@@ -1207,9 +1217,10 @@ def dashboard() -> None:
     # A cell upgrades to a popover when it has an action (run / failed: log + re-run);
     # a gated cell keeps its icon in place rather than vanishing from a dropdown.
     st.header("Subjects")
+    st.session_state.setdefault("board_unfinished", True)
     only_incomplete = st.checkbox(
         "Show only units with unfinished stages",
-        value=True,
+        key="board_unfinished",
         help="Hide subject/sessions where every stage is complete, or held by the "
         "project. On by default so the board stays focused on what needs action.",
     )

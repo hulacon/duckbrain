@@ -2,8 +2,9 @@
 
 The map says what runs, in what order, where the data goes and how far along it
 is. A step's panel holds everything about that step: running it, its settings,
-what it reads and writes, its container and its command. A step that needs more
-room (importing, converting, reviewing) links to a page of its own.
+what it reads and writes, its container and its command. Every panel is laid out
+alike: on the left what the step is given, where nothing starts anything; on the
+right the only things that do; below both, the way to its subjects one by one.
 ``gui/pipeline_map.py`` draws, ``gui/run_panel.py`` launches, and
 ``gui/step_settings.py`` files each setting under its step.
 """
@@ -13,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import streamlit as st
+from streamlit.errors import StreamlitAPIException
 
 from duckbrain.config import (
     _load_toml,
@@ -39,9 +41,10 @@ from duckbrain.core.pipeline import (
 from duckbrain.core.qsiprep import QsiprepConfigError, output_resolution
 from duckbrain.core.recipe import TREES, Conflict, conflict, recorded, subjects_in
 from duckbrain.core.subject_fit import flags_conflict, version_conflict
-from duckbrain.core.surveyor import Status, discover_units, summarize
+from duckbrain.core.surveyor import discover_units
 from duckbrain.gui.components import (
     SETUP_PAGE,
+    STATUS_PAGE,
     enter_project,
     flush_toasts,
     not_ready,
@@ -71,6 +74,7 @@ from duckbrain.gui.step_settings import (
     unreadable_sessions,
     with_changes,
 )
+from duckbrain.gui.tally import review_tally, tally
 from duckbrain.slurm import monitor
 
 st.set_page_config(page_title="Pipeline — duckbrain", layout="wide")
@@ -109,13 +113,37 @@ ABOUT = {
     "shared": "What several steps use, for everyone who works on this project.",
 }
 
-#: Steps whose work is done on a page of its own. The rest are run from their panel.
+#: Work done on a page of its own: ``step: (page, button, what is there)``.
 PAGES = {
-    "ingested": ("2_Data_Ingestion.py", "Import scans"),
-    "converted": ("3_BIDS_Conversion.py", "Convert scans"),
-    "bids": ("3a_Project.py", "Manage the dataset"),
-    "review": ("5_QC_Overview.py", "Review runs"),
+    "ingested": (
+        "2_Data_Ingestion.py",
+        "Import scans",
+        "Match each scan folder to a subject, then copy it into the project.",
+    ),
+    "converted": (
+        "3_BIDS_Conversion.py",
+        "Check the series",
+        "Look at what each series will become before converting it.",
+    ),
+    "bids": (
+        "3a_Project.py",
+        "Manage the dataset",
+        "Write the participants list and dataset description, check the dataset against the "
+        "BIDS standard, and say what every session should contain.",
+    ),
+    "review": (
+        "5a_QC_Inspect.py",
+        "Review runs",
+        "Go through the runs one at a time and decide which to keep.",
+    ),
 }
+
+
+def go_to(page: str, label: str) -> None:
+    try:
+        st.switch_page(page)
+    except StreamlitAPIException:  # outside st.navigation (page tests)
+        st.caption(f"Would open: {label}")
 
 
 # ---- What needs attention ------------------------------------------------
@@ -313,7 +341,7 @@ def ask_first(pending: dict[str, Any]) -> None:
     st.subheader("Not saved yet: you already have results made another way")
     blocked = explain_new_folder(found, saved=False)
     keep, start, _ = st.columns([2, 2, 3])
-    if keep.button("Keep things as they are", type="primary", key="_keep", width="stretch"):
+    if keep.button("Keep things as they are", key="_keep", width="stretch"):
         del st.session_state["_map_pending"]
         st.session_state["_map_attempt"] = st.session_state.get("_map_attempt", 0) + 1
         st.rerun()
@@ -342,24 +370,11 @@ def _survey() -> dict[str, Any]:
     Reads every unit's outputs, seconds on a large project, and asks Slurm once.
     """
     matrix, jobs = survey_live(config, with_jobs=True)
-    stages, traffic = {}, {}
-    for stage, by in summarize(matrix).items():
-        done, partial = by[Status.COMPLETE.value], by[Status.PARTIAL.value]
-        total = done + partial + by[Status.MISSING.value]
-        if f"{stage}_job" in matrix:  # said once, by what its job is doing
-            idle = matrix[f"{stage}_job"] == ""
-            partial = int(((matrix[stage] == Status.PARTIAL.value) & idle).sum())
-        stages[stage] = (done, partial, total)
-        if stage in STAGE_SPECS and f"{stage}_job" in matrix:
-            # One job can cover several rows, so units are counted and not rows.
-            keys = ["subject"] if STAGE_SPECS[stage].unit == "subject" else ["subject", "session"]
-            states = matrix.drop_duplicates(keys)[f"{stage}_job"].value_counts()
-            traffic[stage] = tuple(int(states.get(s, 0)) for s in ("running", "queued", "failed"))
+    tallies = {stage: tally(matrix, stage, config) for stage in STAGE_SPECS}
     return {
         "at": time.time(),
         "stamp": stamp,
-        "stages": stages,
-        "traffic": traffic,
+        "tallies": {**tallies, "review": review_tally(config)},
         "matrix": matrix,
         "queued": len(monitor.own_jobs(jobs["active"])),
     }
@@ -370,12 +385,9 @@ stamp = project_config_path(project).stat().st_mtime
 # The last count stays up while a new one is taken; a different project's does not
 # (switching clears the session state).
 counted = st.session_state.get("_map_counted")
-progress, traffic = None, None
 stale = True
 if counted:
-    progress = {s: (done, total) for s, (done, _, total) in counted["stages"].items()}
-    traffic = counted["traffic"]
-    live = any(running or queued for running, queued, _ in traffic.values())
+    live = any(t.running or t.queued for t in counted["tallies"].values())
     stale = counted["stamp"] != stamp or time.time() - counted["at"] > (
         _FRESH_LIVE if live else _FRESH
     )
@@ -421,8 +433,7 @@ picked, toggled = pipeline_map(
     config,
     selected,
     {k: " ".join(v) for k, v in issues.items()},
-    progress,
-    traffic,
+    counted["tallies"] if counted else None,
     {step: given(config, step) for step in FIELDS},
 )
 if toggled:
@@ -438,9 +449,8 @@ if picked and picked != selected:
 
 
 def show_folders(title: str, folders: list[Folder]) -> None:
-    st.markdown(f"**{title}**")
     for folder in folders:
-        st.caption(f"{folder.what} · {folder.summary()}")
+        st.markdown(f"**{title}** · {folder.what} · {folder.summary()}")
         if folder.path:
             st.code(folder.path, language=None, wrap_lines=True)
 
@@ -450,25 +460,27 @@ def failures(stage: str) -> list[tuple[str, str]]:
 
 
 def show_progress(stage: str, called: str = "") -> None:
-    if not counted or stage not in counted["stages"]:
+    if not counted:
+        st.caption("Counting what is finished…")
         return
-    done, partial, total = counted["stages"][stage]
-    unit = "session" if any(ses for _, ses in discover_units(config["paths"])) else "subject"
-    if not total:
+    n = counted["tallies"].get(stage)
+    if n is None:
+        return
+    unit = "run" if stage == "review" else "subject"
+    if stage in STAGE_SPECS and STAGE_SPECS[stage].unit == "session":
+        unit = "session" if counted["matrix"]["session"].astype(bool).any() else "subject"
+    if not n.total:
         st.caption(f"No {unit} has anything for this step.")
         return
-    started = f", {partial} started" if partial else ""
-    states = zip(counted["traffic"].get(stage, ()), ("running", "queued", "failed"), strict=False)
-    jobs = "".join(f", {n} {state}" for n, state in states if n)
     # Words, not a bar: Streamlit draws bars in the theme's red, which reads as failure.
     st.markdown(
-        f"{called + ': ' if called else ''}**{done} of {total}** "
-        f"{unit}{'' if total == 1 else 's'} finished{started}{jobs}"
+        f"{f'**{called}** · ' if called else ''}{n.total} {unit}{'' if n.total == 1 else 's'}: "
+        f"{n.in_full()}"
     )
-    if counted["traffic"].get(stage, (0, 0, 0))[2]:
+    if n.failed:
         failed = [f"sub-{s}" + (f" ses-{e}" if e else "") for s, e in failures(stage)]
         more = f" and {len(failed) - 5} more" if len(failed) > 5 else ""
-        st.caption(f"Failed: {', '.join(failed[:5])}{more}. Their logs are on **Status**.")
+        st.caption(f"Failed: {', '.join(failed[:5])}{more}. The logs are in the details below.")
 
 
 def show_new_spaces() -> None:
@@ -539,13 +551,35 @@ def show_my_email() -> None:
         )
 
 
-def show_run(selected: str, stages: tuple[str, ...]) -> None:
-    if not counted:
-        st.caption("Looking at what is finished…")
+def show_actions(selected: str, stages: tuple[str, ...]) -> None:
+    """The right-hand panel: how far along, and everything that starts something."""
+    for stage in stages:
+        called = PASSES[stage].split(",")[0] if len(stages) > 1 else ""
+        show_progress("converted" if stage == "bids" else stage, called)
+    if selected in PAGES:
+        page, label, about = PAGES[selected]
+        st.caption(about)
+        if st.button(label, icon=":material/arrow_forward:", key="_go_work", width="stretch"):
+            go_to(f"views/{page}", label)
+    if selected in STAGE_SPECS and STAGE_SPECS[selected].is_slurm and counted:
+        if run_panel(config, stages, counted["matrix"], counted["queued"]):
+            counted["at"] = 0  # the jobs just sent are not in it
+            st.rerun()
+
+
+def show_details_button(selected: str, stages: tuple[str, ...]) -> None:
+    """Always the same thing: this step, one subject (for a review, one run) per row."""
+    if not st.button(
+        "Subject-level details", icon=":material/table_rows:", key="_go_details", width="stretch"
+    ):
         return
-    if run_panel(config, stages, counted["matrix"], counted["queued"]):
-        counted["at"] = 0  # the jobs just sent are not in it
-        st.rerun()
+    if selected == "review":
+        go_to("views/5_QC_Overview.py", "QC Overview")
+        return
+    # What Status's own filters read. The dataset is where every step's subjects are.
+    st.session_state["board_steps"] = [] if selected == "bids" else list(stages)
+    st.session_state["board_unfinished"] = False
+    go_to(STATUS_PAGE, "Status")
 
 
 def show_settings(selected: str) -> None:
@@ -560,17 +594,13 @@ def show_settings(selected: str) -> None:
 def show_files(selected: str) -> None:
     reads, writes = locations(config)[selected]
     if reads:
-        left, right = st.columns(2)
-        with left:
-            show_folders("Reads", reads)
-        with right:
-            show_folders("Writes", writes)
-    elif writes:
-        show_folders("Lives in", writes)
+        show_folders("Reads", reads)
+    if writes:
+        show_folders("Writes" if reads else "Lives in", writes)
     image = image_path(config, selected)
     if image:
         path, exists = image
-        st.caption("Container" if exists else "Container · not found")
+        st.markdown("**Container**" if exists else "**Container** · not found")
         st.code(path, language=None, wrap_lines=True)
     if selected not in NOT_STAGES:
         show_command(selected)
@@ -578,15 +608,7 @@ def show_files(selected: str) -> None:
 
 def show_step(selected: str) -> None:
     step, stages = STEPS[selected], passes(config, selected)
-    head, go = st.columns([3, 1], vertical_alignment="center")
-    head.subheader(step.name)
-    if selected in PAGES:
-        page, label = PAGES[selected]
-        with go:
-            try:
-                st.page_link(f"views/{page}", label=label, icon=":material/arrow_forward:")
-            except Exception:  # outside st.navigation (page tests); see `not_ready`
-                st.caption(label)
+    st.subheader(step.name)
     st.write(ABOUT[selected])
     odds = conflict(config, selected) if selected in TREES else None
     for issue in issues.get(selected, []):
@@ -597,7 +619,7 @@ def show_step(selected: str) -> None:
             st.markdown("**These settings don't match the results you have**")
             blocked = explain_new_folder([odds])
             if not odds.mixed:
-                st.caption("Or set them back under Settings.")
+                st.caption("Or set them back below.")
             if st.button("Start a new folder", key="_start_new", disabled=bool(blocked)):
                 if move_aside([odds.tree]):
                     st.rerun()
@@ -605,26 +627,22 @@ def show_step(selected: str) -> None:
         show_new_spaces()
     if selected == "review" and not is_on(config, "mriqc"):
         st.info("Without MRIQC you review from fMRIPrep's pictures, with fewer measures.")
-    for stage in stages:
-        called = PASSES[stage].split(",")[0] if len(stages) > 1 else ""
-        show_progress("converted" if stage == "bids" else stage, called)
-    if selected in NOT_STAGES:
-        show_files(selected)
-        if selected != "shared":
-            st.markdown("**Settings**")
+    if selected == "shared":  # nothing to start, and no subjects
         show_settings(selected)
-        if selected == "shared":
-            show_my_email()
+        show_my_email()
         return
-    run, settings, files = st.tabs(["Run", "Settings", "Files and command"], key="_map_tabs")
-    with run:
-        show_run(selected, stages)
-    with settings:
+    given_to, actions = st.columns([3, 2])
+    with given_to.container(border=True, key="_panel_settings"):
+        st.markdown("#### Settings and files")
         show_settings(selected)
-    with files:
         show_files(selected)
+    with actions.container(border=True, key="_panel_actions"):
+        st.markdown("#### Actions")
+        show_actions(selected, stages)
+    show_details_button(selected, stages)
 
 
+st.html("<style>.st-key-_panel_actions { background: #f5f6f8; }</style>")
 pending = st.session_state.get("_map_pending")
 with st.container(border=True):
     if pending and pending["project"] == project:

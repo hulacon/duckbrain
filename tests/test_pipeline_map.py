@@ -3,6 +3,7 @@
 import pytest
 
 from duckbrain.gui.pipeline_map import locations, map_data
+from duckbrain.gui.tally import Tally
 
 PATHS = {"bids_dir": "/p", "sourcedata_dir": "/p/sourcedata", "derivatives_dir": "/p/derivatives"}
 
@@ -70,9 +71,15 @@ def test_the_review_reads_only_what_the_project_makes():
 def test_the_jobs_under_a_box_fit_and_say_when_one_failed():
     """Both passes of fMRIPrep are one box, so their jobs are added up."""
     config = {"paths": PATHS, "fmriprep": {"subject_fit": True}}
-    traffic = {"fmriprep_fit": (1, 0, 0), "fmriprep": (2, 3, 1), "mriqc": (2, 0, 0)}
-    steps = {s["key"]: s for s in map_data(config, "", {}, None, traffic)["steps"]}
+    tallies = {
+        "fmriprep_fit": Tally(done=1, running=1),
+        "fmriprep": Tally(done=4, missing=2, running=2, queued=3, failed=1),
+        "mriqc": Tally(done=8, running=2),
+    }
+    steps = {s["key"]: s for s in map_data(config, "", {}, tallies)["steps"]}
+    assert steps["fmriprep"]["counts"] == "4 done, 2 missing"
     assert steps["fmriprep"]["jobs"] == "6 active, 1 failed"
-    assert steps["fmriprep"]["jobsFull"] == "3 running, 3 queued, 1 failed"
+    assert steps["fmriprep"]["inFull"] == "4 done, 2 missing, 2 running, 3 queued, 1 failed"
     assert steps["fmriprep"]["failed"] and not steps["mriqc"]["failed"]
+    assert steps["qsiprep"]["counts"] == "n/a"
     assert (steps["mriqc"]["jobs"], steps["qsiprep"]["jobs"]) == ("2 running", "")

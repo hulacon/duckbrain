@@ -400,7 +400,8 @@ def settings_form(config: Config, name: str, attempt: int = 0) -> dict[Key, Any]
         note.caption("Not saved yet: " + ", ".join(f.label for f in changed))
     # Never disabled: leaving a text box and pressing the button are one action to
     # the person, and a button that was disabled when they pressed ignores it.
-    if not button.button("Save", type="primary", key=f"_save_{name}", width="stretch"):
+    # Not a red button: on this page red starts something.
+    if not button.button("Save", key=f"_save_{name}", width="stretch"):
         return None
     changes = {}
     for field in changed:

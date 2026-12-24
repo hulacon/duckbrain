@@ -173,16 +173,25 @@ def _show_result(stage: str) -> None:
         st.code("\n".join(f"sbatch {shlex.quote(p)}" for p in result["made"]), language="bash")
 
 
-def _options(stage: str, config: Config) -> dict[str, Any]:
+def _options(stage: str, config: Config, again: bool) -> dict[str, Any]:
     """Choices that belong to one launch and not to the project."""
+    if stage == "converted":
+        return {
+            "force": st.checkbox(
+                "Write over files already converted",
+                again,
+                key=f"_run_force_{again}",
+                help="Needed to redo a session. Without it, dcm2bids leaves the files that are "
+                "there as they are.",
+            )
+        }
     if stage != "fmriprep" or config.get("fmriprep", {}).get("subject_fit"):
         return {}
-    only, reuse = st.columns(2)
     return {
-        "anat_only": only.checkbox(
+        "anat_only": st.checkbox(
             "Anatomy only", key="_run_anat_only", help="Process the T1w images and stop there."
         ),
-        "use_derivatives": reuse.checkbox(
+        "use_derivatives": st.checkbox(
             "Reuse the anatomy already processed",
             key="_run_reuse",
             help="Takes the subject's processed anatomy from an earlier run, from any of its "
@@ -195,9 +204,7 @@ def run_panel(config: Config, stages: tuple[str, ...], matrix: pd.DataFrame, que
     """Draw it. True when jobs were submitted, so what is running has changed."""
     stage = stages[0]
     if len(stages) > 1:
-        stage = st.radio(
-            "Pass", stages, format_func=PASSES.__getitem__, horizontal=True, key="_run_pass"
-        )
+        stage = st.radio("Pass", stages, format_func=PASSES.__getitem__, key="_run_pass")
     what = STAGE_SPECS[stage].unit
     if what == "session" and not matrix["session"].astype(bool).any():
         what = "subject"
@@ -234,7 +241,7 @@ def run_panel(config: Config, stages: tuple[str, ...], matrix: pd.DataFrame, que
         format_func=lambda x: f"{x} (finished)" if offered.get(x) in units.finished else x,
     )
     chosen = list(offered.values()) if everyone else [offered[p] for p in picked if p in offered]
-    params = _options(stage, config)
+    params = _options(stage, config, again)
     if redo := [u for u in chosen if u in units.finished]:
         st.warning(
             f"This writes over the results of {len(redo)} finished "
@@ -245,7 +252,7 @@ def run_panel(config: Config, stages: tuple[str, ...], matrix: pd.DataFrame, que
     if full:
         st.warning(full)
     count = f"{n} job{'' if n == 1 else 's'}" if n else "jobs"
-    run, export, _ = st.columns([2, 2, 3])
+    run, export = st.columns(2)
     go = run.button(
         f"Run {count}",
         type="primary",

@@ -448,7 +448,6 @@ def directory_picker(
             "Use this folder",
             icon=":material/check:",
             key=f"{key}_use",
-            type="primary",
             on_click=_commit,
         ):
             st.rerun(scope="app")  # propagate the new selection to the whole page

@@ -12,7 +12,7 @@ step the one it writes to. ``locations`` says where each really is.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -25,6 +25,7 @@ from duckbrain.core.ingestion import build_dcm_source_path
 from duckbrain.core.nordic import nordic_bids_input_dir
 from duckbrain.core.pipeline import effective_dependencies
 from duckbrain.core.qc import decisions_dir
+from duckbrain.gui.tally import Tally
 
 if TYPE_CHECKING:
     from streamlit.components.v2.types import ComponentRenderer
@@ -197,37 +198,39 @@ def locations(config: Config) -> dict[str, tuple[list[Folder], list[Folder]]]:
     }
 
 
-#: ``{stage: (units finished, units it applies to)}``.
-Progress = Mapping[str, tuple[int, int]]
-#: ``{stage: (running, queued, failed)}``, in units.
-Traffic = Mapping[str, tuple[int, int, int]]
+#: ``{stage: how far along it is}``.
+Tallies = Mapping[str, Tally]
 #: ``{step: (one line of what it is given, all of it)}``.
 Details = Mapping[str, tuple[str, str]]
 
 
-def _traffic(config: Config, step: str, traffic: Traffic) -> tuple[str, str, bool]:
-    """``(short, in full, whether any failed)`` for the jobs of *step*."""
-    of_step = [traffic.get(stage, (0, 0, 0)) for stage in passes(config, step)]
-    running, queued, failed = (sum(n) for n in zip(*of_step, strict=True))
-    parts = [(running, "running"), (queued, "queued"), (failed, "failed")]
-    full = ", ".join(f"{n} {word}" for n, word in parts if n)
-    short = full
-    if running and queued:  # no room for three
-        short = f"{running + queued} active" + (f", {failed} failed" if failed else "")
-    return short, full, bool(failed)
+def _counts(config: Config, step: str, tallies: Tallies) -> dict[str, Any]:
+    """The lines under a box. Both passes of an fMRIPrep are one box, so their jobs
+    are added up, and what counts as done is the last one's."""
+    of_step = [tallies.get(stage, Tally()) for stage in passes(config, step)]
+    jobs = Tally(
+        **{k: sum(getattr(t, k) for t in of_step) for k in ("running", "queued", "failed")}
+    )
+    jobs = replace(jobs, held=of_step[-1].held)
+    return {
+        "counts": of_step[-1].progress(),
+        "jobs": jobs.jobs(short=True),
+        "inFull": of_step[-1].in_full(),
+        "failed": bool(jobs.failed),
+        "filled": of_step[-1].done > 0,
+    }
 
 
 def map_data(
     config: Config,
     selected: str,
     issues: dict[str, str],
-    progress: Progress | None = None,
-    traffic: Traffic | None = None,
+    tallies: Tallies | None = None,
     details: Details | None = None,
 ) -> dict[str, Any]:
     """What the drawing needs: the steps, and the lines between those in use.
 
-    *progress* is ``None`` until the project has been surveyed, which takes seconds
+    *tallies* is ``None`` until the project has been surveyed, which takes seconds
     in a large one; the map is drawn first and says it is still counting.
     """
     external = bool(config.get("project", {}).get("external_bids"))
@@ -256,23 +259,14 @@ def map_data(
             version = " · ".join(filter(None, [version, "2 passes"]))
         places = where[key][0 if key == "ingested" else 1]
         folder = places[0] if places else Folder("", "")
-        given, all_given = (details or {}).get(key, ("", ""))
-        line, tally, filled = given, "", False
-        jobs, jobs_full, failed = _traffic(config, key, traffic or {})
+        line, all_given = (details or {}).get(key, ("", ""))
         if step.kind == "folder":
             line = folder.summary()
-            done, total = (progress or {}).get("converted", (0, 0))
-            if key == "bids" and not external and total:
-                line = f"{done} of {total} done"
-        elif key == "review":
-            filled = folder.count() > 0
-            tally = str(folder.count() or "")
-        elif progress is None:
-            tally = "…"
-        elif key in progress:
-            done, total = progress[key]
-            filled = done > 0
-            tally = f"{done}/{total}" if total else "n/a"
+        counts = {"counts": "", "jobs": "", "inFull": "", "failed": False, "filled": False}
+        if key not in ("bids", "shared"):  # dcm2bids, beside it, counts what is in it
+            counts["counts"] = "counting…"
+            if tallies is not None:
+                counts = _counts(config, key, tallies)
         steps.append(
             {
                 "key": key,
@@ -280,9 +274,6 @@ def map_data(
                 "blurb": step.blurb,
                 "line": line,
                 "about": all_given,
-                "jobs": jobs,
-                "jobsFull": jobs_full,
-                "failed": failed,
                 "col": step.col,
                 "row": step.row,
                 "kind": step.kind,
@@ -291,8 +282,7 @@ def map_data(
                 "folder": ""
                 if not folder.path or step.kind == "folder" or key == "converted"
                 else Path(folder.path).name,
-                "tally": tally,
-                "filled": filled,
+                **counts,
                 "path": folder.path,
                 "optional": step.switch is not None,
                 "on": key in on,
@@ -304,7 +294,7 @@ def map_data(
 
 _CSS = """
 .wrap{overflow-x:auto;font-family:var(--st-font)}
-.map{position:relative;width:1120px;height:482px}
+.map{position:relative;width:1120px;height:552px}
 svg{position:absolute;inset:0;pointer-events:none}
 path{fill:none;stroke:#9aa1ad;stroke-width:3;stroke-linecap:round}
 button{font:inherit;color:#16171d;cursor:pointer;text-align:left}
@@ -313,8 +303,9 @@ button:focus-visible{outline:3px solid #16171d;outline-offset:2px}
 border-radius:14px;display:flex;flex-direction:column;justify-content:center;gap:1px}
 .step b{font-size:15px;line-height:1.2}.step span,.step small{font-size:13px;line-height:1.3}
 .step span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.jobs{position:absolute;width:132px;font-size:13px;line-height:16px;padding:1px 8px;color:#16171d}
-.jobs.failed{color:#c62828;font-weight:700}
+.count{position:absolute;white-space:nowrap;font-size:13px;line-height:16px;
+padding:1px 8px;color:#16171d}
+.count.failed{color:#c62828;font-weight:700}
 .step.sel{border-color:#c62828}
 .step svg{position:static;width:18px;height:18px;flex:none}
 .step.folder{background:#dbe7f7;border-radius:4px 10px 10px 10px}
@@ -322,8 +313,8 @@ border-radius:14px;display:flex;flex-direction:column;justify-content:center;gap
 background:#dbe7f7;border-radius:6px 6px 0 0}
 .out{position:absolute;width:132px;height:26px;padding:0 8px;border:0;background:#dbe7f7;
 border-radius:0 0 10px 10px;display:flex;align-items:center;gap:5px;font-size:13px}
-.out svg{position:static;width:15px;height:15px;flex:none}.out i{margin-left:auto;font-style:normal;
-font-weight:700}.out.none{background:#f0f2f6;color:#5a5c63}
+.out svg{position:static;width:15px;height:15px;flex:none}
+.out.none{background:#f0f2f6;color:#5a5c63}
 .has{border-radius:14px 14px 0 0}
 .prep{background:#fff0b8}.func{background:#ffd9cc}.check{background:#cfeee3}.dwi{background:#dcd9f7}.shared{background:#f8d7e8}
 .human{background:#16171d;color:#fff}
@@ -339,7 +330,7 @@ font-size:14px}
 """
 
 _JS = """
-const W = 132, H = 70, CX = 164, CY = 122, X0 = 0, Y0 = 12, GAP = CX - W;
+const W = 132, H = 70, CX = 164, CY = 137, X0 = 0, Y0 = 12, GAP = CX - W;
 const at = s => [X0 + s.col * CX, Y0 + s.row * CY];
 const el = (tag, cls, text) => {
   const e = document.createElement(tag);
@@ -363,7 +354,7 @@ export default function ({ data, parentElement, setTriggerValue }) {
   const by = Object.fromEntries(data.steps.map(s => [s.key, s]));
   const NS = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(NS, 'svg');
-  svg.setAttribute('width', 1120); svg.setAttribute('height', 482);
+  svg.setAttribute('width', 1120); svg.setAttribute('height', 552);
   svg.setAttribute('aria-hidden', 'true');
   for (const [a, b] of data.edges) {
     const [ax, ay] = at(by[a]), [bx, by_] = at(by[b]);
@@ -399,20 +390,20 @@ export default function ({ data, parentElement, setTriggerValue }) {
       place(b); map.append(b);
       if (s.folder) {
         const f = el('button', 'out' + (s.filled ? '' : ' none'));
-        f.append(folderIcon(s.filled), el('span', '', s.folder + '/'), el('i', '', s.tally));
+        f.append(folderIcon(s.filled), el('span', '', s.folder + '/'));
         f.title = s.path;
-        f.setAttribute('aria-label', `${s.name} writes to ${s.path}`
-          + (/^\\d+\\/\\d+$/.test(s.tally) ? `, ${s.tally.replace('/', ' of ')} finished` : ''));
+        f.setAttribute('aria-label', `${s.name} writes to ${s.path}`);
         f.onclick = b.onclick;
         f.style.left = x + 'px'; f.style.top = y + H + 'px';
         map.append(f);
       }
-      if (s.jobs) {
-        const j = el('div', 'jobs' + (s.failed ? ' failed' : ''), s.jobs);
-        j.title = s.jobsFull;
-        j.style.left = x + 'px'; j.style.top = y + H + (s.folder ? 26 : 0) + 'px';
+      const lines = [[s.counts, ''], [s.jobs, s.failed ? ' failed' : '']].filter(l => l[0]);
+      lines.forEach(([text, cls], i) => {
+        const j = el('div', 'count' + cls, text);
+        j.title = s.inFull;
+        j.style.left = x + 'px'; j.style.top = y + H + (s.folder ? 26 : 0) + 17 * i + 'px';
         map.append(j);
-      }
+      });
     } else {
       const slot = el('div', 'slot', 'goes here');
       place(slot); map.append(slot); slotFor[s.key] = slot;
@@ -458,15 +449,14 @@ def pipeline_map(
     config: Config,
     selected: str,
     issues: dict[str, str],
-    progress: Progress | None = None,
-    traffic: Traffic | None = None,
+    tallies: Tallies | None = None,
     details: Details | None = None,
 ) -> tuple[str, str]:
     """Draw the map. Returns ``(step clicked, step added or removed)``, each maybe empty."""
     global _component
     drawing: dict[str, Any] = {
         "key": "pipeline_map",
-        "data": map_data(config, selected, issues, progress, traffic, details),
+        "data": map_data(config, selected, issues, tallies, details),
         "on_picked_change": lambda: None,
         "on_toggled_change": lambda: None,
     }
