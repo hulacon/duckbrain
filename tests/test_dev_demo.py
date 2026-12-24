@@ -1,0 +1,75 @@
+"""The made-up projects behind ``scripts/dev.sh``.
+
+What matters is that each scenario still opens (they are written against the
+config and pipeline code, and would rot unseen otherwise) and that a dev session
+cannot reach the cluster or delete somebody's folder.
+"""
+
+import importlib.util
+import os
+import subprocess
+import sys
+
+import pytest
+from streamlit.testing.v1 import AppTest
+
+from conftest import REPO_ROOT, page_path
+
+_spec = importlib.util.spec_from_file_location("dev_demo", REPO_ROOT / "scripts/dev_demo.py")
+dev_demo = importlib.util.module_from_spec(_spec)
+sys.modules["dev_demo"] = dev_demo  # its dataclass looks its own module up
+_spec.loader.exec_module(dev_demo)
+
+
+def _enter(monkeypatch, root, name):
+    for key, value in dev_demo.environment(root, name).items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setenv("PATH", f"{root / 'bin'}{os.pathsep}{os.environ['PATH']}")
+
+
+@pytest.mark.parametrize("name", list(dev_demo.SCENARIOS))
+def test_setup_opens_on_every_scenario(name, tmp_path, monkeypatch):
+    root = tmp_path / "dev"
+    dev_demo.build(root, name)
+    _enter(monkeypatch, root, name)
+    at = AppTest.from_file(page_path("src/duckbrain/gui/views/1_Project_Setup.py"))
+    at.run(timeout=60)
+    assert not at.exception
+
+
+def test_problems_shows_each_kind_of_warning(tmp_path, monkeypatch):
+    root = tmp_path / "dev"
+    dev_demo.build(root, "problems")
+    _enter(monkeypatch, root, "problems")
+    at = AppTest.from_file(page_path("src/duckbrain/gui/views/1_Project_Setup.py"))
+    at.run(timeout=60)
+    shown = " ".join(e.value for e in [*at.warning, *at.error])
+    for part in ("use_sessions", "Not a partition", "Container not found", "license"):
+        assert part in shown
+
+
+@pytest.mark.parametrize("command", ["sbatch", "scancel", "singularity", "apptainer"])
+def test_nothing_can_be_run_from_a_dev_session(command, tmp_path):
+    root = tmp_path / "dev"
+    dev_demo.build(root, "new-user")
+    result = subprocess.run([str(root / "bin" / command)], capture_output=True, text=True)
+    assert result.returncode != 0
+    assert "runs nothing" in result.stderr
+
+
+def test_a_folder_it_did_not_make_is_left_alone(tmp_path):
+    (tmp_path / "projects/ready").mkdir(parents=True)
+    with pytest.raises(SystemExit, match="something else"):
+        dev_demo.build(tmp_path, "ready")
+    assert (tmp_path / "projects/ready").exists()
+
+
+def test_keep_leaves_the_last_session_s_changes(tmp_path):
+    root = tmp_path / "dev"
+    dev_demo.build(root, "external")
+    mark = root / "projects/external/mark"
+    mark.touch()
+    dev_demo.build(root, "external", keep=True)
+    assert mark.exists()
+    dev_demo.build(root, "external")
+    assert not mark.exists()

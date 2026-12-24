@@ -305,6 +305,14 @@ there now lives in `docs/releasing.md`, which is also how you cut the next one.
   Streamlit on port 8501; the script prints the exact `ssh -L` tunnel command.
   Uses the `.conda-prefix` env if recorded (falling back to `.venv`) and sets
   `DUCKBRAIN_CONFIG_DIR`.
+- **GUI while editing it:** `bash scripts/dev.sh [scenario]` serves a made-up
+  project and reruns the page on every save; `--list` names the scenarios. No
+  Slurm job, no real data, and stub `sbatch`/`squeue`/`apptainer`, so nothing can
+  be submitted. The port and link do not change between runs, so one tunnel
+  lasts. `scripts/dev_shots.py OUT --pages setup` screenshots the same scenarios
+  into a small static site (needs a Python with Playwright). Work in a worktree:
+  the main checkout is what OnDemand serves. A new page state worth looking at is
+  a new entry in `scripts/dev_demo.py`.
 - **Config (project-dir-first, layered):** deep-merged in order —
   1. `config/base.toml` (shipped defaults; located via `DUCKBRAIN_CONFIG_DIR`)
   2. **user config** `~/.config/duckbrain/config.toml` (or `$DUCKBRAIN_USER_CONFIG`) —
