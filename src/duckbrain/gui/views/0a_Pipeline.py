@@ -308,7 +308,8 @@ def show_progress(stage: str) -> None:
         st.caption(f"No {unit} has anything for this step.")
         return
     started = f", {partial} started" if partial else ""
-    st.progress(done / total, f"{done} of {total} {unit}s finished{started}")
+    # Words, not a bar: Streamlit draws bars in the theme's red, which reads as failure.
+    st.markdown(f"**{done} of {total}** {unit}{'' if total == 1 else 's'} finished{started}")
 
 
 def show_command(stage: str) -> None:
