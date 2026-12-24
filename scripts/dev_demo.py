@@ -113,6 +113,8 @@ def _build_shared(root: Path) -> None:
     for name, version in VERSIONS.items():
         tool = name.removesuffix("_version")
         _touch(root / "containers" / f"{tool}-{version}.sif")
+    for older in ("fmriprep-25.2.5", "mriqc-24.0.0"):  # so there is a choice to make
+        _touch(root / "containers" / f"{older}.sif")
     _touch(root / "license.txt")
     for sub in range(1, 7):
         _touch(root / "dicoms/example_study" / f"DEMO{sub:03d}_20260101" / "Series_1_T1w/0001.dcm")

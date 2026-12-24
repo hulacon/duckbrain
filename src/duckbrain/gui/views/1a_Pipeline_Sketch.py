@@ -4,11 +4,20 @@ from pathlib import Path
 
 import streamlit as st
 
-from duckbrain.config import load_config, save_project_config
+from duckbrain.config import (
+    _load_toml,
+    load_config,
+    save_project_config,
+    save_user_config,
+    user_config_path,
+)
 from duckbrain.core.gnc import GncError, coefficient_file, gradunwarp_path
 from duckbrain.core.pipeline import resolve_container
+from duckbrain.core.qsiprep import output_resolution
 from duckbrain.gui.components import flush_toasts, queue_toast, session_project
 from duckbrain.gui.pipeline_map import STEPS, Folder, is_on, locations, pipeline_map
+from duckbrain.gui.step_settings import FIELDS, SHARED, image_path, settings_form
+from duckbrain.slurm.monitor import known_partitions
 
 st.set_page_config(page_title="Pipeline — duckbrain", layout="wide")
 flush_toasts()
@@ -62,7 +71,7 @@ def find_issues() -> dict[str, str]:
         if image is None or not image.exists():
             out[stage] = f"Version {version} is not in the containers folder."
     if is_on(config, "qsiprep") and has_diffusion and "qsiprep" not in out:
-        if not config.get("qsiprep", {}).get("output_resolution"):
+        if output_resolution(config) is None:
             out["qsiprep"] = "Choose an output voxel size. QSIPrep has no default for it."
     if is_on(config, "gnc"):
         try:
@@ -83,11 +92,50 @@ def save(section: str, key: str, value: object, said: str) -> None:
     st.rerun()
 
 
-issues = find_issues()
-st.title(config.get("project", {}).get("name") or "Pipeline")
+def shared_issues() -> list[str]:
+    paths, slurm = config.get("paths", {}), config.get("slurm", {})
+    out = []
+    if not slurm.get("account"):
+        out.append("No account is set, so jobs are charged to your default one.")
+    known = known_partitions()
+    for name in dict.fromkeys([slurm.get("partition"), slurm.get("partition_long")]):
+        if name and known and name not in known:
+            out.append(f"`{name}` is not a partition on this cluster.")
+    if not paths.get("containers_dir") or not Path(paths["containers_dir"]).is_dir():
+        out.append("The containers folder is not set, or does not exist.")
+    if not paths.get("fs_license") or not Path(paths["fs_license"]).is_file():
+        out.append("The FreeSurfer license is not set, or does not exist.")
+    return out
+
+
+issues, shared = find_issues(), shared_issues()
+title, common = st.columns([4, 1.3], vertical_alignment="center")
+title.title(config.get("project", {}).get("name") or "Pipeline")
+with common.popover(
+    f"Shared settings{f' ({len(shared)} to fix)' if shared else ''}",
+    icon=":material/tune:",
+    width="stretch",
+):
+    st.caption("Used by several steps, for everyone on this project.")
+    for issue in shared:
+        st.warning(issue)
+    if settings_form(config, project, "shared", SHARED):
+        queue_toast("Saved shared settings")
+        st.rerun()
+    st.divider()
+    mine = str(_load_toml(user_config_path()).get("slurm", {}).get("email", ""))
+    email = st.text_input("Email me about my jobs (only you)", mine, key="_map_email")
+    if email != mine:
+        changed = {"slurm": {"email": email}} if email else {}
+        save_user_config(changed, owned={"slurm": ("email",)})
+        queue_toast("Saved your email")
+        st.rerun()
+
 if issues:
     count = len(issues)
     st.markdown(f"**{count} step{'s need' if count > 1 else ' needs'} attention.** Click the red !")
+elif shared:
+    st.markdown("**Shared settings need attention**, at the top right.")
 else:
     st.markdown("**Ready to run.** Click a step to see or change it.")
 
@@ -143,12 +191,17 @@ with st.container(border=True):
             show_folders("Reads", reads)
     with right if reads else left:
         show_folders("Writes" if reads else "Lives in", writes)
-    if step.version:
-        section, key = step.version
-        current = str(config.get(section, {}).get(key, ""))
-        value = st.text_input("Version", current, key=f"_map_version_{selected}", width=240)
-        if value != current:
-            save(section, key, value, f"{step.name} set to {value}")
+    st.markdown("**Settings**")
+    if selected == "fmriprep_fit":
+        st.caption("It runs fMRIPrep, so its version and arguments are set there.")
+    if settings_form(config, project, selected, FIELDS[selected]):
+        queue_toast(f"Saved {step.name} settings")
+        st.rerun()
+    image = image_path(config, "fmriprep" if selected == "fmriprep_fit" else selected)
+    if image:
+        path, exists = image
+        st.caption("Container" if exists else "Container · not found")
+        st.code(path, language=None, wrap_lines=True)
     if step.switch and st.button(f"Remove {step.name}", icon=":material/close:"):
         st.session_state["_map_selected"] = "fmriprep"
         save(*step.switch, False, f"Removed {step.name}")
