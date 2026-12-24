@@ -76,8 +76,9 @@ ABOUT = {
     "mriqc": "Measures image quality on the raw scans, so you can spot bad runs before "
     "spending hours on fMRIPrep. Nothing waits for it.",
     "nordic": "Removes thermal noise before fMRIPrep. Add it only if your lab has decided to.",
-    "gnc": "Corrects distortion from the scanner's gradients, for images the scanner "
-    "saved uncorrected. It needs a coefficient file from your MR physicist.",
+    "gnc": "Corrects distortion from the scanner's gradients, for images the scanner saved "
+    "uncorrected. gradunwarp works out the correction and FSL applies it, as in the HCP "
+    "pipelines. It needs a coefficient file from your MR physicist.",
     "freesurfer": "Builds each brain's surfaces with FreeSurfer 8. Without it, fMRIPrep "
     "builds them itself, which suits most projects.",
     "fmriprep_fit": "Aligns all of a subject's sessions in one job. For studies that scan "

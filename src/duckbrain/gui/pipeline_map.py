@@ -60,7 +60,7 @@ STEPS: dict[str, Step] = {
         ("containers", "mriqc_version"),
     ),
     "nordic": Step("NORDIC", "Removes noise", 3, 1, "func", ("nordic", "use_nordic")),
-    "gnc": Step("Gradient fix", "Undoes warp", 4, 1, "func", ("gnc", "use_gnc")),
+    "gnc": Step("gradunwarp", "Undoes warping", 4, 1, "func", ("gnc", "use_gnc")),
     "freesurfer": Step(
         "FreeSurfer 8",
         "Builds surfaces",
