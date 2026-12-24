@@ -170,9 +170,18 @@ def _ready(root: Path, project: Path) -> None:
         _config(root, "Example study", project={"authors": ["Jane Doe", "Sam Roe"]}),
     )
     for i in range(1, 7):
-        _ingested(project, f"{i:02d}")
+        sub = f"{i:02d}"
+        _ingested(project, sub)
         if i <= 4:
-            _session(project, f"{i:02d}")
+            _session(project, sub)
+        if i <= 3:
+            _touch(
+                project / f"derivatives/mriqc/sub-{sub}/func/sub-{sub}_task-rest_bold.json", "{}"
+            )
+        if i <= 2:
+            _touch(
+                project / f"derivatives/fmriprep/sub-{sub}/anat/sub-{sub}_desc-preproc_T1w.nii.gz"
+            )
 
 
 def _unstated(root: Path, project: Path) -> None:

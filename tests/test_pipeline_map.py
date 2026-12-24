@@ -2,30 +2,65 @@
 
 import pytest
 
-from duckbrain.gui.pipeline_map import map_data
+from duckbrain.gui.pipeline_map import locations, map_data
+
+PATHS = {"bids_dir": "/p", "sourcedata_dir": "/p/sourcedata", "derivatives_dir": "/p/derivatives"}
 
 
 def _edges(**config):
-    return {tuple(edge) for edge in map_data(config, "fmriprep", {})["edges"]}
+    data = map_data({"paths": PATHS, **config}, "fmriprep", {})
+    return {tuple(edge) for edge in data["edges"]}
+
+
+def _reads(stage, **config):
+    return [f.path for f in locations({"paths": PATHS, **config})[stage][0]]
 
 
 def test_the_scans_reach_fmriprep_directly_beside_an_external_recon():
     edges = _edges(freesurfer={"use_external": True})
-    assert {("converted", "fmriprep"), ("freesurfer", "fmriprep")} <= edges
+    assert {("bids", "fmriprep"), ("freesurfer", "fmriprep")} <= edges
 
 
 def test_a_subject_fit_takes_over_what_fmriprep_waited_for():
     edges = _edges(fmriprep={"subject_fit": True}, freesurfer={"use_external": True})
-    assert {("converted", "fmriprep_fit"), ("freesurfer", "fmriprep_fit")} <= edges
+    assert {("bids", "fmriprep_fit"), ("freesurfer", "fmriprep_fit")} <= edges
     assert {a for a, b in edges if b == "fmriprep"} == {"fmriprep_fit"}
 
 
 def test_optional_steps_join_in_order():
     edges = _edges(nordic={"use_nordic": True}, gnc={"use_gnc": True})
-    assert {("converted", "nordic"), ("nordic", "gnc"), ("gnc", "fmriprep")} <= edges
+    assert {("bids", "nordic"), ("nordic", "gnc"), ("gnc", "fmriprep")} <= edges
 
 
 @pytest.mark.parametrize("tool", ["mriqc", "qsiprep"])
 def test_a_tool_left_out_has_no_lines(tool):
     assert (tool, "review") in _edges()
     assert not any(tool in edge for edge in _edges(**{tool: {f"use_{tool}": False}}))
+
+
+def test_an_existing_bids_dataset_has_nothing_before_it():
+    data = map_data({"paths": PATHS, "project": {"external_bids": True}}, "fmriprep", {})
+    assert not {"ingested", "converted"} & {step["key"] for step in data["steps"]}
+    assert not {"ingested", "converted"} & {end for edge in data["edges"] for end in edge}
+
+
+def test_fmriprep_is_shown_reading_what_its_job_reads():
+    """Against the builder's own answer, so a change there fails here."""
+    from duckbrain.core.pipeline import _fmriprep_input
+
+    assert _reads("fmriprep") == [_fmriprep_input({"paths": PATHS}, "01", "")[0]]
+
+
+def test_what_a_step_reads_follows_the_optional_steps():
+    nordic, gnc = {"use_nordic": True}, {"use_gnc": True, "unwarped_dir": "/scratch"}
+    assert _reads("fmriprep", nordic=nordic) == ["/p/derivatives/nordic/bids_format"]
+    assert _reads("gnc", nordic=nordic, gnc=gnc) == ["/p/derivatives/nordic"]
+    assert _reads("fmriprep", nordic=nordic, gnc=gnc) == ["/scratch/gnc-nordic/bids_format"]
+    assert _reads("mriqc", nordic=nordic, gnc=gnc) == ["/p"], "MRIQC grades the raw scans"
+
+
+def test_the_review_reads_only_what_the_project_makes():
+    assert _reads("review", mriqc={"use_mriqc": False}) == [
+        "/p/derivatives/fmriprep",
+        "/p/derivatives/qsiprep",
+    ]

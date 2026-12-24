@@ -8,7 +8,7 @@ from duckbrain.config import load_config, save_project_config
 from duckbrain.core.gnc import GncError, coefficient_file, gradunwarp_path
 from duckbrain.core.pipeline import resolve_container
 from duckbrain.gui.components import flush_toasts, queue_toast, session_project
-from duckbrain.gui.pipeline_map import STEPS, is_on, pipeline_map
+from duckbrain.gui.pipeline_map import STEPS, Folder, is_on, locations, pipeline_map
 
 st.set_page_config(page_title="Pipeline — duckbrain", layout="wide")
 flush_toasts()
@@ -19,7 +19,10 @@ if not project:
 config = load_config(project_dir=project)
 
 ABOUT = {
-    "ingested": "Where this study's scans come from.",
+    "ingested": "The scanner's own export. duckbrain copies it into your project and never "
+    "changes the original.",
+    "bids": "Your scans in the standard BIDS layout, at the top of the project folder. "
+    "Every later step reads from here, and nothing after dcm2bids changes the images.",
     "converted": "Turns scanner files into BIDS, the folder layout every later step reads.",
     "mriqc": "Measures image quality on the raw scans, so you can spot bad runs before "
     "spending hours on fMRIPrep. Nothing waits for it.",
@@ -101,24 +104,51 @@ if picked and picked != selected:
     st.session_state["_map_selected"] = picked
     st.rerun()
 
+#: Where the work of each step is done.
+PAGES = {
+    "ingested": ("2_Data_Ingestion.py", "Import scans"),
+    "converted": ("3_BIDS_Conversion.py", "Convert scans"),
+    "bids": ("3a_Project.py", "Manage the dataset"),
+    "gnc": ("0_Project_Status.py", "Run it from Status"),
+    "freesurfer": ("0_Project_Status.py", "Run it from Status"),
+    "fmriprep_fit": ("0_Project_Status.py", "Run it from Status"),
+    "review": ("5_QC_Overview.py", "Review runs"),
+}
+
+
+def show_folders(title: str, folders: list[Folder]) -> None:
+    st.markdown(f"**{title}**")
+    for folder in folders:
+        st.caption(f"{folder.what} · {folder.summary()}")
+        if folder.path:
+            st.code(folder.path, language=None, wrap_lines=True)
+
+
 step = STEPS[selected]
 with st.container(border=True):
-    st.subheader(step.name)
+    head, go = st.columns([3, 1], vertical_alignment="center")
+    head.subheader(step.name)
+    page, label = PAGES.get(selected, ("4_Preprocessing.py", f"Run {step.name}"))
+    with go:
+        st.page_link(f"views/{page}", label=label, icon=":material/arrow_forward:")
     st.write(ABOUT[selected])
     if selected in issues:
         st.warning(issues[selected])
+    if selected == "review" and not is_on(config, "mriqc"):
+        st.info("Without MRIQC you review from fMRIPrep's pictures, with fewer measures.")
+    reads, writes = locations(config)[selected]
+    left, right = st.columns(2)
+    with left:
+        if reads:
+            show_folders("Reads", reads)
+    with right if reads else left:
+        show_folders("Writes" if reads else "Lives in", writes)
     if step.version:
         section, key = step.version
         current = str(config.get(section, {}).get(key, ""))
         value = st.text_input("Version", current, key=f"_map_version_{selected}", width=240)
         if value != current:
             save(section, key, value, f"{step.name} set to {value}")
-    if selected == "ingested":
-        st.text_input("DICOM folder", config.get("dcm_source", {}).get("dir", ""), disabled=True)
-    if selected == "review":
-        if not is_on(config, "mriqc"):
-            st.info("Without MRIQC you review from fMRIPrep's pictures, with fewer measures.")
-        st.page_link("views/5_QC_Overview.py", label="Open QC", icon=":material/arrow_forward:")
     if step.switch and st.button(f"Remove {step.name}", icon=":material/close:"):
         st.session_state["_map_selected"] = "fmriprep"
         save(*step.switch, False, f"Removed {step.name}")

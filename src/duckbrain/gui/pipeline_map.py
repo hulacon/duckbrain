@@ -4,17 +4,25 @@ The picture is computed, never stored. Which steps run comes from the project's
 own on/off settings, and the lines come from ``effective_dependencies``, the
 function that decides what a launch waits for. So the map cannot show an order
 the jobs would not follow. That is also why a step has one place it can go.
+
+Folders are drawn as folders: the scanner's, the BIDS dataset, and under each
+step the one it writes to. ``locations`` says where each really is.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import streamlit as st
 
 from duckbrain.config import uses_tool
+from duckbrain.core.freesurfer import import_subjects_dir
+from duckbrain.core.gnc import GncError, gnc_bids_input_dir, gnc_dir
+from duckbrain.core.nordic import nordic_bids_input_dir
 from duckbrain.core.pipeline import effective_dependencies
+from duckbrain.core.qc import decisions_dir
 
 if TYPE_CHECKING:
     from duckbrain.config import Config
@@ -33,40 +41,41 @@ class Step:
 
 
 STEPS: dict[str, Step] = {
-    "ingested": Step("Scanner files", "DICOMs from LCNI", 0, 1, "data"),
+    "ingested": Step("Scanner files", "DICOMs", 0, 1, "folder"),
     "converted": Step(
         "dcm2bids", "Sorts into BIDS", 1, 1, "prep", version=("containers", "dcm2bids_version")
     ),
+    "bids": Step("BIDS dataset", "Your project", 2, 1, "folder"),
     "mriqc": Step(
         "MRIQC",
-        "Grades raw scans",
-        2,
+        "Grades scans",
+        3,
         0,
         "check",
         ("mriqc", "use_mriqc"),
         ("containers", "mriqc_version"),
     ),
-    "nordic": Step("NORDIC", "Removes noise", 2, 1, "func", ("nordic", "use_nordic")),
-    "gnc": Step("Gradient fix", "Undoes warping", 3, 1, "func", ("gnc", "use_gnc")),
+    "nordic": Step("NORDIC", "Removes noise", 3, 1, "func", ("nordic", "use_nordic")),
+    "gnc": Step("Gradient fix", "Undoes warp", 4, 1, "func", ("gnc", "use_gnc")),
     "freesurfer": Step(
         "FreeSurfer 8",
         "Builds surfaces",
-        3,
+        4,
         2,
         "func",
         ("freesurfer", "use_external"),
         ("freesurfer", "version"),
     ),
     "fmriprep_fit": Step(
-        "Subject fit", "Aligns sessions", 4, 1, "func", ("fmriprep", "subject_fit")
+        "Subject fit", "Aligns sessions", 5, 1, "func", ("fmriprep", "subject_fit")
     ),
     "fmriprep": Step(
-        "fMRIPrep", "Cleans up fMRI", 5, 1, "func", version=("containers", "fmriprep_version")
+        "fMRIPrep", "Cleans fMRI", 6, 1, "func", version=("containers", "fmriprep_version")
     ),
     "qsiprep": Step(
         "QSIPrep",
-        "Diffusion scans",
-        5,
+        "Diffusion",
+        6,
         3,
         "dwi",
         ("qsiprep", "use_qsiprep"),
@@ -74,7 +83,7 @@ STEPS: dict[str, Step] = {
     ),
     # Not a stage: no job runs it and nothing waits for it. It is drawn because
     # the pipeline isn't finished until somebody has looked.
-    "review": Step("Your review", "Keep or exclude", 6, 1, "human"),
+    "review": Step("Your review", "Keep or drop", 7, 1, "human"),
 }
 
 #: What a reviewer looks at, so what leads to the last step.
@@ -88,38 +97,124 @@ def is_on(config: Config, stage: str) -> bool:
     return switch is None or bool(config.get(switch[0], {}).get(switch[1], False))
 
 
+@dataclass(frozen=True)
+class Folder:
+    """One place a step reads from or writes to."""
+
+    what: str
+    path: str
+    #: What to count in it: ``sub-*`` folders, unless it is laid out otherwise.
+    pattern: str = "sub-*/"
+    unit: str = "subject"
+
+    def count(self) -> int:
+        try:
+            return sum(1 for _ in Path(self.path).glob(self.pattern)) if self.path else 0
+        except OSError:
+            return 0
+
+    def summary(self) -> str:
+        if not self.path:
+            return "Not set yet"
+        n = self.count()
+        return f"{n} {self.unit}{'' if n == 1 else 's'}" if n else "Nothing here yet"
+
+
+def locations(config: Config) -> dict[str, tuple[list[Folder], list[Folder]]]:
+    """``{step: (what it reads, what it writes)}`` for this project's settings.
+
+    What fMRIPrep reads follows ``pipeline._fmriprep_input``: the gradient-corrected
+    tree if there is one, else NORDIC's, else the BIDS dataset. MRIQC and QSIPrep
+    read the BIDS dataset whatever else is on.
+    """
+    paths = config["paths"]
+    out = Path(paths["derivatives_dir"])
+    scans = Folder(
+        "Scanner export", str(config.get("dcm_source", {}).get("dir", "")), "*/", "folder"
+    )
+    copied = Folder("Your copy of the scans", str(paths["sourcedata_dir"]))
+    bids = Folder("BIDS dataset", str(paths["bids_dir"]))
+    denoised = Folder("Denoised scans", str(out / "nordic"))
+    recon = Folder("Brain surfaces", str(import_subjects_dir(out)))
+    fmriprep = Folder("fMRIPrep results", str(out / "fmriprep"))
+    mriqc = Folder("Quality measures", str(out / "mriqc"))
+    qsiprep = Folder("QSIPrep results", str(out / "qsiprep"))
+    decisions = Folder("Your decisions", str(decisions_dir(config)), "*_decision.json", "run")
+
+    source = denoised if is_on(config, "nordic") else bids
+    try:
+        unwarped = str(gnc_bids_input_dir(config))
+    except GncError:
+        unwarped = ""
+    corrected = Folder("Corrected scans", unwarped)
+    if is_on(config, "gnc"):
+        functional = [corrected]
+    elif is_on(config, "nordic"):
+        functional = [Folder("Denoised scans", str(nordic_bids_input_dir(out)))]
+    else:
+        functional = [bids]
+    if is_on(config, "freesurfer"):
+        functional.append(recon)
+    results = {"mriqc": mriqc, "fmriprep": fmriprep, "qsiprep": qsiprep}
+    reviewed = [results[k] for k in _REVIEWED if is_on(config, k)]
+    return {
+        "ingested": ([scans], [copied]),
+        "converted": ([copied], [bids]),
+        "bids": ([], [bids]),
+        "mriqc": ([bids], [mriqc]),
+        "nordic": ([bids], [denoised]),
+        "gnc": ([source], [Folder("Warps and records", str(gnc_dir(config))), corrected]),
+        "freesurfer": ([bids], [recon]),
+        "fmriprep_fit": (functional, [fmriprep]),
+        "fmriprep": (functional, [fmriprep]),
+        "qsiprep": ([bids], [qsiprep]),
+        "review": (reviewed, [decisions]),
+    }
+
+
 def map_data(config: Config, selected: str, issues: dict[str, str]) -> dict[str, Any]:
     """What the drawing needs: the steps, and the lines between those in use."""
     external = bool(config.get("project", {}).get("external_bids"))
-    on = [s for s in STEPS if is_on(config, s) and not (external and s == "ingested")]
+    hidden = ("ingested", "converted") if external else ()
+    on = [s for s in STEPS if is_on(config, s) and s not in hidden]
     edges = [[s, "review"] for s in _REVIEWED if s in on]
+    if not external:
+        edges += [["ingested", "converted"], ["converted", "bids"]]
     for stage in on:
-        deps = [d for d in effective_dependencies(config, stage) if d in on]
+        if stage in ("ingested", "converted", "bids", "review"):
+            continue
+        deps = effective_dependencies(config, stage)
         # The fit takes what fMRIPrep would have, so those lines go to it alone. Only
         # the fit: fMRIPrep reads the scans themselves as well as FreeSurfer's recon,
         # and without the direct line the scans would seem to pass through FreeSurfer.
         fit = "fmriprep_fit"
         implied = set(effective_dependencies(config, fit)) if fit in deps else set()
-        edges += [[d, stage] for d in deps if d not in implied]
+        # Waiting for the conversion is reading the dataset it wrote.
+        edges += [["bids" if d == "converted" else d, stage] for d in deps if d not in implied]
+    where = locations(config)
     steps = []
     for key, step in STEPS.items():
-        if external and key == "ingested":
+        if key in hidden:
             continue
-        name, blurb = step.name, step.blurb
-        if external and key == "converted":
-            name, blurb = "Your BIDS data", "Already converted"
         version = ""
-        if step.version and not (external and key == "converted"):
+        if step.version:
             version = str(config.get(step.version[0], {}).get(step.version[1], ""))
+        folder = where[key][0 if key == "ingested" else 1][0]
         steps.append(
             {
                 "key": key,
-                "name": name,
-                "blurb": blurb,
+                "name": step.name,
+                "blurb": folder.summary() if step.kind == "folder" else step.blurb,
                 "col": step.col,
                 "row": step.row,
                 "kind": step.kind,
                 "version": version,
+                # dcm2bids writes the BIDS dataset, which has its own place on the map.
+                "folder": ""
+                if step.kind == "folder" or key == "converted"
+                else Path(folder.path).name,
+                "count": folder.count(),
+                "path": folder.path,
                 "optional": step.switch is not None,
                 "on": key in on,
                 "issue": issues.get(key, ""),
@@ -130,20 +225,29 @@ def map_data(config: Config, selected: str, issues: dict[str, str]) -> dict[str,
 
 _CSS = """
 .wrap{overflow-x:auto;font-family:var(--st-font)}
-.map{position:relative;width:1120px;height:432px}
+.map{position:relative;width:1120px;height:452px}
 svg{position:absolute;inset:0;pointer-events:none}
 path{fill:none;stroke:#9aa1ad;stroke-width:3;stroke-linecap:round}
 button{font:inherit;color:#16171d;cursor:pointer;text-align:left}
 button:focus-visible{outline:3px solid #16171d;outline-offset:2px}
-.step{position:absolute;width:134px;height:84px;padding:10px 12px;border:2px solid transparent;
+.step{position:absolute;width:118px;height:70px;padding:6px 10px;border:2px solid transparent;
 border-radius:14px;display:flex;flex-direction:column;justify-content:center;gap:1px}
-.step b{font-size:16px;line-height:1.2}.step span,.step small{font-size:13px;line-height:1.3}
+.step b{font-size:15px;line-height:1.2}.step span,.step small{font-size:13px;line-height:1.3}
 .step.sel{border-color:#c62828}
-.data{background:#e6e8ec}.prep{background:#fff0b8}.func{background:#ffd9cc}.check{background:#cfeee3}.dwi{background:#dcd9f7}
+.step svg{position:static;width:18px;height:18px;flex:none}
+.step.folder{background:#dbe7f7;border-radius:4px 10px 10px 10px}
+.step.folder::before{content:"";position:absolute;left:-2px;top:-10px;width:46px;height:10px;
+background:#dbe7f7;border-radius:6px 6px 0 0}
+.out{position:absolute;width:118px;height:26px;padding:0 8px;border:0;background:#dbe7f7;
+border-radius:0 0 10px 10px;display:flex;align-items:center;gap:5px;font-size:13px}
+.out svg{position:static;width:15px;height:15px;flex:none}.out i{margin-left:auto;font-style:normal;
+font-weight:700}.out.none{background:#f0f2f6;color:#5a5c63}
+.has{border-radius:14px 14px 0 0}
+.prep{background:#fff0b8}.func{background:#ffd9cc}.check{background:#cfeee3}.dwi{background:#dcd9f7}
 .human{background:#16171d;color:#fff}
 .issue::after{content:"!";position:absolute;top:-10px;right:-8px;width:24px;height:24px;
 border-radius:50%;background:#c62828;color:#fff;font-weight:700;display:grid;place-items:center}
-.slot{position:absolute;width:134px;height:84px;border:2px dashed #c62828;border-radius:14px;
+.slot{position:absolute;width:118px;height:70px;border:2px dashed #c62828;border-radius:14px;
 background:#fff;display:none;place-items:center;font-size:13px;color:#c62828}
 .slot.show{display:grid}
 .tray{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:8px;min-height:48px;
@@ -153,7 +257,7 @@ font-size:14px}
 """
 
 _JS = """
-const W = 134, H = 84, CX = 164, CY = 112, X0 = 0, Y0 = 6, GAP = CX - W;
+const W = 118, H = 70, CX = 143, CY = 112, X0 = 0, Y0 = 12, GAP = CX - W;
 const at = s => [X0 + s.col * CX, Y0 + s.row * CY];
 const el = (tag, cls, text) => {
   const e = document.createElement(tag);
@@ -161,13 +265,23 @@ const el = (tag, cls, text) => {
   if (text) e.textContent = text;
   return e;
 };
+const ICON = 'M1.5 3.5h4.2l1.4 1.6h7.4v7.9h-13z';
+const folderIcon = full => {
+  const NS = 'http://www.w3.org/2000/svg';
+  const v = document.createElementNS(NS, 'svg'), p = document.createElementNS(NS, 'path');
+  v.setAttribute('viewBox', '0 0 16 16'); v.setAttribute('aria-hidden', 'true');
+  p.setAttribute('d', ICON);
+  p.style.cssText = `fill:${full ? '#2f6db5' : 'none'};stroke:#2f6db5;stroke-width:1.3`;
+  v.append(p);
+  return v;
+};
 export default function ({ data, parentElement, setTriggerValue }) {
   const host = parentElement.querySelector('.wrap');
   const map = el('div', 'map'), tray = el('div', 'tray');
   const by = Object.fromEntries(data.steps.map(s => [s.key, s]));
   const NS = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(NS, 'svg');
-  svg.setAttribute('width', 1120); svg.setAttribute('height', 432);
+  svg.setAttribute('width', 1120); svg.setAttribute('height', 452);
   svg.setAttribute('aria-hidden', 'true');
   for (const [a, b] of data.edges) {
     const [ax, ay] = at(by[a]), [bx, by_] = at(by[b]);
@@ -188,7 +302,7 @@ export default function ({ data, parentElement, setTriggerValue }) {
     const place = e => { e.style.left = x + 'px'; e.style.top = y + 'px'; };
     if (s.on) {
       const b = el('button', `step ${s.kind}` + (s.key === data.selected ? ' sel' : '')
-        + (s.issue ? ' issue' : ''));
+        + (s.issue ? ' issue' : '') + (s.folder ? ' has' : ''));
       b.append(el('b', '', s.name), el('span', '', s.blurb));
       if (s.version) b.append(el('small', '', s.version));
       if (s.issue) b.title = s.issue;
@@ -200,6 +314,16 @@ export default function ({ data, parentElement, setTriggerValue }) {
         b.ondragend = () => { dragging = null; };
       }
       place(b); map.append(b);
+      if (s.folder) {
+        const f = el('button', 'out' + (s.count ? '' : ' none'));
+        f.append(folderIcon(s.count), el('span', '', s.folder + '/'), el('i', '', s.count || ''));
+        f.title = s.path;
+        f.setAttribute('aria-label', `${s.name} writes to ${s.path}, `
+          + (s.count ? `holding ${s.count}` : 'empty so far'));
+        f.onclick = b.onclick;
+        f.style.left = x + 'px'; f.style.top = y + H + 'px';
+        map.append(f);
+      }
     } else {
       const slot = el('div', 'slot', 'goes here');
       place(slot); map.append(slot); slotFor[s.key] = slot;
