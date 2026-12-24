@@ -1,28 +1,26 @@
-"""Page 0: Project Status — the pipeline cockpit.
+"""Status: every subject and session, and what state each step is in.
 
 Answers "what's done, what's half-done, what's running, what's left" across the
-whole project *and* lets you launch the next step per unit from one place.
+whole project. It starts no jobs: the Pipeline page does, and a cell that could
+be run again opens that page at its step with the subject picked.
 
 Two truths are fused (see ``core.pipeline.survey_live``): filesystem completion
 (graded by expected outputs, so a crashed run reads *partial* not done) and live
-SLURM state (so a job running *right now* reads *running*, never re-runnable).
-Run controls are dependency-gated by ``stage_runnable``. Ingestion is intentionally
-not launchable here (synchronous, maps raw folders → units); use Data Ingestion.
+SLURM state (so a job running *right now* reads *running*).
 
-The board *is* the launch surface: each SLURM cell is a status icon that opens a
-popover — ▶ to launch (params inline), or, when a job exists, a reference to that
-exact job (id + live squeue/sacct detail + log tail, and re-run when failed).
-The former separate Job Monitor is folded in as the "All SLURM jobs" panel (the
-catch-all for jobs not tied to a board cell) fed from the same single SLURM pull.
+A cell with something to say opens: a running, queued or failed one shows its
+job (id, live squeue/sacct detail, log, cancel), a partial one shows what is
+missing. "All SLURM jobs" lists the jobs that are tied to no cell, from the same
+single SLURM pull.
 """
 
 from __future__ import annotations
 
-from collections import defaultdict
 from typing import TYPE_CHECKING, Any
 
 import pandas as pd
 import streamlit as st
+from streamlit.errors import StreamlitAPIException
 
 if TYPE_CHECKING:
     from streamlit.delta_generator import DeltaGenerator
@@ -57,11 +55,9 @@ paths = config.get("paths", {})
 from duckbrain.core.checks import run_checks
 from duckbrain.core.consistency import check_consistency
 from duckbrain.core.pipeline import (
-    DEFAULT_OUTPUT_SPACES,
     SLURM_STAGES,
     STAGE_SPECS,
     LaunchBlock,
-    advance_one,
     launch_block,
     read_submissions,
     stage_ready,
@@ -69,10 +65,11 @@ from duckbrain.core.pipeline import (
     survey_live,
 )
 from duckbrain.core.surveyor import Status, stage_columns, summarize
-from duckbrain.gui.components import flush_toasts, queue_toast, show_error
-from duckbrain.gui.run_panel import queue_headroom
+from duckbrain.gui.components import PIPELINE_PAGE, flush_toasts, queue_toast, show_error
+from duckbrain.gui.run_panel import label as unit_name
+from duckbrain.gui.step_settings import PASSES
 
-# A launch or cancel on the previous run confirms itself here; see
+# A cancel on the previous run confirms itself here; see
 # `components.queue_toast` for why it cannot confirm itself at the call site.
 flush_toasts()
 
@@ -155,11 +152,6 @@ def _stage_title(stage: str) -> str:
     return _STAGE_TITLES.get(stage, stage.capitalize())
 
 
-def _job_title(stage: str) -> str:
-    """The stage as a thing to run. "Converted" names a state, not a job."""
-    return "BIDS conversion" if stage == "converted" else _stage_title(stage)
-
-
 def _cell(fs_val: str, job_val: str) -> str:
     """A live job overlay (running/queued/failed) wins the icon; else filesystem."""
     return _JOB_ICON.get(job_val) or _FS_ICON.get(fs_val, fs_val)
@@ -199,140 +191,33 @@ def _latest_jobs(config: Config) -> dict[tuple[str, str, str], str]:
     return out
 
 
-def _stage_params(
-    stage: str, config: Config, key_prefix: str, subject: str = "", session: str = ""
-) -> dict[str, Any]:
-    """Render (and return) the per-stage launch parameters. Same knobs the old
-    single-launch control exposed, now scoped to one cell's popover via key_prefix.
-
-    subject/session gate options that only make sense given what is already on
-    disk for that unit (currently anat reuse)."""
-    params: dict[str, Any] = {}
-    if stage == "fmriprep":
-        fp = config.get("fmriprep", {})
-        params["output_spaces"] = st.text_input(
-            "Output spaces",
-            value=" ".join(fp.get("output_spaces", DEFAULT_OUTPUT_SPACES)),
-            key=f"{key_prefix}_spaces",
-        )
-        # Both knobs name the SLURM allocation, not the fMRIPrep flags: --nprocs is
-        # the allocation's CPUs outright and --mem-mb is derived from its memory
-        # (config.tool_mem_gb), so raising either moves both of its numbers.
-        from duckbrain.config import MEM_HEADROOM_GB, get_slurm_resources
-        from duckbrain.gui.components import memory_box_default
-
-        fp_slurm = get_slurm_resources(config, "fmriprep")
-        params["nprocs"] = st.number_input(
-            "CPUs",
-            value=int(fp_slurm["cpus"]),
-            min_value=1,
-            key=f"{key_prefix}_nprocs",
-            help="The SLURM allocation, and fMRIPrep's --nprocs — one number, since "
-            "fMRIPrep counts --nprocs across all its processes.",
-        )
-        params["mem_gb"] = st.number_input(
-            "Memory (GB)",
-            value=memory_box_default(fp_slurm["memory"], "fMRIPrep"),
-            min_value=1,
-            key=f"{key_prefix}_mem",
-            help="The SLURM allocation. fMRIPrep is told "
-            f"{MEM_HEADROOM_GB} GB less, so a node overshooting its target stays "
-            "inside the allocation instead of being OOM-killed.",
-        )
-        params["anat_only"] = st.checkbox("Anat-only", key=f"{key_prefix}_anat")
-        # Reuse needs preprocessed anatomicals already on disk for this SUBJECT —
-        # any session, since the anat is typically acquired once and shared. Offering
-        # it otherwise submits a job that silently rebuilds the anat.
-        from duckbrain.core.fmriprep import anat_derivative_session, has_anat_derivatives
-
-        deriv_dir = config["paths"]["derivatives_dir"]
-        reusable = has_anat_derivatives(deriv_dir, subject) if subject else False
-        anat_ses = anat_derivative_session(deriv_dir, subject) if reusable else ""
-        # Name the source session: reusing another session's anat is the intended
-        # longitudinal behaviour, but silently is how it reads as a bug.
-        source = f"ses-{anat_ses}" if anat_ses else "this subject"
-        params["use_derivatives"] = st.checkbox(
-            "Reuse anat derivatives",
-            key=f"{key_prefix}_deriv",
-            disabled=not reusable,
-            help=f"Skips anat preprocessing and reuses the anatomicals already on disk "
-            f"for {source}. If you are re-running because the anat stage itself went "
-            "wrong, leave this off — it would reuse the bad anat."
-            if reusable
-            else f"No preprocessed anatomicals for sub-{subject} in any session yet — "
-            "run fMRIPrep with Anat-only first.",
-        )
-        params["extra_flags"] = st.text_input(
-            "Custom fMRIPrep flags", value=fp.get("extra_flags", ""), key=f"{key_prefix}_flags"
-        )
-    elif stage == "qsiprep":
-        from duckbrain.config import MEM_HEADROOM_GB, get_slurm_resources
-        from duckbrain.core.qsiprep import QsiprepConfigError, output_resolution
-        from duckbrain.gui.components import memory_box_default
-
-        qp = config.get("qsiprep", {})
-        # No default, on purpose: --output-resolution is a single interpolation
-        # and a study-level scientific choice, so an unset project gets an empty
-        # box and a submission that refuses rather than a number nobody chose.
-        # See config/base.toml's [qsiprep].
-        # A set value that is not a number raises; shown, not a crash of the
-        # board. The box starts empty, which submission refuses with its fix.
-        try:
-            resolution = output_resolution(config)
-        except QsiprepConfigError as exc:
-            st.error(str(exc))
-            resolution = None
-        params["output_resolution"] = st.text_input(
-            "Output resolution (mm)",
-            value="" if resolution is None else str(resolution),
-            key=f"{key_prefix}_res",
-            placeholder="Required",
-            help="The isotropic voxel size everything is resampled to. QSIPrep "
-            "requires it and has no default — a wrong value gives data that looks "
-            "usable and is wrongly sampled, so duckbrain will not guess one. Set it "
-            "once in the project's code/duckbrain.toml to stop retyping it.",
-        )
-        qp_slurm = get_slurm_resources(config, "qsiprep")
-        params["nprocs"] = st.number_input(
-            "CPUs",
-            value=int(qp_slurm["cpus"]),
-            min_value=1,
-            key=f"{key_prefix}_nprocs",
-            help="The SLURM allocation, and QSIPrep's --nprocs — one number.",
-        )
-        params["mem_gb"] = st.number_input(
-            "Memory (GB)",
-            value=memory_box_default(qp_slurm["memory"], "QSIPrep"),
-            min_value=1,
-            key=f"{key_prefix}_mem",
-            help=f"The SLURM allocation. QSIPrep is told {MEM_HEADROOM_GB} GB less.",
-        )
-        params["extra_flags"] = st.text_input(
-            "Custom QSIPrep flags", value=qp.get("extra_flags", ""), key=f"{key_prefix}_flags"
-        )
-    elif stage == "converted":
-        params["force"] = st.checkbox(
-            "Force re-convert (dcm2bids --force)", key=f"{key_prefix}_force"
-        )
-    return params
-
-
-def _launch(
-    stage: str,
-    sub: str,
-    ses: str,
-    config: Config,
-    params: dict[str, Any],
-    *,
-    verb: str = "Submitted",
-) -> None:
-    """Submit one stage for one unit, queue a confirmation, and rerun the fragment."""
+def _open_pipeline(stage: str, row: pd.Series, config: Config, key: str) -> None:
+    """The way to running this cell again, where it can be. Nothing starts here."""
+    if not stage_runnable(row, stage, config):
+        return
+    if not st.button(
+        "Run it again from Pipeline",
+        icon=":material/arrow_forward:",
+        key=key,
+        help="Opens the step with this one picked. Nothing starts until you press Run there.",
+    ):
+        return
+    unit = (
+        str(row["subject"]),
+        str(row["session"]) if STAGE_SPECS[stage].unit == "session" else "",
+    )
+    # What the Pipeline page's own widgets read.
+    st.session_state.pop("_map_counted", None)  # its survey may predate this failure
+    st.session_state["_map_selected"] = "fmriprep" if stage == "fmriprep_fit" else stage
+    if stage in PASSES:
+        st.session_state["_run_pass"] = stage
+    for again in (True, False):
+        st.session_state[f"_run_all_{stage}_{again}"] = False
+    st.session_state[f"_run_units_{stage}"] = [unit_name(unit)]
     try:
-        job_id = advance_one(config, stage, sub, ses, **params)
-        queue_toast(f"{verb} {_stage_title(stage)} for {_unit_label(sub, ses)} — job {job_id}")
-        st.rerun()
-    except Exception as e:
-        show_error("Could not launch", e)
+        st.switch_page(PIPELINE_PAGE)
+    except StreamlitAPIException:  # outside st.navigation (page tests)
+        st.caption("Would open: Pipeline")
 
 
 def _conversion_problems(config: Config, sub: str, ses: str) -> None:
@@ -345,38 +230,26 @@ def _conversion_problems(config: Config, sub: str, ses: str) -> None:
     if state.status == FAILED:
         st.caption(
             "The conversion check found this. Correct the reviewed config if it is wrong, "
-            "delete the files named here, then convert again with Force re-convert ticked."
+            "delete the files named here, then convert again on Pipeline with **Write over files "
+            "already converted** ticked."
         )
     elif state.status == UNCHECKED:
         st.caption("The converted BOLD files have not been checked.")
 
 
-def _run_popover(row: pd.Series, stage: str, config: Config) -> None:
+def _partial_popover(row: pd.Series, stage: str, config: Config) -> None:
+    """How partial. Without the count it reads as an unexplained "not done"."""
     from duckbrain.core.surveyor import run_progress
 
     sub, ses = str(row["subject"]), str(row["session"])
-    st.markdown(f"**Run {_job_title(stage)}** — {_unit_label(sub, ses)}")
-    # A partial cell has to say how partial. Without the count it reads as an
-    # unexplained "not done" and the operator goes and counts files by hand.
-    if row.get(stage) == "partial":
-        progress = run_progress(config, stage, sub, ses)
-        if progress:
-            done, total = progress
-            st.warning(
-                f"{done} of {total} expected outputs present — {total - done} still missing."
-            )
-        if stage == "converted":
-            _conversion_problems(config, sub, ses)
-    params = _stage_params(
-        stage, config, key_prefix=f"run_{stage}_{sub}_{ses}", subject=sub, session=ses
-    )
-    if st.button(
-        f"Run {_job_title(stage)}",
-        icon=":material/play_arrow:",
-        type="primary",
-        key=f"runbtn_{stage}_{sub}_{ses}",
-    ):
-        _launch(stage, sub, ses, config, params)
+    st.markdown(f"**{_FS_ICON['partial']}** — {_stage_title(stage)} · {_unit_label(sub, ses)}")
+    progress = run_progress(config, stage, sub, ses)
+    if progress:
+        done, total = progress
+        st.warning(f"{done} of {total} expected outputs present — {total - done} still missing.")
+    if stage == "converted":
+        _conversion_problems(config, sub, ses)
+    _open_pipeline(stage, row, config, f"again_{stage}_{sub}_{ses}")
 
 
 def _job_popover(
@@ -386,13 +259,12 @@ def _job_popover(
     latest_jobs: dict[tuple[str, str, str], str],
     log_dir: str,
     jobs_by_id: dict[str, JobInfo],
-    runnable: bool,
     job_state: str,
     blocked: LaunchBlock | None = None,
 ) -> None:
     """A cell with a SLURM job (running / queued / failed) — a reference to the
     exact job: its id + live squeue/sacct detail (state, node, elapsed, reason,
-    exit) + the log tail, and a re-run for a failed stage. Running/queued show the
+    exit) + the log tail, and the way to running a failed one again. Running/queued show the
     *live* partial log, so a "pending"/"running" cell answers "what is it doing?"."""
     from duckbrain.slurm.monitor import find_job_logs, job_log
 
@@ -455,21 +327,11 @@ def _job_popover(
         # The job fails when its conversion check does; the log tail names the
         # files too, but among everything else the job printed.
         _conversion_problems(config, sub, ses)
-    if runnable:  # a failed stage is re-runnable; running/queued are gated
-        st.divider()
-        params = _stage_params(
-            stage, config, key_prefix=f"re_{stage}_{sub}_{ses}", subject=sub, session=ses
-        )
-        if st.button(
-            f"Re-run {stage}",
-            icon=":material/refresh:",
-            type="primary",
-            key=f"rerun_{stage}_{sub}_{ses}",
-        ):
-            _launch(stage, sub, ses, config, params, verb="Re-submitted")
-    elif blocked is not None:
+    if blocked is not None:
         st.divider()
         st.info(blocked.reason)
+    elif job_state == "failed":
+        _open_pipeline(stage, row, config, f"again_{stage}_{sub}_{ses}")
     elif job_state in ("running", "queued") and job_id and _someone_elses(info):
         # The board shows every project member's jobs, but scancel only works on
         # your own: say whose it is instead of offering a button that fails.
@@ -505,147 +367,6 @@ def _someone_elses(info: JobInfo | None) -> bool:
     return info is not None and bool(info.user) and info.user != current_user()
 
 
-def _describe_units(units: list[pd.Series]) -> tuple[str, str]:
-    """What a bulk run covers: a short scope for its title, and the list under it.
-
-    The list names every unit, unless subjects have several sessions each, where
-    it runs to hundreds and hides what matters: which subjects, and how much of
-    each.
-    """
-    per_subject: dict[str, int] = {}
-    for r in units:
-        per_subject[str(r["subject"])] = per_subject.get(str(r["subject"]), 0) + 1
-    if len(per_subject) == 1:
-        scope = f"1 subject (sub-{next(iter(per_subject))})"
-    else:
-        scope = f"{len(per_subject)} subjects"
-    if any(r["session"] for r in units):
-        scope += f", {len(units)} session(s)"
-    if 1 < len(per_subject) < len(units):
-        return scope, ", ".join(
-            f"sub-{s} × {n}" if n > 1 else f"sub-{s}" for s, n in per_subject.items()
-        )
-    return scope, ", ".join(_unit_label(str(r["subject"]), str(r["session"])) for r in units)
-
-
-def _bulk_popover(
-    stage: str,
-    units: list[pd.Series],
-    config: Config,
-    queued: int,
-    *,
-    place: str = "",
-    filters: str = "",
-) -> None:
-    """Run every currently-runnable unit in *units* for one stage (guarded).
-
-    Opened from a column header, or from a subject's own label (*place* is then
-    the subject, which keeps the two popovers' widgets apart). *filters*
-    describes the board's filters, empty when there are none.
-
-    Submission is a blocking sequential loop — one sbatch per unit, ~0.2-1 s each
-    — so at 100 subjects the GUI would sit dead for a minute or more with nothing
-    on screen. It reports like the Conversion page's bulk path instead: a
-    progress bar while it runs and one row per unit when it is done, so a
-    submission that half-worked says *which* half (`#42.4`).
-    """
-    n = len(units)
-    scope, listing = _describe_units(units)
-    at = f"{stage}_{place}" if place else stage
-    st.markdown(f"**Run all {_job_title(stage)}** — {scope}")
-    if filters:
-        st.caption(f":material/filter_alt: Limited to the board's filters: {filters}.")
-    st.caption(f"{n} ready: {listing}")
-    st.caption("Bulk runs use config-default parameters. For per-unit knobs, open a cell.")
-    too_many = queue_headroom(config, n, queued)
-    if too_many:
-        st.error(too_many)
-    # Per-stage confirm key so ticking one column can't arm another; and per
-    # filter, so a tick given for one subject isn't still set when the filter is
-    # cleared and the same button means every subject.
-    confirm = st.checkbox(
-        f"Yes — submit {n} {_job_title(stage)} job(s)",
-        key=f"bulk_confirm_{at}" + (f"_{filters}" if filters else ""),
-    )
-    if st.button(
-        f":material/fast_forward: Run all {n} {_job_title(stage)}",
-        type="primary",
-        disabled=not confirm or bool(too_many),
-        key=f"bulk_run_{at}",
-    ):
-        _bulk_submit(stage, units, config, place=place)
-    last = st.session_state.get(_bulk_results_key(stage, place))
-    if last:
-        st.caption("Last bulk run of this stage: not every unit was submitted.")
-        st.dataframe(pd.DataFrame(last), width="stretch", hide_index=True)
-        if st.button("Dismiss", key=f"bulk_dismiss_{at}"):
-            st.session_state.pop(_bulk_results_key(stage, place), None)
-            st.rerun()
-
-
-def _bulk_submit(stage: str, units: list[pd.Series], config: Config, *, place: str = "") -> None:
-    """Submit every unit, reporting progress and one result row each."""
-    from duckbrain.slurm.monitor import is_submit_limit_rejection
-
-    n = len(units)
-    progress = st.progress(0.0, text=f"Submitting {n} {_job_title(stage)} job(s)…")
-    results: list[dict[str, str]] = []
-    ok = 0
-    for i, r in enumerate(units):
-        sub, ses = str(r["subject"]), str(r["session"])
-        label = _unit_label(sub, ses)
-        try:
-            job_id = advance_one(config, stage, sub, ses)
-            results.append({"unit": label, "job": job_id, "result": "submitted"})
-            ok += 1
-        except Exception as e:
-            results.append({"unit": label, "job": "—", "result": f"error: {e}"})
-            # A full queue rejects every job still to come, so continuing turns
-            # one fact into 200 copies of itself. Stop and say what was skipped.
-            if is_submit_limit_rejection(str(e)):
-                for skipped in units[i + 1 :]:
-                    results.append(
-                        {
-                            "unit": _unit_label(str(skipped["subject"]), str(skipped["session"])),
-                            "job": "—",
-                            "result": "not attempted — SLURM refused the one before it",
-                        }
-                    )
-                break
-        progress.progress((i + 1) / n, text=f"Submitting {_job_title(stage)}: {i + 1}/{n}")
-    progress.empty()
-
-    # Kept in session state and drawn by _bulk_popover, not here: the rerun
-    # that refreshes the board after any success threw away a table drawn in
-    # this run, so a partial submission lost the rows saying which units
-    # failed. Kept only when something failed, and replaced by the next bulk
-    # run of this stage.
-    if ok < n:
-        st.session_state[_bulk_results_key(stage, place)] = results
-    else:
-        st.session_state.pop(_bulk_results_key(stage, place), None)
-    queue_toast(f"Submitted {ok}/{n} {_job_title(stage)} job(s)")
-    if ok:
-        st.rerun()
-
-
-def _bulk_results_key(stage: str, place: str = "") -> str:
-    return f"bulk_results_{stage}" + (f"_{place}" if place else "")
-
-
-def _subject_popover(
-    subject: str, by_stage: dict[str, list[pd.Series]], config: Config, queued: int, filters: str
-) -> None:
-    """Run one stage for every ready session of one subject, from its label."""
-    stage = st.selectbox(
-        f"Stage to run for sub-{subject}",
-        list(by_stage),
-        format_func=_stage_title,
-        key=f"subjstage_{subject}",
-    )
-    _bulk_popover(stage, by_stage[stage], config, queued, place=subject, filters=filters)
-
-
 #: Cell popover keys. Their real job is to be the *open-state* handle: a
 #: state-tracking popover parks its open/closed flag in ``st.session_state`` under
 #: this key, which is how a test opens one and how the state survives the
@@ -671,32 +392,25 @@ def _render_cell(
     row: pd.Series,
     stage: str,
     config: Config,
-    runnable_map: dict[tuple[str, str, str], bool],
     latest_jobs: dict[tuple[str, str, str], str],
     log_dir: str,
     jobs_by_id: dict[str, JobInfo],
     blocked_map: dict[tuple[str, str, str], LaunchBlock],
 ) -> None:
-    """One matrix cell: status icon, upgraded to a popover when there's an action.
+    """One matrix cell: a status icon, which opens where there is more to say.
 
-    - running / queued / failed -> job-reference popover (id + live detail + log;
-      re-run when the stage is failed/runnable). A "pending" cell thus links to
-      the exact SLURM job instead of being a dead badge.
-    - runnable (missing, deps met) -> ▶ popover with the stage's launch params
+    - running / queued / failed -> the exact SLURM job: id, live detail, log
     - held back by the project -> static "held" icon, with the reason on hover
-    - otherwise (complete / gated) -> static icon, in place (never vanishes).
+    - partial -> how much is there and what is missing
+    - otherwise -> static icon.
 
     **The body runs only while the popover is open**, which is not Streamlit's
     default: an ``on_change="ignore"`` popover computes its whole content on
     every render and ships it to the browser closed. That is affordable for one
-    cell and not for a board — a running cell globs and reads its SLURM logs, a
-    runnable fMRIPrep cell walks the derivatives tree twice asking whether this
-    subject has anatomicals to reuse, and the board redraws inside a 30 s
-    fragment. At 100 subjects it was doing all of that ~200 times a refresh for
-    content nobody had asked to see. ``on_change="rerun"`` makes opening and
-    closing a state change, so ``.open`` can be read and the work deferred to
-    the one cell the operator actually clicked (`#42.2`, and the half of DB-010
-    that never shipped).
+    cell and not for a board: a running cell globs and reads its SLURM logs, and
+    the board redraws inside a 30 s fragment. ``on_change="rerun"`` makes opening
+    and closing a state change, so ``.open`` can be read and the work deferred to
+    the one cell the operator actually clicked (`#42.2`).
     """
     fs = row.get(stage, "")
     job = row.get(f"{stage}_job", "")
@@ -705,22 +419,19 @@ def _render_cell(
         col.markdown(icon)
         return
     sub, ses = str(row["subject"]), str(row["session"])
-    runnable = runnable_map.get((sub, ses, stage), False)
     blocked = blocked_map.get((sub, ses, stage))
     if job in ("running", "queued", "failed"):
         pop = _lazy_popover(col, _emoji(icon), stage, sub, ses)
         if pop.open:
             with pop:
-                _job_popover(
-                    row, stage, config, latest_jobs, log_dir, jobs_by_id, runnable, job, blocked
-                )
+                _job_popover(row, stage, config, latest_jobs, log_dir, jobs_by_id, job, blocked)
     elif blocked is not None:
         col.markdown(_BLOCK_ICON[blocked.kind], help=blocked.reason)
-    elif runnable:
-        pop = _lazy_popover(col, f":material/play_arrow: {_emoji(icon)}", stage, sub, ses)
+    elif fs == Status.PARTIAL.value:
+        pop = _lazy_popover(col, icon, stage, sub, ses)
         if pop.open:
             with pop:
-                _run_popover(row, stage, config)
+                _partial_popover(row, stage, config)
     else:
         col.markdown(icon)
 
@@ -776,10 +487,6 @@ def _paginate(view: pd.DataFrame) -> pd.DataFrame:
     rendering several hundred rows of widgets per refresh, and the
     `only_incomplete` filter is no help precisely mid-study, when most rows *are*
     incomplete (`#42.6`).
-
-    Bulk submission is unaffected by design: `runnable_by_stage` is built from
-    every filtered row before this, so a column's "run all" never means "run
-    this page".
     """
     pages = (len(view) + _PAGE_SIZE - 1) // _PAGE_SIZE
     if pages <= 1:
@@ -802,10 +509,7 @@ def _paginate(view: pd.DataFrame) -> pd.DataFrame:
     )
     start = (page - 1) * _PAGE_SIZE
     shown = view.iloc[start : start + _PAGE_SIZE]
-    st.caption(
-        f"Units {start + 1}–{start + len(shown)} of {len(view)} — page {page} of {pages}. "
-        "Run all, under a stage's name, covers every page of what the filters show."
-    )
+    st.caption(f"Units {start + 1}–{start + len(shown)} of {len(view)} — page {page} of {pages}.")
     return shown
 
 
@@ -954,8 +658,8 @@ def _submission_log(config: Config) -> None:
         subs = read_submissions(config, limit=25)
         if subs.empty:
             st.caption(
-                "No submissions recorded yet. Jobs launched here (and from the "
-                "stage pages) are appended to `code/logs/submissions.tsv` — a record "
+                "No submissions recorded yet. Jobs launched from Pipeline "
+                "are appended to `code/logs/submissions.tsv` — a record "
                 "that outlives sacct's ~7-day window."
             )
         else:
@@ -1212,10 +916,7 @@ def dashboard() -> None:
     # next to the board they judge.
     _outcome_checks_section(config)
 
-    # ---- Actionable status board ----
-    # One board instead of three blocks: the matrix cells ARE the launch controls.
-    # A cell upgrades to a popover when it has an action (run / failed: log + re-run);
-    # a gated cell keeps its icon in place rather than vanishing from a dropdown.
+    # ---- The board ----
     st.header("Subjects")
     st.session_state.setdefault("board_unfinished", True)
     only_incomplete = st.checkbox(
@@ -1232,7 +933,7 @@ def dashboard() -> None:
             "board_subjects",
             format_func=lambda s: f"sub-{s}",
             placeholder="All subjects",
-            help="Limits the rows below, and every **Run all**, to these subjects.",
+            help="Limits the rows below to these subjects.",
         )
     with c_stages:
         only_stages = _filter_choice(
@@ -1242,8 +943,7 @@ def dashboard() -> None:
             format_func=_stage_title,
             placeholder="Any stage",
             disabled=not only_incomplete,
-            help="Limits the rows below, and every **Run all**, to units with work left "
-            "in one of these stages.",
+            help="Limits the rows below to units with work left in one of these stages.",
         )
 
     view = matrix
@@ -1271,30 +971,6 @@ def dashboard() -> None:
         view = view[pd.Series(keep, index=view.index, dtype=bool)]
     filtered = "; ".join(filters)
 
-    # Runnable (unit, stage) universe — computed over every row the filters show,
-    # on every page, so a column's bulk run covers what the board shows and
-    # nothing it hides. Indexed for O(1) per-cell lookup. stage_runnable enforces
-    # deps + no-double-submit, so a running/queued/complete cell is never offered.
-    runnable_map: dict[tuple[str, str, str], bool] = {}
-    runnable_by_stage: defaultdict[str, list[pd.Series]] = defaultdict(list)
-    seen_subject_units: set[tuple[str, str]] = set()
-    for _, row in view.iterrows():
-        for stage in SLURM_STAGES:
-            if stage in matrix.columns and stage_runnable(row, stage, config):
-                runnable_map[(str(row["subject"]), str(row["session"]), stage)] = True
-                # A subject-level stage (freesurfer) covers every session row of
-                # the subject with one job, so the bulk list takes one entry per
-                # subject — otherwise "run all" submits one duplicate recon per
-                # session. Per-cell launches stay offered on every row; the
-                # duplicates there are absorbed by advance_one dropping the
-                # session and the job overlay marking all rows once one runs.
-                if STAGE_SPECS[stage].unit == "subject":
-                    key = (stage, str(row["subject"]))
-                    if key in seen_subject_units:
-                        continue
-                    seen_subject_units.add(key)
-                runnable_by_stage[stage].append(row)
-
     if n_held_only:
         st.caption(
             f"{_emoji(_BLOCK_ICON['held'])} {n_held_only} unit(s) hidden: all their unfinished "
@@ -1320,63 +996,20 @@ def dashboard() -> None:
             ":material/arrow_forward:",
         )
     else:
-        # The user's own jobs: the limit is per user, and with a project account
-        # the active list holds labmates' too, which refused a bulk run there was
-        # room for.
-        from duckbrain.slurm.monitor import own_jobs
-
-        n_queued = len(own_jobs(jobs["active"]))
-        # A subject's label launches in bulk only where it saves something: some
-        # stage has more than one of its sessions ready.
-        by_subject: defaultdict[str, dict[str, list[pd.Series]]] = defaultdict(dict)
-        for stage, ready in runnable_by_stage.items():
-            for r in ready:
-                by_subject[str(r["subject"])].setdefault(stage, []).append(r)
-
         view = _paginate(view)
         latest_jobs = _latest_jobs(config)
         log_dir = paths.get("log_dir", "")
         spec = [1.3, 0.8] + [1.15] * len(stages)
 
-        # Header: labels + a per-column bulk popover where the stage has runnable units.
         head = st.columns(spec)
         head[0].markdown("**sub**")
         head[1].markdown("**ses**")
         for i, stage in enumerate(stages):
-            hc = head[2 + i]
-            units = runnable_by_stage.get(stage)
-            if stage in SLURM_STAGES and units:
-                # Lazy for the same reason as the cells (`#42.2`), and with a new
-                # one of its own: the headroom preflight below asks sacctmgr, and
-                # an eager body would ask once per stage on every 30 s refresh.
-                pop = hc.popover(
-                    _stage_title(stage),
-                    width="stretch",
-                    on_change="rerun",
-                    key=f"bulkpop_{stage}",
-                )
-                if pop.open:
-                    with pop:
-                        _bulk_popover(stage, units, config, n_queued, filters=filtered)
-            else:
-                hc.markdown(f"**{_stage_title(stage)}**")
+            head[2 + i].markdown(f"**{_stage_title(stage)}**")
 
-        # One row per unit; each SLURM cell becomes a popover when it has an action.
-        labelled: set[str] = set()
         for _, row in view.iterrows():
             rc = st.columns(spec)
-            sub = str(row["subject"])
-            ready_here = by_subject.get(sub, {})
-            if sub not in labelled and any(len(u) > 1 for u in ready_here.values()):
-                pop = rc[0].popover(
-                    f"sub-{sub}", width="stretch", on_change="rerun", key=f"subjpop_{sub}"
-                )
-                if pop.open:
-                    with pop:
-                        _subject_popover(sub, ready_here, config, n_queued, filtered)
-            else:
-                rc[0].markdown(f"sub-{sub}")
-            labelled.add(sub)
+            rc[0].markdown(f"sub-{row['subject']}")
             rc[1].markdown(row["session"] or "—")
             for i, stage in enumerate(stages):
                 _render_cell(
@@ -1384,7 +1017,6 @@ def dashboard() -> None:
                     row,
                     stage,
                     config,
-                    runnable_map,
                     latest_jobs,
                     log_dir,
                     jobs["by_id"],
@@ -1395,11 +1027,9 @@ def dashboard() -> None:
             f"{_FS_ICON[Status.COMPLETE.value]} · "
             f"{_FS_ICON[Status.PARTIAL.value]} (crashed/half-done) · "
             f"{_JOB_ICON['running']} · {_JOB_ICON['queued']} · {_JOB_ICON['failed']} · "
-            f"{_FS_ICON[Status.MISSING.value]}.  :material/play_arrow: = launch (opens params) · "
-            "a running, queued or failed cell opens the "
-            "SLURM job (id, live detail, log; cancel in-flight / re-run failed) · "
-            "a stage name that opens = run the stage for every row shown · a subject that "
-            "opens = run a stage for that subject's sessions · "
+            f"{_FS_ICON[Status.MISSING.value]}. A running, queued or failed cell opens its "
+            "job (id, live detail, log, cancel); a partial one opens what is missing. "
+            "Jobs are started from **Pipeline** · "
             f"{_BLOCK_ICON['held']} = held by the project (hover for why)."
         )
 

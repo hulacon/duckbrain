@@ -9,6 +9,7 @@ from streamlit.testing.v1 import AppTest
 
 from conftest import TOOL_VERSIONS, page_path
 from duckbrain.config import USER_CONFIG_ENV, load_config, save_project_config, scaffold_project
+from duckbrain.core import pipeline
 from duckbrain.core.pipeline import PipelineError, advance_one
 from duckbrain.core.qc import decisions_dir, save_decision
 from duckbrain.core.recipe import RECIPE_FILE
@@ -18,6 +19,7 @@ from duckbrain.gui.tally import Tally, review_tally, tally
 from duckbrain.slurm import monitor
 
 PAGE = page_path("src/duckbrain/gui/views/0a_Pipeline.py")
+QUEUE_HEADROOM = run_panel.queue_headroom  # the fixture answers for it elsewhere
 
 
 @pytest.fixture
@@ -156,6 +158,62 @@ def test_the_map_says_what_a_step_is_given(project):
     assert line == "--dummy-scans 2"
     assert "Output spaces: T1w fsaverage6" in everything.splitlines()
     assert f"Version: {TOOL_VERSIONS['fmriprep_version']}" in everything.splitlines()
+
+
+def test_a_full_queue_stops_the_rest(project, monkeypatch):
+    """That refusal meets every job after it too, so trying them only makes copies."""
+
+    def refuse(config, stage, sub, ses="", **kw):
+        raise RuntimeError("sbatch: error: QOSMaxSubmitJobPerUserLimit")
+
+    monkeypatch.setattr(run_panel, "advance_one", refuse)
+    at = _open("mriqc")
+    at.checkbox(key="_run_all_mriqc_False").check().run()
+    at.button(key="_run_mriqc").click().run()
+    (error,) = [e.value for e in at.error if "could not be submitted" in e.value]
+    assert error.count("QOSMaxSubmitJobPerUserLimit") == 1
+    assert "sub-03: not tried" in error
+
+
+@pytest.mark.parametrize(
+    ("limit", "owner", "refused"),
+    [(3, "me", True), (3, "labmate", False), (None, "me", False)],
+)
+def test_the_queue_limit_counts_only_your_own_jobs(project, monkeypatch, limit, owner, refused):
+    """The limit is per user, and a project account lists labmates' jobs too. No
+    answer about the limit is not the same as no room."""
+    from duckbrain.config import project_job_comment
+
+    save_project_config(str(project), {"slurm": {"account": "lab"}})
+    tag = project_job_comment(load_config(project_dir=str(project)))
+    jobs = [
+        monitor.JobInfo(
+            job_id=str(i), name=f"x_{i}", state="RUNNING", partition="c", user=owner, comment=tag
+        )
+        for i in range(3)
+    ]
+    monkeypatch.setattr(run_panel, "queue_headroom", QUEUE_HEADROOM)
+    monkeypatch.setattr(pipeline, "list_jobs", lambda **kw: jobs)
+    monkeypatch.setattr(pipeline, "job_history", lambda **kw: [])
+    monkeypatch.setattr(monitor, "current_user", lambda: "me")
+    monkeypatch.setattr(monitor, "submit_limit", lambda **kw: limit)
+    at = _open("mriqc")
+    at.checkbox(key="_run_all_mriqc_False").check().run()
+    assert at.button(key="_run_mriqc").disabled is refused
+    assert any("at most 0 of these 2" in w.value for w in at.warning) is refused
+
+
+def test_a_unit_picked_on_status_is_ready_to_run(project, sent):
+    """Status picks it and opens this page. One that can't be run now is dropped."""
+    at = AppTest.from_file(PAGE, default_timeout=60)
+    at.session_state["_map_selected"] = "mriqc"
+    at.session_state["_run_units_mriqc"] = ["sub-02", "sub-01"]
+    at.run()
+    assert not at.exception
+    assert at.multiselect(key="_run_units_mriqc").value == ["sub-02"]
+    assert sent == [], "opening the page starts nothing"
+    at.button(key="_run_mriqc").click().run()
+    assert sent == [("mriqc", "02", False, {})]
 
 
 # ---- every panel is laid out alike ----

@@ -70,7 +70,7 @@ config names a Slurm `account` (`[slurm] account`), the board asks Slurm for
 every user's jobs on that account and keeps the ones carrying this project's
 tag. Every job duckbrain submits carries the tag as its Slurm comment. So a
 session your labmate is processing reads *running* for you too, its cell says
-who submitted it, and its Run button is gone. Launching also re-checks Slurm
+who submitted it, and the Pipeline page no longer offers it. Launching also re-checks Slurm
 at the moment of submitting, and refuses if someone on the project already has
 that job queued or running.
 
@@ -79,8 +79,9 @@ sessions, for all stages or some (`[holds]` in `code/duckbrain.toml`). Hover ove
 the cell for the reason. You cannot launch them from any page; ask the owner if
 you think a hold is out of date.
 
-**To work on one subject**, choose it in the **Subjects** filter above the board.
-Every **Run all** is then limited to it.
+**To work on one subject**, choose it in the **Subjects** filter above the board
+to see only its rows. Jobs are started from the **Pipeline** page: click a step
+there and pick the subjects to run.
 
 Two limits:
 - **Without an account in the project config, you see only your own jobs.**

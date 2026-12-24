@@ -1,15 +1,14 @@
-"""Smoke/interaction tests for the Project Status page (the pipeline cockpit).
+"""Tests for the Status page: what state each unit's steps are in.
 
-The board is an actionable grid: each (unit, stage) cell is a status icon that
-upgrades to a popover when it has an action — a play icon to launch (keys ``runbtn_*``),
-a failed cell to view the SLURM log + re-run a failed stage (``rerun_*`` / ``dl_*``), and a
-per-column header popover for bulk (``bulk_run_<stage>`` / ``bulk_confirm_<stage>``).
+The board is a grid of (unit, stage) cells. One with more to say than its state
+is a popover: a job that is running, queued or failed, or a half-done unit. The
+page starts no jobs (``test_run_panel.py`` covers that, on the Pipeline page).
 
 A cell popover computes its body **only while open** (`#42.2`), so a test that
 wants what is inside one opens it first — :func:`_open_cell`, which writes the
 open flag Streamlit parks in session state under the popover's key. That is the
 same channel the browser uses, and it is why the flag doubles as the assertion
-that a cell offered a popover at all: a gated cell registers no key.
+that a cell offered a popover at all: a plain cell registers no key.
 """
 
 import os
@@ -40,14 +39,6 @@ def _markdowns(at):
 
 def _cell_key(stage, subject, session=""):
     return f"cellpop_{stage}_{subject}_{session}"
-
-
-def _open_bulk(at, stage):
-    """Rerun with a column header's bulk popover open — same rule as _open_cell."""
-    key = f"bulkpop_{stage}"
-    assert key in at.session_state, f"no bulk popover on the {stage} column"
-    at.session_state[key] = True
-    return at.run()
 
 
 def _open_cell(at, stage, subject, session=""):
@@ -164,29 +155,6 @@ def test_a_small_project_gets_no_pagination_control(project):
     assert not [n for n in at.number_input if n.key == "board_page"]
 
 
-def test_bulk_still_covers_every_unit_and_not_just_the_page(project, monkeypatch):
-    """`runnable_by_stage` is built from the full matrix before pagination — a
-    column's "run all" that quietly meant "run this page" is exactly the silent
-    degrade the project forbids."""
-    calls = []
-    monkeypatch.setattr(
-        P,
-        "advance_one",
-        lambda config, stage, subject, session="", **kw: calls.append(subject) or "J",
-    )
-    for i in range(3, 60):
-        _touch(project / "sourcedata" / f"sub-{i:02d}" / "dicom" / "0001.dcm")
-
-    at = AppTest.from_file(PAGE, default_timeout=60).run()
-    _open_bulk(at, "converted")
-    at.checkbox(key="bulk_confirm_converted").set_value(True)
-    _open_bulk(at, "converted")
-    at.button(key="bulk_run_converted").click()
-    _open_bulk(at, "converted")
-
-    assert len(calls) == 58, f"bulk submitted {len(calls)} of 58 runnable units"
-
-
 def test_the_refresh_cadence_follows_whether_this_project_has_jobs_queued(project, monkeypatch):
     """`#42.6`: a refresh is a full survey plus a squeue and a sacct call, and
     with nothing in the queue nothing it measures can change by itself. The
@@ -225,128 +193,14 @@ def test_empty_project_shows_guidance(tmp_path, monkeypatch):
         os.environ.pop("DUCKBRAIN_PROJECT_DIR", None)
 
 
-def test_cells_offer_runnable_next_steps(project):
+def test_status_starts_no_jobs(project):
+    """Everything that submits is on the Pipeline page. A cell with nothing more
+    to say than its state is plain text, whether or not it could be run."""
     at = AppTest.from_file(PAGE, default_timeout=60).run()
     assert not at.exception
-    # sub-01 is converted → fmriprep runnable; sub-02 not converted → converted runnable.
-    # A runnable cell is a popover; a complete or gated one is a plain icon, so the
-    # registered keys say which cells carry an action without opening any of them.
-    assert _cell_key("fmriprep", "01") in at.session_state
-    assert _cell_key("converted", "02") in at.session_state
-    assert _cell_key("converted", "01") not in at.session_state, "complete cell offered an action"
-    # Closed, so nothing inside has run yet.
-    assert "runbtn_fmriprep_01_" not in _btn_keys(at)
-
-    _open_cell(at, "fmriprep", "01")
-    assert "runbtn_fmriprep_01_" in _btn_keys(at)
-
-
-def test_cell_run_button_invokes_advance_one(project, monkeypatch):
-    calls = {}
-
-    def fake_advance(config, stage, subject, session="", *, export_only=False, **params):
-        calls.update(stage=stage, subject=subject, session=session, params=params)
-        return "JOB1"
-
-    monkeypatch.setattr(P, "advance_one", fake_advance)
-
-    at = AppTest.from_file(PAGE, default_timeout=60).run()
-    # The sub-01 fmriprep cell's popover run button.
-    _open_cell(at, "fmriprep", "01")
-    at.button(key="runbtn_fmriprep_01_").click()
-    _open_cell(at, "fmriprep", "01")
-    assert not at.exception
-    assert calls["stage"] == "fmriprep"
-    assert calls["subject"] == "01"
-    assert calls["session"] == ""
-    # fMRIPrep params are threaded through from the popover widgets.
-    assert "nprocs" in calls["params"] and "output_spaces" in calls["params"]
-
-
-def test_column_bulk_run_gated_by_confirm(project, monkeypatch):
-    calls = []
-
-    def fake_advance(config, stage, subject, session="", *, export_only=False, **params):
-        calls.append((stage, subject, session))
-        return "J"
-
-    monkeypatch.setattr(P, "advance_one", fake_advance)
-
-    at = AppTest.from_file(PAGE, default_timeout=60).run()
-    # The 'converted' column header bulk popover: only sub-02 is ready.
-    _open_bulk(at, "converted")
-    assert at.button(key="bulk_run_converted").disabled  # gated until confirmed
-    at.checkbox(key="bulk_confirm_converted").set_value(True)
-    _open_bulk(at, "converted")
-    assert not at.button(key="bulk_run_converted").disabled
-    at.button(key="bulk_run_converted").click()
-    _open_bulk(at, "converted")
-    assert not at.exception
-    assert ("converted", "02", "") in calls
-
-
-def test_bulk_reports_one_row_per_unit_and_stops_at_a_full_queue(project, monkeypatch):
-    """`#42.4`: the loop is blocking and sequential — one sbatch per unit — so at
-    100 subjects it froze the GUI for a minute with nothing on screen, and a
-    rejection halfway rendered as a pile of separate errors saying the same
-    thing. It reports per unit now, and a full queue stops it: that rejection
-    refuses every remaining job too, so continuing only makes copies of it."""
-    import duckbrain.slurm.monitor as M
-
-    # Two units ready to convert, so there is a "remaining" to not attempt.
-    _touch(project / "sourcedata" / "sub-03" / "dicom" / "0001.dcm")
-
-    def refusing(config, stage, subject, session="", *, export_only=False, **params):
-        raise RuntimeError("sbatch: error: QOSMaxSubmitJobPerUserLimit")
-
-    monkeypatch.setattr(P, "advance_one", refusing)
-    monkeypatch.setattr(M, "submit_limit", lambda **kw: None)  # preflight can't ask
-
-    at = AppTest.from_file(PAGE, default_timeout=60).run()
-    _open_bulk(at, "converted")
-    at.checkbox(key="bulk_confirm_converted").set_value(True)
-    _open_bulk(at, "converted")
-    at.button(key="bulk_run_converted").click()
-    _open_bulk(at, "converted")
-    assert not at.exception
-
-    rows = [df.value for df in at.dataframe if "result" in getattr(df.value, "columns", [])]
-    assert rows, "no per-unit result table"
-    results = rows[0]["result"].tolist()
-    assert sum("QOSMaxSubmitJobPerUserLimit" in r for r in results) == 1, (
-        "one rejection was reported once per unit"
-    )
-    assert any("not attempted" in r for r in results)
-
-
-def test_bulk_is_refused_when_the_queue_has_no_room(project, monkeypatch):
-    """A silently-degrading option is worse than one that fails: submitting 2
-    into 1 slot of headroom means a partial run reported as an error pile."""
-    import duckbrain.slurm.monitor as M
-
-    _touch(project / "sourcedata" / "sub-03" / "dicom" / "0001.dcm")
-    monkeypatch.setattr(M, "submit_limit", lambda **kw: 1)
-
-    at = AppTest.from_file(PAGE, default_timeout=60).run()
-    _open_bulk(at, "converted")
-    assert any("at most" in e.value and "queued" in e.value for e in at.error)
-    at.checkbox(key="bulk_confirm_converted").set_value(True)
-    _open_bulk(at, "converted")
-    assert at.button(key="bulk_run_converted").disabled, "confirmed past a known-full queue"
-
-
-def test_bulk_says_nothing_when_the_limit_cannot_be_asked(project, monkeypatch):
-    """No accounting database, no SLURM, or a site that sets no limit. Unknown
-    is not zero headroom — the button must stay live."""
-    import duckbrain.slurm.monitor as M
-
-    monkeypatch.setattr(M, "submit_limit", lambda **kw: None)
-
-    at = AppTest.from_file(PAGE, default_timeout=60).run()
-    _open_bulk(at, "converted")
-    at.checkbox(key="bulk_confirm_converted").set_value(True)
-    _open_bulk(at, "converted")
-    assert not at.button(key="bulk_run_converted").disabled
+    assert not [k for k in at.session_state.filtered_state if k.startswith("cellpop_")]
+    assert not [b.key for b in at.button if b.proto.type == "primary"]
+    assert any("Jobs are started from **Pipeline**" in c.value for c in at.caption)
 
 
 def test_submission_log_panel_renders(project):
@@ -421,8 +275,8 @@ def test_running_cell_links_to_job_with_detail(project, monkeypatch):
     caps = [c.value for c in at.caption]
     assert any("55123" in c for c in caps)
     assert any("n0042" in c for c in caps)  # live node from squeue
-    # …and there is no launch action for sub-01 fmriprep (no double-submit).
-    assert "runbtn_fmriprep_01_" not in _btn_keys(at)
+    # …and does not lead to running it a second time.
+    assert "again_fmriprep_01_" not in _btn_keys(at)
 
 
 def test_running_cell_cancel_gated_and_invokes_scancel(project, monkeypatch):
@@ -499,7 +353,7 @@ def test_all_jobs_panel_lists_orphan_jobs(project, monkeypatch):
     assert any((df.value.astype(str) == "some_manual_job").any().any() for df in at.dataframe)
 
 
-def test_failed_cell_exposes_log_and_rerun(project, monkeypatch):
+def test_failed_cell_shows_its_log_and_leads_to_pipeline(project, monkeypatch):
     # sub-01 fmriprep reported failed by SLURM, with a recorded job + log on disk.
     from duckbrain.config import load_config
     from duckbrain.core.pipeline import record_submission
@@ -520,10 +374,13 @@ def test_failed_cell_exposes_log_and_rerun(project, monkeypatch):
     _open_cell(at, "fmriprep", "01")
     # The failed cell's popover surfaces the SLURM log tail…
     assert any("distinctive failure line" in c.value for c in at.code)
-    # …and offers a re-run + a download of the log.
-    keys = _btn_keys(at)
-    assert "rerun_fmriprep_01_" in keys
+    # …with a download of the log, and the way to running it again.
     assert any(b.key == "dl_stdout_fmriprep_01_" for b in at.download_button if b.key)
+    at.button(key="again_fmriprep_01_").click()
+    _open_cell(at, "fmriprep", "01")
+    assert not at.exception
+    assert at.session_state["_map_selected"] == "fmriprep"
+    assert at.session_state["_run_units_fmriprep"] == ["sub-01"]
 
 
 def test_failed_cell_shows_stderr_even_when_stdout_is_not_empty(project, monkeypatch):
@@ -554,53 +411,38 @@ def test_failed_cell_shows_stderr_even_when_stdout_is_not_empty(project, monkeyp
     assert any("banner line" in c for c in rendered), "stdout was dropped instead"
 
 
-def test_a_closed_cell_reads_no_logs_and_walks_no_derivatives(project, monkeypatch):
+def test_a_closed_cell_reads_no_logs(project, monkeypatch):
     """`#42.2`: the popover body is the expensive part of the board.
 
     Streamlit's default popover computes its content on every render and ships
     it closed, so a 100-subject board globbed and read SLURM logs for every
-    running cell and walked the derivatives tree twice for every runnable
-    fMRIPrep cell — all of it for content nobody had opened. Counted at the two
-    filesystem calls rather than at a wall-clock number, which would only
-    measure this machine.
+    running cell, for content nobody had opened.
     """
-    import duckbrain.core.fmriprep as F
     import duckbrain.slurm.monitor as M
     from duckbrain.config import load_config
     from duckbrain.core.pipeline import record_submission
 
     cfg = load_config(project_dir=str(project))
-    record_submission(cfg, "mriqc", "01", "", "88001")
-    monkeypatch.setattr(
-        P,
-        "job_history",
-        lambda days=7: [JobInfo(job_id="88001", name="mriqc_01", state="FAILED", partition="c")],
-    )
+    jobs = []
+    for i, stage in enumerate(("mriqc", "fmriprep")):
+        record_submission(cfg, stage, "01", "", f"8800{i}")
+        jobs.append(JobInfo(job_id=f"8800{i}", name=f"{stage}_01", state="FAILED", partition="c"))
+    monkeypatch.setattr(P, "job_history", lambda days=7: jobs)
 
     calls = []
-    real_job_log, real_has_anat = M.job_log, F.has_anat_derivatives
+    real = M.job_log
     monkeypatch.setattr(
-        M, "job_log", lambda *a, **k: (calls.append("job_log"), real_job_log(*a, **k))[1]
-    )
-    monkeypatch.setattr(
-        F,
-        "has_anat_derivatives",
-        lambda *a, **k: (calls.append("has_anat"), real_has_anat(*a, **k))[1],
+        M, "job_log", lambda job, *a, **k: (calls.append(job), real(job, *a, **k))[1]
     )
 
     at = AppTest.from_file(PAGE, default_timeout=60).run()
     assert not at.exception
-    # Both cells are on the board — one failed (log), one runnable (anat reuse).
     assert _cell_key("mriqc", "01") in at.session_state
     assert _cell_key("fmriprep", "01") in at.session_state
     assert calls == [], f"a closed popover did the work anyway: {calls}"
 
-    _open_cell(at, "fmriprep", "01")
-    assert "has_anat" in calls
-    assert "job_log" not in calls, "opening one cell ran another cell's body"
-
     _open_cell(at, "mriqc", "01")
-    assert "job_log" in calls
+    assert calls == ["88000"], "opening one cell ran another cell's body"
 
 
 # ---- Declared expectations (TODO #16 Slice A) --------------------------------
@@ -790,85 +632,6 @@ def test_a_subject_level_job_is_found_from_a_session_row(tmp_path, monkeypatch):
         os.environ.pop("DUCKBRAIN_PROJECT_DIR", None)
 
 
-def test_a_partial_bulk_run_keeps_its_failures_on_screen(project, monkeypatch):
-    """One success triggers the rerun that refreshes the board, and that rerun
-    threw away the per-unit table, so the units that failed were not named."""
-    _touch(project / "sourcedata" / "sub-03" / "dicom" / "0001.dcm")
-
-    def half(config, stage, subject, session="", *, export_only=False, **params):
-        if subject == "03":
-            raise RuntimeError("no dcm2bids config for sub-03")
-        return "J1"
-
-    monkeypatch.setattr(P, "advance_one", half)
-    at = AppTest.from_file(PAGE, default_timeout=60).run()
-    _open_bulk(at, "converted")
-    at.checkbox(key="bulk_confirm_converted").set_value(True)
-    _open_bulk(at, "converted")
-    at.button(key="bulk_run_converted").click()
-    _open_bulk(at, "converted")
-    assert not at.exception
-    tables = [df.value for df in at.dataframe if "result" in getattr(df.value, "columns", [])]
-    assert tables, "the per-unit result table was lost to the rerun"
-    assert any("no dcm2bids config for sub-03" in r for r in tables[0]["result"])
-
-
-# ---- audit 261202 F-52.4 ----
-
-
-def test_labmates_jobs_do_not_use_up_the_users_headroom(project, monkeypatch):
-    """The submit limit is per user; with a project account the active list
-    holds every labmate's jobs on it, which refused a bulk run with room."""
-    import duckbrain.slurm.monitor as M
-    from duckbrain.config import load_config, project_job_comment
-
-    save_project_config(str(project), {"project": {"name": "test"}, "slurm": {"account": "lab"}})
-    tag = project_job_comment(load_config(project_dir=str(project)))
-    labmates = [
-        JobInfo(
-            job_id=str(i),
-            name=f"other_{i}",
-            state="RUNNING",
-            partition="compute",
-            user="labmate",
-            comment=tag,
-        )
-        for i in range(5)
-    ]
-    monkeypatch.setattr(P, "list_jobs", lambda **kw: labmates)
-    monkeypatch.setattr(P, "job_history", lambda **kw: [])
-    monkeypatch.setattr(M, "current_user", lambda: "me")
-    monkeypatch.setattr(M, "submit_limit", lambda **kw: 3)
-
-    at = AppTest.from_file(PAGE, default_timeout=60).run()
-    _open_bulk(at, "converted")
-    assert not at.exception
-    assert not any("at most" in e.value for e in at.error)
-
-
-def test_a_memory_setting_the_box_cannot_show_does_not_end_the_board(project):
-    save_project_config(
-        str(project),
-        {"project": {"name": "test"}, "slurm": {"overrides": {"fmriprep": {"memory": "512M"}}}},
-    )
-    at = AppTest.from_file(PAGE, default_timeout=60).run()
-    _open_cell(at, "fmriprep", "01")
-    assert not at.exception
-    assert any("box starts at 1 GB" in w.value for w in at.warning)
-
-
-def test_a_resolution_that_is_not_a_number_does_not_end_the_board(project):
-    for name in ("sub-01_dwi.nii.gz", "sub-01_dwi.bval", "sub-01_dwi.bvec", "sub-01_dwi.json"):
-        _touch(project / "sub-01" / "dwi" / name)
-    save_project_config(
-        str(project), {"project": {"name": "test"}, "qsiprep": {"output_resolution": "two"}}
-    )
-    at = AppTest.from_file(PAGE, default_timeout=60).run()
-    _open_cell(at, "qsiprep", "01")
-    assert not at.exception
-    assert any("output_resolution" in e.value for e in at.error)
-
-
 # ---- the conversion check ----
 
 
@@ -949,8 +712,8 @@ def test_the_button_says_why_a_conversion_could_not_be_checked(project):
 
 
 @pytest.fixture
-def sessions(project, monkeypatch):
-    """Two subjects, two sessions each, all ready to convert. Returns the calls."""
+def sessions(project):
+    """Two subjects, two sessions each, none converted."""
     import shutil
 
     shutil.rmtree(project / "sourcedata")
@@ -958,71 +721,23 @@ def sessions(project, monkeypatch):
     for sub in ("01", "02"):
         for ses in ("01", "02"):
             _touch(project / "sourcedata" / f"sub-{sub}" / f"ses-{ses}" / "dicom" / "0001.dcm")
-    calls = []
-    monkeypatch.setattr(
-        P,
-        "advance_one",
-        lambda config, stage, subject, session="", **kw: (
-            calls.append((stage, subject, session)) or "J"
-        ),
-    )
-    return calls
 
 
-def _bulk_convert(at, confirm_key="bulk_confirm_converted"):
-    _open_bulk(at, "converted")
-    at.checkbox(key=confirm_key).set_value(True)
-    _open_bulk(at, "converted")
-    at.button(key="bulk_run_converted").click()
-    return _open_bulk(at, "converted")
-
-
-def test_a_subject_filter_limits_what_run_all_submits(sessions):
-    """The column button acted on every subject, whatever the operator was
-    working on: one click could launch a whole project."""
+def test_a_subject_filter_limits_the_rows(sessions):
     at = AppTest.from_file(PAGE, default_timeout=60).run()
     at.multiselect(key="board_subjects").set_value(["02"]).run()
     assert not at.exception
-    assert not any("sub-01" in m for m in _markdowns(at))
-
-    _open_bulk(at, "converted")
-    assert any("1 subject (sub-02), 2 session(s)" in m for m in _markdowns(at))
-    _bulk_convert(at, "bulk_confirm_converted_sub-02")
-    assert not at.exception
-    assert sessions == [("converted", "02", "01"), ("converted", "02", "02")]
+    assert [m for m in _markdowns(at) if m.startswith("sub-")] == ["sub-02", "sub-02"]
 
 
-def test_a_tick_given_under_a_filter_does_not_arm_the_whole_project(sessions):
-    at = AppTest.from_file(PAGE, default_timeout=60).run()
-    at.multiselect(key="board_subjects").set_value(["02"]).run()
-    _open_bulk(at, "converted")
-    at.checkbox(key="bulk_confirm_converted_sub-02").set_value(True)
-    _open_bulk(at, "converted")
-    assert not at.button(key="bulk_run_converted").disabled
-
-    at.multiselect(key="board_subjects").set_value([])
-    _open_bulk(at, "converted")
-    assert at.button(key="bulk_run_converted").disabled
-
-
-def test_without_a_filter_run_all_still_covers_every_unit(sessions):
-    at = AppTest.from_file(PAGE, default_timeout=60).run()
-    _bulk_convert(at)
-    assert len(sessions) == 4
-
-
-def test_the_stage_filter_shows_and_runs_only_units_unfinished_there(sessions, project):
+def test_the_stage_filter_shows_only_units_unfinished_there(sessions, project):
     """`converted` done for one session: filtering on it leaves the other three."""
     _touch(project / "sub-01" / "ses-01" / "anat" / "sub-01_ses-01_T1w.nii.gz")
     at = AppTest.from_file(PAGE, default_timeout=60).run()
-    assert _cell_key("mriqc", "01", "01") in at.session_state
-
+    assert len([m for m in _markdowns(at) if m.startswith("sub-")]) == 4
     at.multiselect(key="board_stages").set_value(["converted"]).run()
     assert not at.exception
-    # The converted session is hidden, so no column may launch anything for it.
-    assert "bulkpop_mriqc" not in at.session_state
-    _bulk_convert(at, "bulk_confirm_converted_unfinished in Converted")
-    assert ("converted", "01", "01") not in sessions and len(sessions) == 3
+    assert len([m for m in _markdowns(at) if m.startswith("sub-")]) == 3
 
 
 def test_a_filter_for_a_subject_this_project_lacks_is_dropped(sessions):
@@ -1034,68 +749,40 @@ def test_a_filter_for_a_subject_this_project_lacks_is_dropped(sessions):
     assert at.multiselect(key="board_subjects").value == []
 
 
-def test_a_subjects_label_runs_a_stage_for_that_subject_only(sessions):
-    at = AppTest.from_file(PAGE, default_timeout=60).run()
-    assert "subjpop_01" in at.session_state
-
-    def reopen():
-        at.session_state["subjpop_01"] = True
-        at.run()
-
-    reopen()
-    at.checkbox(key="bulk_confirm_converted_01").set_value(True)
-    reopen()
-    at.button(key="bulk_run_converted_01").click()
-    reopen()
-    assert not at.exception
-    assert sessions == [("converted", "01", "01"), ("converted", "01", "02")]
-
-
-def test_a_held_unit_has_no_action_and_is_in_no_run_all(sessions, project):
+def test_a_held_unit_is_hidden_and_says_why(sessions, project):
     save_project_config(str(project), {"holds": {"sub-02/ses-02": "aborted", "sub-01": "waiting"}})
     at = AppTest.from_file(PAGE, default_timeout=60).run()
     assert not at.exception
     assert _cell_key("converted", "02", "02") not in at.session_state
     # Every unfinished stage of a held unit is held, so it leaves the default view.
     assert any("3 unit(s) hidden" in c.value for c in at.caption)
-    _bulk_convert(at)
-    assert sessions == [("converted", "02", "01")]
-
     next(c for c in at.checkbox if "unfinished" in c.label).set_value(False).run()
     held = [m for m in at.markdown if "held" in m.value and "pause_circle" in m.value]
     assert any("aborted" in (m.help or "") for m in held)
 
 
-def test_a_broken_holds_section_says_so_and_offers_nothing(sessions, project):
+def test_a_broken_holds_section_says_so(sessions, project):
     save_project_config(str(project), {"holds": {"sub 02": "typo"}})
     at = AppTest.from_file(PAGE, default_timeout=60).run()
     assert not at.exception
     assert any("[holds]" in e.value for e in at.error)
-    assert "bulkpop_converted" not in at.session_state
 
 
-def test_a_stage_with_no_version_is_not_offered_and_says_what_to_do(project):
+def test_a_stage_with_no_version_says_what_to_do(project):
     save_project_config(str(project), {"containers": {**TOOL_VERSIONS, "mriqc_version": ""}})
     at = AppTest.from_file(PAGE, default_timeout=60).run()
     assert not at.exception
-    assert _cell_key("mriqc", "01") not in at.session_state
     (cell,) = [m for m in at.markdown if "no version set" in m.value]
     assert "Pipeline page" in cell.help
-    # The other stages of the same subject are as launchable as before.
-    assert _cell_key("fmriprep", "01") in at.session_state
 
 
-def test_a_unit_with_no_reviewed_config_is_not_offered(sessions, project):
+def test_a_unit_with_no_reviewed_config_says_so(sessions, project):
     save_project_config(str(project), {"conversion": {"require_reviewed_config": True}})
     reviewed = project / "sourcedata" / "sub-01" / "ses-01" / "dcm2bids_config.json"
     _touch(reviewed, '{"descriptions": [{"datatype": "anat"}]}')
     at = AppTest.from_file(PAGE, default_timeout=60).run()
     assert not at.exception
-    assert _cell_key("converted", "01", "01") in at.session_state
-    assert _cell_key("converted", "01", "02") not in at.session_state
-    assert any("no reviewed config" in m for m in _markdowns(at))
-    _bulk_convert(at)
-    assert sessions == [("converted", "01", "01")]
+    assert len([m for m in _markdowns(at) if "no reviewed config" in m]) == 3
 
 
 def test_a_stage_nobody_here_uses_is_a_line_and_not_a_column(project, monkeypatch):

@@ -16,6 +16,7 @@ row: a comment citing `#17.4` is answered by the `#17` ledger line, which covers
 
 **Open items, in priority order:**
 [`#49`](#49) — the 2026-12-02 code audit (59 findings); the audit's "immediate" tranche is fixed, plus F-07 and F-09 (12 findings); the rest of the cluster/pipeline tranche is next ·
+[`#51`](#51) — the pipeline map as the home page: what is left before it merges ·
 [`#43`](#43) — running duckbrain on mmmdata; an ordering over five
 existing capability items, not new work of its own. **Adopted for production
 conversion 2026-10-07**; `#43.4` is bridged, `#7.9` and `#10` are next ·
@@ -59,6 +60,27 @@ release, which meant this file carried a running account of `v0.4.0`–`v0.6.0` 
 `CHANGELOG.md`, `git tag` and the Releases page already carried better, and that
 went stale between every read. **Currently unreleased:** nothing — `v0.8.1`
 (2026-10-08) shipped the whole queue.
+
+---
+
+<a id="51"></a>
+## #51 — the pipeline map as the home page
+
+Built on `pipeline-map`, with the trial that drops the old page bar on
+`pipeline-map-trimmed`. Pipeline sets up and starts work; Status shows it and
+starts nothing. **No PR until the maintainer has vetted it.** Left before one:
+
+- `#51.1` README, `QUICKSTART.md`, `CHANGELOG.md` and several `docs/`
+  pages (`grep "Project Status"`) still describe the old page bar, and launching
+  from Status.
+- `#51.2` Fold the trial branch into `pipeline-map`. Then delete what it stopped
+  serving: `4_Preprocessing.py`, `preproc_panels.py` and their tests.
+- `#51.3` Status's per-job CPUs, memory and extra-arguments boxes are gone. They
+  are project settings in each step's panel, so more memory for one subject
+  means changing it for the project and back. Add per-launch boxes if missed.
+- `#51.4` Check in OnDemand, with a real submission from a step's panel.
+- `#51.5` fMRIPrep's settings panel is long, so **Subject-level details** needs a
+  scroll. Folding away the folders and command is one way.
 
 ---
 

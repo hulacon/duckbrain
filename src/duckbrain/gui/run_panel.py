@@ -232,10 +232,14 @@ def run_panel(config: Config, stages: tuple[str, ...], matrix: pd.DataFrame, que
         return False
 
     everyone = st.checkbox(f"All of them ({len(offered)})", key=f"_run_all_{stage}_{again}")
+    # Status picks a unit before opening this page, and a pick can go out of date.
+    key = f"_run_units_{stage}"
+    if any(p not in offered for p in st.session_state.get(key, [])):
+        st.session_state[key] = [p for p in st.session_state[key] if p in offered]
     picked = st.multiselect(
         f"{what.capitalize()}s to run",
         list(offered),
-        key=f"_run_units_{stage}",
+        key=key,
         placeholder=", ".join(offered) if everyone else f"Choose {what}s",
         disabled=everyone,
         format_func=lambda x: f"{x} (finished)" if offered.get(x) in units.finished else x,

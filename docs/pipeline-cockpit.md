@@ -1,5 +1,10 @@
 # Pipeline Cockpit — design & build plan
 
+> **Superseded in part (2026-12).** The board described here no longer starts
+> jobs. Launching, bulk runs and re-runs moved to the step panels of the Pipeline
+> page (`gui/run_panel.py`); the board shows state, logs, cancel and warnings.
+> The controller and the live-state survey below are unchanged and serve both.
+
 Turn the Project Status page from a **read-only** status matrix into an
 **actionable cockpit**: each `(subject, session) × stage` cell shows what exists
 *and*, where it's safe, offers a one-click "run this step" that advances the unit
