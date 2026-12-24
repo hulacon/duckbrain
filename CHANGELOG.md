@@ -29,6 +29,24 @@ actual checkout (e.g. `v0.1.0-3-gabc1234`), not the release number below — see
   - Some settings that needed a text editor are on the page now: each step's CPUs,
     memory and time limit, fMRIPrep's output spaces, extra arguments, and the
     QC flagging thresholds.
+- **One results folder holds results made one way.** fMRIPrep, MRIQC and QSIPrep
+  each write every subject into one folder. Changing the version partway used to
+  leave a folder with both, where every subject counted as finished and the
+  folder's own description named only the last version. Now a launch is refused
+  when the folder holds results made another way. For fMRIPrep that is its
+  version, NORDIC, gradunwarp, whose brain surfaces it uses, whether sessions are
+  aligned together, the T1w selection, and extra arguments; for QSIPrep its
+  version, voxel size, distortion grouping, T1w selection and extra arguments;
+  for MRIQC its version. CPUs, memory, time and output spaces can still change.
+  - **Changing one of these on the Pipeline page asks first**, if there are
+    results: keep things as they are, or start a new folder. The old results are
+    kept beside it (`fmriprep_26.0.0`), and everyone is run again.
+  - **A folder that is already mixed takes no more runs.** Start a new one from
+    fMRIPrep's, MRIQC's or QSIPrep's box on the Pipeline page.
+  - Each folder carries a small `.duckbrain-recipe.json`, written at the first
+    launch. A folder from before this gets one at its next launch.
+  - Status names the subjects when one folder mixes FreeSurfer 8 surfaces with
+    fMRIPrep's own.
 - **A project can say it does not use MRIQC or QSIPrep** (`[mriqc] use_mriqc`,
   `[qsiprep] use_qsiprep`). The stage reads n/a and nothing asks for its
   container. Both are on unless you turn them off.

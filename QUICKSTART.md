@@ -157,7 +157,9 @@ Whether a study denoises with NORDIC is a **pipeline decision — ask your PI**
 before assuming either way; it changes what fMRIPrep preprocesses and belongs
 in the methods section. The same goes for the container versions above and for
 fMRIPrep options like output spaces: use what your lab has standardized on, and
-don't change versions mid-study.
+don't change versions mid-study. duckbrain will not mix them: if you change one
+after some subjects are finished, it offers to start a new results folder and
+everyone is run again.
 
 **NORDIC is not redistributable and duckbrain ships none of it.** It is
 © Regents of the University of Minnesota, covered by US patent 10,768,260, and

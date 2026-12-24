@@ -25,6 +25,7 @@ from duckbrain.config import (
     unstated_settings,
 )
 from duckbrain.core.pipeline import PipelineError, container_command, preview_script
+from duckbrain.core.recipe import claim
 from duckbrain.slurm import monitor
 
 PAGE = page_path("src/duckbrain/gui/views/0a_Pipeline.py")
@@ -417,3 +418,80 @@ def test_a_dataset_without_sessions_has_none_to_align(project, images):
     save_project_config(str(project), {"fmriprep": {"subject_fit": True}})
     _bold(project, "01")
     assert "no session folders" in _warnings(_open("fmriprep"))
+
+
+# ---- a change at odds with results that exist ----
+
+
+def _with_results(project):
+    """One subject finished under the project's own settings."""
+    for tree in ("fmriprep", "mriqc"):
+        claim(load_config(project_dir=str(project)), tree, None, list)
+        (project / f"derivatives/{tree}/sub-01").mkdir()
+
+
+def _version(at):
+    return _field(at, "Version").value
+
+
+def test_changing_a_version_with_results_asks_and_can_be_dropped(project, images):
+    (images / "fmriprep-99.0.0.sif").touch()
+    _with_results(project)
+    at = _open("fmriprep")
+    was = _version(at)
+    _field(at, "Version").set_value("99.0.0")
+    _save(at, "fmriprep")
+    said = " ".join(m.value for m in at.markdown)
+    assert "holds results for 1 subject." in said and "would be 99.0.0" in said
+    stored = _load_toml(project_config_path(project))["containers"]["fmriprep_version"]
+    assert stored == was, "nothing is saved until it is answered"
+
+    at.button(key="_keep").click().run()
+    assert not at.exception
+    assert _version(at) == was, "the box is back to what is in force"
+    assert not any("Not saved yet" in c.value for c in at.caption)
+    assert (project / "derivatives/fmriprep/sub-01").is_dir()
+
+
+def test_saving_it_starts_a_new_folder(project, images):
+    (images / "fmriprep-99.0.0.sif").touch()
+    _with_results(project)
+    at = _open("fmriprep")
+    was = _version(at)
+    _field(at, "Version").set_value("99.0.0")
+    _save(at, "fmriprep")
+    at.button(key="_start_new").click().run()
+    assert not at.exception
+    assert _version(at) == "99.0.0"
+    assert any(f"old results are in fmriprep_{was}/" in t.value for t in at.toast)
+    assert (project / f"derivatives/fmriprep_{was}/sub-01").is_dir()
+    assert not (project / "derivatives/fmriprep").exists()
+    assert (project / "derivatives/mriqc/sub-01").is_dir(), "not its folder"
+    assert "another way" not in _warnings(at)
+
+
+def test_a_change_that_leaves_results_comparable_does_not_ask(project, images):
+    _with_results(project)
+    at = _open("fmriprep")
+    _field(at, "Memory (GB)").set_value(99)
+    _field(at, "Output spaces").set_value("T1w fsnative fsaverage5")
+    _save(at, "fmriprep")
+    assert "_map_pending" not in at.session_state
+    assert any("`fsaverage5` was added" in i.value for i in at.info)
+
+
+def test_a_mismatch_made_in_the_file_is_marked_and_can_be_fixed_either_way(project, images):
+    (images / "fmriprep-99.0.0.sif").touch()
+    _with_results(project)
+    was = load_config(project_dir=str(project))["containers"]["fmriprep_version"]
+    save_project_config(str(project), {"containers": {"fmriprep_version": "99.0.0"}})
+    at = _open("fmriprep")
+    assert any("don't match the results" in m.value for m in at.markdown)
+    _field(at, "Version").set_value(was)
+    _save(at, "fmriprep")
+    assert "_map_pending" not in at.session_state, "putting it back needs no question"
+    assert not any("don't match the results" in m.value for m in at.markdown)
+
+    save_project_config(str(project), {"containers": {"fmriprep_version": "99.0.0"}})
+    _open("fmriprep").button(key="_start_new").click().run()
+    assert (project / f"derivatives/fmriprep_{was}/sub-01").is_dir()

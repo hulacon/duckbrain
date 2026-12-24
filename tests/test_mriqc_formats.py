@@ -149,7 +149,7 @@ class TestLaunch:
     @pytest.mark.parametrize(("version", "other"), [("26.1.1", "24.0.2"), ("24.0.2", "26.1.1")])
     def test_refused_when_the_tree_holds_the_other_version(self, project, version, other):
         _fill(project, WRITERS[other])
-        with pytest.raises(pipeline.PipelineError, match="cannot hold both") as exc:
+        with pytest.raises(pipeline.PipelineError, match="results made another way") as exc:
             pipeline.advance_one(_config(project, version), "mriqc", "01", export_only=True)
         assert str(project / "derivatives" / "mriqc") in str(exc.value)
 

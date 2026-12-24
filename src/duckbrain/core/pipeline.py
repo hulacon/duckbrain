@@ -21,6 +21,7 @@ from __future__ import annotations
 import json
 import os
 import shlex
+import shutil
 import sys
 from collections.abc import Callable
 from contextlib import AbstractContextManager
@@ -1407,7 +1408,8 @@ def _refuse_if_already_active(
 class LaunchBlock:
     """Why the project does not allow a launch that is otherwise possible.
 
-    ``kind`` is ``"held"``, ``"unset"`` (no version stated) or ``"unreviewed"``;
+    ``kind`` is ``"held"``, ``"unset"`` (no version stated), ``"unreviewed"`` or
+    ``"recipe"`` (its results folder holds results made another way);
     ``reason`` is a sentence for the operator.
     """
 
@@ -1453,7 +1455,56 @@ def launch_block(config: Config, stage: str, subject: str, session: str) -> Laun
         )
     if stage == "converted":
         return _unreviewed_block(config, subject, session)
+    from .recipe import conflict
+
+    if found := conflict(config, stage):
+        return LaunchBlock("recipe", found.message())
     return None
+
+
+def tree_jobs(config: Config, tree: str) -> list[str]:
+    """This project's queued and running jobs that write into *tree* (``recipe.TREES``).
+
+    Raises :class:`PipelineError` where Slurm exists and does not answer: the
+    callers are about to act on there being none.
+    """
+    from ..config import project_job_comment
+    from ..slurm.monitor import known_partitions
+    from .recipe import TREES
+
+    account = _slurm_account(config)
+    jobs = list_jobs(account=account or None)
+    if not jobs and shutil.which("squeue") and not known_partitions():
+        raise PipelineError("Slurm did not answer, so its jobs could not be checked. Try again.")
+    prefixes = tuple(f"{STAGE_SPECS[s].job_prefix}_" for s in TREES[tree][1])
+    tag, me = project_job_comment(config), current_user()
+    ledger = _ledger_job_ids(config) if account else set()
+    return sorted(
+        j.name
+        for j in jobs
+        if j.name.startswith(prefixes) and belongs_to_project(j, tag, ledger, me)
+    )
+
+
+def start_new_folder(config: Config, tree: str) -> Path:
+    """Set *tree*'s results aside so that the next launch starts an empty folder.
+
+    Returns where the old results are now. Refused while a job is writing there,
+    or waiting to: it would go on into a folder that has moved.
+    """
+    from .fileio import locked
+    from .recipe import lock_path, set_aside
+
+    lock = lock_path(config, tree)
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    with locked(lock):
+        if jobs := tree_jobs(config, tree):
+            raise PipelineError(
+                f"{len(jobs)} job{'' if len(jobs) == 1 else 's'} of this project "
+                f"({', '.join(jobs[:3])}{', …' if len(jobs) > 3 else ''}) still write into that "
+                "folder. Wait for them to finish, or cancel them, first."
+            )
+        return set_aside(config, tree)
 
 
 def _unreviewed_block(config: Config, subject: str, session: str) -> LaunchBlock | None:
@@ -1540,6 +1591,11 @@ def advance_one(
     blocked = launch_block(config, stage, subject, session)
     if blocked is not None:
         raise PipelineError(blocked.reason)
+    from .recipe import RecipeError, claim, conflict, tree_for
+
+    # Again with this launch's own flags, which can differ from the project's.
+    if found := conflict(config, stage, params):
+        raise PipelineError(found.message())
 
     job_name = f"{spec.job_prefix}_{spec.job_tag(subject, session)}"
     # Before the build: builders write (a BIDS filter file, the NORDIC input
@@ -1564,6 +1620,10 @@ def advance_one(
     if export_only:
         return str(export_script(script, Path(log_dir) / f"{job_name}.sbatch"))
 
+    try:
+        claim(config, stage, params, lambda: tree_jobs(config, tree_for(stage) or ""))
+    except RecipeError as exc:
+        raise PipelineError(str(exc)) from exc
     job_id = submit_job(script, job_name, scripts_dir=log_dir)
     if spec.after_submit is not None:
         spec.after_submit(config, subject, session)

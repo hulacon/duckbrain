@@ -301,6 +301,7 @@ def project_job_comment(config: Config) -> str:
 def load_config(
     config_dir: str | Path | None = None,
     project_dir: str | Path | None = None,
+    project_config: Config | None = None,
 ) -> Config:
     """Load and deep-merge the configuration layers.
 
@@ -313,6 +314,9 @@ def load_config(
         The active project directory. Falls back to ``$DUCKBRAIN_PROJECT_DIR``.
         When known, the project config is merged and [paths] are derived from it,
         and a container version it does not state is empty (module docstring).
+    project_config : dict, optional
+        Used in place of the project's file, to see what a change would do
+        before it is saved.
 
     Returns
     -------
@@ -337,7 +341,9 @@ def load_config(
     pd = resolve_project_dir(project_dir)
     if pd is not None:
         config["containers"] = dict.fromkeys(config.get("containers", {}), "")
-        _deep_update(config, _load_toml(project_config_path(pd)))  # project specifics
+        if project_config is None:
+            project_config = _load_toml(project_config_path(pd))
+        _deep_update(config, copy.deepcopy(project_config))  # project specifics
         derive_paths(config, pd)
 
     return config

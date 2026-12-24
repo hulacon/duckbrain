@@ -31,7 +31,9 @@ log through ``_latest_per_unit``, which drops rows with no output on disk.
   log's one-row-per-subject view would misreport all of them.
 * derivatives **tools** produce (fMRIPrep/MRIQC) → the submission log, because
   they author their own outputs and overwrite their own ``dataset_description``,
-  leaving duckbrain no channel inside the data at all.
+  leaving duckbrain no channel inside the data that covers each run. What a
+  whole folder has in common is recorded there (:mod:`.recipe`), because every
+  launch into it is held to that.
 
 The checks, and which source each rests on:
 
@@ -45,6 +47,9 @@ The checks, and which source each rests on:
 * **MRIQC format** (on-disk) — the MRIQC tree holds metrics in a format the
   configured version does not write (json up to 24.x, parquet from 26.0), so a
   run now would mix two versions' values in one tree.
+* **Recipe** (on-disk) — the results folder was made with other settings than
+  the project's, so a launch into it is refused; and recons from more than one
+  FreeSurfer under one fMRIPrep tree. :mod:`.recipe` has the rule.
 * **Toolbox drift** (on-disk, log fallback) — NORDIC's equivalent, against the
   git checkout it runs from rather than an image. Here comparing versions *is*
   sound: both sides are ``git describe`` of the same repo.
@@ -529,8 +534,8 @@ def _check_container_drift(config: Config, *, survey: SurveyFn) -> list[Consiste
                     message=(
                         f"Config now resolves {tool} to {basis} `{now}`, but the "
                         f"existing derivative was produced with `{was}`. The pin was "
-                        "bumped (or the image rebuilt) without re-running — re-run to "
-                        "match, or the derivative is stale relative to the pin."
+                        "bumped (or the image rebuilt) without re-running. Set it back, or "
+                        "start a new folder on the Pipeline page."
                     ),
                 )
             )
@@ -861,6 +866,11 @@ def _latest_per_unit(config: Config, stage: str, survey: SurveyFn) -> dict[Unit,
 def _mixed_issue(
     check: str, stage: str, label: str, what: str, groups: dict[str, list[str]]
 ) -> list[ConsistencyIssue]:
+    fix = (
+        "Re-run so it is uniform."
+        if stage == "nordic"
+        else "Start a new folder on the Pipeline page and run everyone into it."
+    )
     if len(groups) < 2:
         return []
     return [
@@ -869,7 +879,7 @@ def _mixed_issue(
             stage=stage,
             message=(
                 f"{label} was run under different {what} within the same derivative "
-                f"({_describe_groups(groups)}). Re-run so it is uniform."
+                f"({_describe_groups(groups)}), so they cannot be compared. {fix}"
             ),
         )
     ]
@@ -916,6 +926,30 @@ def _check_mixed_provenance(config: Config, *, survey: SurveyFn) -> list[Consist
     issues += _mixed_issue(
         "mixed-runtime", "nordic", "NORDIC", "runtimes", _sidecar_groups(config, "Runtime")
     )
+    return issues
+
+
+def _check_recipe(config: Config) -> list[ConsistencyIssue]:
+    """Results a launch would refuse to add to, for what no check above compares.
+
+    Version and input have checks of their own, which also judge folders no
+    launch is refused for (:mod:`.recipe` has the rule). Brain surfaces are read
+    from the recons, so subjects given FreeSurfer 8 partway are found whether or
+    not the folder carries a recipe.
+    """
+    from .recipe import conflict, recon_kinds, tree_dir
+
+    issues = _mixed_issue(
+        "mixed-surfaces",
+        "fmriprep",
+        "fMRIPrep",
+        "brain surfaces",
+        recon_kinds(config, tree_dir(config, "fmriprep")),
+    )
+    for stage in ("fmriprep", "mriqc", "qsiprep"):
+        found = conflict(config, stage)
+        if found and set(found.changed) - {"version", "input"}:
+            issues.append(ConsistencyIssue("recipe", stage=stage, message=found.message()))
     return issues
 
 
@@ -1603,8 +1637,8 @@ def check_consistency(
 
     Empty list means nothing inconsistent was found. Ordering is stable (tool
     crash record, holds, config review, unstated versions, config-vs-provenance,
-    FS8/fMRIPrep pairing, version drift, MRIQC format, mixed provenance, staleness, presence,
-    fieldmap PE direction, fieldmap intent) so the cockpit
+    FS8/fMRIPrep pairing, version drift, MRIQC format, mixed provenance, recipe, staleness,
+    presence, fieldmap PE direction, fieldmap intent) so the cockpit
     renders deterministically. The crash record goes first because the panel
     renders in list order and does not sort errors to the top, and it is the one
     finding that says every other line below it may be describing a run that did
@@ -1635,6 +1669,7 @@ def check_consistency(
         _check_matlab_drift,
         _check_duckbrain_drift,
         partial(_check_mixed_provenance, survey=survey),
+        _check_recipe,
         _check_staleness,
         partial(_check_presence, survey=survey),
         _check_pe_direction,

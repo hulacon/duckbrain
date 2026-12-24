@@ -159,6 +159,7 @@ _BLOCK_ICON = {
     "held": ":gray[:material/pause_circle:] held",
     "unreviewed": ":orange[:material/rate_review:] no reviewed config",
     "unset": ":orange[:material/tune:] no version set",
+    "recipe": ":orange[:material/call_split:] settings changed",
 }
 
 # Stage keys are lowercase identifiers; what a user reads is the tool's own
@@ -178,6 +179,8 @@ _STAGE_TITLES = {
 
 
 def _stage_title(stage: str) -> str:
+    if stage not in _STAGE_TITLES and stage.startswith("fmriprep"):
+        return "fMRIPrep " + stage.removeprefix("fmriprep").lstrip("_-")  # another folder of it
     return _STAGE_TITLES.get(stage, stage.capitalize())
 
 

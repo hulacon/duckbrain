@@ -93,8 +93,8 @@ ask your PI or lab manager:
 - **Which tool versions and options.** Preprocessing choices — fMRIPrep
   version, output spaces, whether the lab denoises with NORDIC — should be
   consistent across everyone working on a study. Ask what the lab uses
-  before preprocessing anything; changing versions mid-study is a
-  methods-section problem.
+  before preprocessing anything; changing versions mid-study means running
+  every subject again, because results made two ways can't be compared.
 - **Where your project lives.** BIDS projects belong in PIRG project
   space, and labs usually have a convention (and a quota). Ask where
   yours should go before creating it in Setup.

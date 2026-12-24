@@ -123,6 +123,11 @@ there now lives in `docs/releasing.md`, which is also how you cut the next one.
   lives in the data (sidecars → dataset stamp); for tool-produced derivatives
   (fMRIPrep/MRIQC) the submission log is the only channel. Enforced and explained
   in `core/consistency.py`'s module docstring.
+- **One results folder holds results made one way.** The first launch into
+  `derivatives/{fmriprep,mriqc,qsiprep}` records its recipe in the folder, and a
+  launch with another is refused; the way out is a new folder, never a mix. A new
+  setting that changes a tool's numbers belongs in `core/recipe.py`'s `recipe()`,
+  or two subjects can differ by it and nothing will say so.
 - **Licensed GPL-3.0-or-later**, knowingly: duckbrain code **cannot be upstreamed**
   into Apache-2.0 nipreps or MIT nipoppy. It orchestrates external tools at arm's
   length so no licence crosses in either direction — users obtain each tool

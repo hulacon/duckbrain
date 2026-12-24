@@ -41,6 +41,7 @@ from duckbrain.config import (
     scaffold_project,
 )
 from duckbrain.core.pipeline import STAGE_SPECS, record_submission
+from duckbrain.core.recipe import claim
 
 REPO = Path(__file__).resolve().parent.parent
 #: Only a directory holding this file is ever deleted from.
@@ -187,6 +188,11 @@ def _ready(root: Path, project: Path) -> None:
             _touch(fmriprep / f"sub-{sub}/func/{stem}_desc-confounds_timeseries.tsv")
             if i == 1:
                 _touch(fmriprep / f"sub-{sub}.html")
+    # What a first launch leaves in a results folder, so that changing a version or
+    # adding a step asks what to do with these.
+    config = load_config(project_dir=project)
+    for tree in ("fmriprep", "mriqc"):
+        claim(config, tree, None, list)
 
 
 def _unstated(root: Path, project: Path) -> None:

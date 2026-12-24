@@ -9,6 +9,7 @@ each setting under its step.
 
 import time
 from pathlib import Path
+from typing import Any
 
 import streamlit as st
 
@@ -19,7 +20,6 @@ from duckbrain.config import (
     pin_settings,
     project_config_path,
     retired_settings,
-    save_project_config,
     save_user_config,
     unstated_settings,
     user_config_path,
@@ -31,8 +31,11 @@ from duckbrain.core.pipeline import (
     container_command,
     preview_script,
     resolve_container,
+    start_new_folder,
+    tree_jobs,
 )
 from duckbrain.core.qsiprep import QsiprepConfigError, output_resolution
+from duckbrain.core.recipe import TREES, Conflict, conflict, recorded, subjects_in
 from duckbrain.core.subject_fit import flags_conflict, version_conflict
 from duckbrain.core.surveyor import Status, discover_units, summarize, survey_project
 from duckbrain.gui.components import (
@@ -56,9 +59,12 @@ from duckbrain.gui.pipeline_map import (
 )
 from duckbrain.gui.step_settings import (
     PASSES,
+    Key,
     image_path,
+    save_changes,
     settings_form,
     unreadable_sessions,
+    with_changes,
 )
 from duckbrain.slurm import monitor
 
@@ -203,6 +209,9 @@ def find_issues() -> dict[str, list[str]]:
         elif _private(toolbox):
             add("nordic", f"`{toolbox}` is in your home directory, which others cannot read.")
 
+    for tree in TREES:
+        if is_on(config, tree) and (found := conflict(config, tree)):
+            add(tree, found.message())
     license_file = paths.get("fs_license")
     if license_file and not Path(license_file).exists():
         add("shared", f"The FreeSurfer license `{license_file}` does not exist.")
@@ -225,11 +234,97 @@ def find_issues() -> dict[str, list[str]]:
     return out
 
 
-def save_one(section: str, key: str, value: object, said: str) -> None:
+def save(changes: dict[Key, object], said: str, then: str) -> None:
+    """Save *changes* and show step *then*, or first ask, if results already exist.
+
+    Asked only about a folder the change itself puts at odds with the project. One
+    that already was is marked on the map, and saving must be able to fix it.
+    """
+    new = load_config(project_dir=project, project_config=with_changes(project, changes))
+    if any(is_on(new, t) and conflict(new, t) and not conflict(config, t) for t in TREES):
+        st.session_state["_map_pending"] = {
+            "project": project,
+            "changes": changes,
+            "said": said,
+            "then": then,
+        }
+        st.rerun()
     with reported_save(project_config_path(project)):
-        save_project_config(project, {section: {key: value}}, owned={section: (key,)})
+        if changes:
+            save_changes(project, changes)
+        st.session_state["_map_selected"] = then
         queue_toast(said)
         st.rerun()
+
+
+# ---- One folder holds results made one way -------------------------------
+
+
+def move_aside(trees: list[str]) -> bool:
+    """Rename each folder; whether all of them could be."""
+    for tree in trees:
+        try:
+            queue_toast(f"The old results are in {start_new_folder(config, tree).name}/")
+        except (PipelineError, OSError) as exc:
+            st.error(f"{TREES[tree][0]}'s results were not moved: {exc}")
+            return False
+    return True
+
+
+def explain_new_folder(found: list[Conflict], *, saved: bool = True) -> list[str]:
+    """What starting new folders would do. Returns the jobs that prevent it for now."""
+    for c in found:
+        n = len(subjects_in(c.folder))
+        st.markdown(
+            f"**{c.tool}:** `{c.folder.name}/` holds results for {n} "
+            f"subject{'' if n == 1 else 's'}. {c.summary(saved=saved)}"
+        )
+    tools = " and ".join(c.tool for c in found)
+    st.markdown(
+        "One folder holds results made one way, so that subjects can be compared. **A new "
+        f"folder** keeps the old results under another name, and {tools} has to be run again "
+        "for everyone."
+    )
+    if any(c.tree == "fmriprep" for c in found):
+        st.caption(
+            "The FreeSurfer surfaces are inside fMRIPrep's folder. They move with it and are "
+            "built again."
+        )
+    try:
+        jobs = [j for c in found for j in tree_jobs(config, c.tree)]
+    except PipelineError as exc:
+        st.warning(str(exc))
+        return ["unknown"]
+    if jobs:
+        st.warning(
+            f"{len(jobs)} job{' is' if len(jobs) == 1 else 's are'} still writing there or "
+            "waiting to. A new folder can be started when they are finished or cancelled."
+        )
+    return jobs
+
+
+def ask_first(pending: dict[str, Any]) -> None:
+    """The change waiting to be saved, and what to do about the results it is at odds with."""
+    new = load_config(project_dir=project, project_config=with_changes(project, pending["changes"]))
+    found = [c for t in TREES if is_on(new, t) and (c := conflict(new, t))]
+    st.subheader("Not saved yet: you already have results made another way")
+    blocked = explain_new_folder(found, saved=False)
+    keep, start, _ = st.columns([2, 2, 3])
+    if keep.button("Keep things as they are", type="primary", key="_keep", width="stretch"):
+        del st.session_state["_map_pending"]
+        st.session_state["_map_attempt"] = st.session_state.get("_map_attempt", 0) + 1
+        st.rerun()
+    if start.button(
+        "Save and start a new folder", key="_start_new", disabled=bool(blocked), width="stretch"
+    ):
+        # Saved first: if a folder then cannot be moved, launches into it are refused.
+        with reported_save(project_config_path(project)):
+            save_changes(project, pending["changes"])
+            del st.session_state["_map_pending"]
+            st.session_state["_map_selected"] = pending["then"]
+            queue_toast(pending["said"])
+            if move_aside([c.tree for c in found]):
+                st.rerun()
 
 
 # ---- How far along -------------------------------------------------------
@@ -307,9 +402,10 @@ if toggled:
     switch = STEPS[toggled].switch
     if switch:
         turn_on = not is_on(config, toggled)
-        st.session_state["_map_selected"] = toggled if turn_on else "fmriprep"
-        save_one(*switch, turn_on, f"{'Added' if turn_on else 'Removed'} {STEPS[toggled].name}")
+        said = f"{'Added' if turn_on else 'Removed'} {STEPS[toggled].name}"
+        save({switch: turn_on}, said, toggled if turn_on else "fmriprep")
 if picked and picked != selected:
+    st.session_state.pop("_map_pending", None)  # clicked away from the question
     st.session_state["_map_selected"] = picked
     st.rerun()
 
@@ -336,6 +432,18 @@ def show_progress(stage: str, called: str = "") -> None:
         f"{called + ': ' if called else ''}**{done} of {total}** "
         f"{unit}{'' if total == 1 else 's'} finished{started}"
     )
+
+
+def show_new_spaces() -> None:
+    """Allowed partway, unlike the rest: a new space adds files and changes none."""
+    had = recorded(config, "fmriprep").spaces
+    now = config.get("fmriprep", {}).get("output_spaces", [])
+    added = [s for s in now if s not in had]
+    if had and added and subjects_in(Path(config["paths"]["derivatives_dir"]) / "fmriprep"):
+        st.info(
+            f"Subjects finished before {', '.join(f'`{s}`' for s in added)} was added do not "
+            "have it. Run them again if you need it for everyone."
+        )
 
 
 def show_command(step: str) -> None:
@@ -394,8 +502,8 @@ def show_my_email() -> None:
         )
 
 
-step, stages = STEPS[selected], passes(config, selected)
-with st.container(border=True):
+def show_step(selected: str) -> None:
+    step, stages = STEPS[selected], passes(config, selected)
     head, go = st.columns([3, 1], vertical_alignment="center")
     head.subheader(step.name)
     if selected != "shared":
@@ -408,8 +516,21 @@ with st.container(border=True):
             except Exception:  # outside st.navigation (page tests); see `not_ready`
                 st.caption(label)
     st.write(ABOUT[selected])
+    odds = conflict(config, selected) if selected in TREES else None
     for issue in issues.get(selected, []):
-        st.warning(issue)
+        if not odds or issue != odds.message():
+            st.warning(issue)
+    if odds:
+        with st.container(border=True):
+            st.markdown("**These settings don't match the results you have**")
+            blocked = explain_new_folder([odds])
+            if not odds.mixed:
+                st.caption("Or set them back below.")
+            if st.button("Start a new folder", key="_start_new", disabled=bool(blocked)):
+                if move_aside([odds.tree]):
+                    st.rerun()
+    if selected == "fmriprep":
+        show_new_spaces()
     if selected == "review" and not is_on(config, "mriqc"):
         st.info("Without MRIQC you review from fMRIPrep's pictures, with fewer measures.")
     for stage in stages:
@@ -426,9 +547,9 @@ with st.container(border=True):
         show_folders("Lives in", writes)
     if selected != "shared":
         st.markdown("**Settings**")
-    if settings_form(config, project, selected):
-        queue_toast(f"Saved {step.name}")
-        st.rerun()
+    changes = settings_form(config, selected, st.session_state.get("_map_attempt", 0))
+    if changes is not None:
+        save(changes, f"Saved {step.name}", selected)
     image = image_path(config, selected)
     if image:
         path, exists = image
@@ -439,8 +560,15 @@ with st.container(border=True):
     if selected == "shared":
         show_my_email()
     if step.switch and st.button(f"Remove {step.name}", icon=":material/close:"):
-        st.session_state["_map_selected"] = "fmriprep"
-        save_one(*step.switch, False, f"Removed {step.name}")
+        save({step.switch: False}, f"Removed {step.name}", "fmriprep")
+
+
+pending = st.session_state.get("_map_pending")
+with st.container(border=True):
+    if pending and pending["project"] == project:
+        ask_first(pending)
+    else:
+        show_step(selected)
 
 # Last, so the page is up and usable before a count that can take seconds.
 if stale:

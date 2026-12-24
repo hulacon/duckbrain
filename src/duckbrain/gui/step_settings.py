@@ -27,7 +27,7 @@ from duckbrain.core.freesurfer import SEG_PRIORS
 from duckbrain.core.ingestion import USE_SESSIONS_CHOICES, normalize_use_sessions
 from duckbrain.core.pipeline import resolve_container
 from duckbrain.core.qsiprep import parse_output_resolution
-from duckbrain.gui.components import directory_picker, reported_save
+from duckbrain.gui.components import directory_picker
 from duckbrain.gui.pipeline_map import dicom_source
 
 if TYPE_CHECKING:
@@ -291,8 +291,8 @@ def stored(field: Field, shown: Any) -> Any:
     return shown
 
 
-def save_changes(project: str, changes: Mapping[Key, Any]) -> None:
-    """Write only *changes*; every other setting in the project file stays as it is."""
+def with_changes(project: str, changes: Mapping[Key, Any]) -> Config:
+    """The project's own config as it would be stored after *changes*."""
     config = _load_toml(project_config_path(project))
     for key, value in changes.items():
         node = config
@@ -304,6 +304,12 @@ def save_changes(project: str, changes: Mapping[Key, Any]) -> None:
             node.pop(key[-1], None)
         else:
             node[key[-1]] = value
+    return config
+
+
+def save_changes(project: str, changes: Mapping[Key, Any]) -> None:
+    """Write only *changes*; every other setting in the project file stays as it is."""
+    config = with_changes(project, changes)
     sections = {key[0] for key in changes}
     save_project_config(project, {s: config[s] for s in sections})
 
@@ -353,8 +359,11 @@ def _widget(config: Config, field: Field, key: str) -> Any:
     return st.text_input(field.label, now, help=note, key=key)
 
 
-def settings_form(config: Config, project: str, name: str) -> bool:
-    """Draw step *name*'s settings with one save button. True when something was saved.
+def settings_form(config: Config, name: str, attempt: int = 0) -> dict[Key, Any] | None:
+    """Draw step *name*'s settings with one save button.
+
+    Returns what to change when the button is pressed (maybe nothing), else
+    ``None``. A new *attempt* starts every box from the stored value again.
 
     Not an ``st.form``: the folder pickers hold buttons, which a form refuses, and
     without one the page can say that a change is not saved yet.
@@ -363,7 +372,9 @@ def settings_form(config: Config, project: str, name: str) -> bool:
     shown: dict[Key, Any] = {}
 
     def draw(field: Field) -> None:
-        shown[field.key] = _widget(config, field, f"_set_{name}_{'_'.join(field.key)}")
+        shown[field.key] = _widget(
+            config, field, f"_set_{name}{attempt or ''}_{'_'.join(field.key)}"
+        )
 
     resources = [f for f in fields if f.key[:2] == ("slurm", "overrides")]
     for field in (f for f in fields if f.kind == "folder"):
@@ -390,19 +401,15 @@ def settings_form(config: Config, project: str, name: str) -> bool:
     # Never disabled: leaving a text box and pressing the button are one action to
     # the person, and a button that was disabled when they pressed ignores it.
     if not button.button("Save", type="primary", key=f"_save_{name}", width="stretch"):
-        return False
+        return None
     changes = {}
     for field in changed:
         try:
             changes[field.key] = stored(field, shown[field.key])
         except ValueError as exc:
             st.error(f"{field.label}: {exc}")
-            return False
-    with reported_save(project_config_path(project)):
-        if changes:
-            save_changes(project, changes)
-        return True
-    return False
+            return None
+    return changes
 
 
 def image_path(config: Config, stage: str) -> tuple[str, bool] | None:
