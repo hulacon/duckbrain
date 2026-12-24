@@ -12,8 +12,9 @@
 # (default 8).
 #
 # The port and the link stay the same from one run to the next, so one SSH
-# tunnel and one browser tab last the day. Edit on the same machine this runs
-# on: a save made from another node is not noticed.
+# tunnel and one browser tab last the day. A save is noticed when it is made on
+# this machine and while a browser tab is open. After editing with no tab open,
+# start this again, or the page may mix new code with old.
 
 set -euo pipefail
 umask 077
@@ -65,7 +66,16 @@ echo "    ssh -N -L ${PORT}:localhost:${PORT} -J $(id -un)@talapas-login.uoregon
 echo "  Then open (it is your key to this session; don't share it):"
 echo "    http://localhost:${PORT}/?token=${DUCKBRAIN_ACCESS_TOKEN}"
 
-exec timeout "${DUCKBRAIN_DEV_HOURS:-8}h" streamlit run "$REPO/src/duckbrain/gui/serve.py" \
+# Streamlit ignores saves to any module under a hidden directory, and worktrees
+# are often kept in one (.worktrees/): the page would rerun with the old module.
+# The rule has no setting, so it is taken out here. `remove` fails loudly if a
+# later Streamlit changes it.
+STREAMLIT='from streamlit.watcher.folder_black_list import DEFAULT_FOLDER_BLACKLIST as ignored
+ignored.remove("**/.*")
+from streamlit.web.cli import main
+main(prog_name="streamlit")'
+
+exec timeout "${DUCKBRAIN_DEV_HOURS:-8}h" python -c "$STREAMLIT" run "$REPO/src/duckbrain/gui/serve.py" \
     --server.port "$PORT" \
     --server.address 127.0.0.1 \
     --server.headless true \
