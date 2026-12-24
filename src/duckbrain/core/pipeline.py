@@ -304,8 +304,7 @@ def _fmriprep_input(
         if not stage_tree:
             raise PipelineError(
                 "With gradient correction on, fMRIPrep's command is put together from the "
-                "corrected images when the job is launched. Export Scripts on the "
-                "Preprocessing page writes it out."
+                "corrected images when the job is launched, so it can't be shown before then."
             )
         # The gradient-corrected tree replaces NORDIC's: it is made from the
         # denoised runs when use_nordic is on, and refuses unless every raw run

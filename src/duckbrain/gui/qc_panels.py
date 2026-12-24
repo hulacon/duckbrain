@@ -480,7 +480,7 @@ def scope_bar(config: Config, *, with_run: bool = True) -> Scope | None:
         # there is no third tree whose figures could stand in.
         st.warning(
             f"No diffusion output found in `{mriqc_dir}` or `{qsiprep_dir}`. "
-            "Run MRIQC or QSIPrep from the **Preprocessing** page."
+            "Run MRIQC or QSIPrep from the **Pipeline** page."
         )
         return None
     if is_dwi:
@@ -501,12 +501,12 @@ def scope_bar(config: Config, *, with_run: bool = True) -> Scope | None:
         st.warning(f"No MRIQC metrics found for **{modality}** in `{mriqc_dir}`.")
         keys = qc_evidence.all_runs_with_figures(fmriprep_dir, modality)
         if not keys:
-            st.info("Run MRIQC first from the **Preprocessing** page.")
+            st.info("Run MRIQC first from the **Pipeline** page.")
             return None
         st.caption(
             "Runs below are read from fMRIPrep's own figures instead, so the "
             "visual review still works. The measures need MRIQC — run it from "
-            "**Preprocessing** for those."
+            "**Pipeline** for those."
         )
         flagged: set[str] = set()
     else:
@@ -832,9 +832,7 @@ def render_inspection_page() -> None:
     elif all_measures:
         # `elif`, not a `for … else` on the loop below: that loop never breaks,
         # so an `else` there printed this under a full MRIQC table (F30).
-        st.caption(
-            "The measures need MRIQC — run it from **Preprocessing**. The figures below do not."
-        )
+        st.caption("The measures need MRIQC — run it from **Pipeline**. The figures below do not.")
     # A domain with neither numbers nor figures for this modality still says
     # why — a silently absent section reads as a section that failed to load.
     for domain in qc_domains.DOMAINS:
@@ -1071,7 +1069,7 @@ def full_report_panel(
         absent = (
             "Neither tool has written a report covering this session. MRIQC writes "
             "one per diffusion run and QSIPrep one per session — run them from "
-            "**Preprocessing**."
+            "**Pipeline**."
         )
     else:
         run_report = qc_report.find_mriqc_reports(mriqc_dir, modality).get(run_key)
@@ -1086,7 +1084,7 @@ def full_report_panel(
         absent = (
             "Neither tool has written a report covering this run. MRIQC writes "
             "one per run and fMRIPrep one per subject — run them from "
-            "**Preprocessing**."
+            "**Pipeline**."
         )
 
     if not offered:

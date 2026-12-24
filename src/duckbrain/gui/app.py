@@ -1,8 +1,8 @@
 """Main Streamlit entrypoint for duckbrain (multipage app).
 
 Navigation is **declarative** (``st.navigation``) rather than the filesystem
-``pages/`` convention, so it can sit along the top and leave the left side free
-for content. The page scripts live in ``views/``, and the name is load-bearing:
+``pages/`` convention, and hidden: the pipeline map is how one gets to a page, and
+the project bar is the way back. The page scripts live in ``views/``, and the name is load-bearing:
 Streamlit auto-registers a directory called ``pages/`` beside the main script
 until ``st.navigation`` has run once. When a freshly started server's first
 request is a deep link (a tab left open across a session restart), the main
@@ -32,7 +32,13 @@ from streamlit.navigation.page import StreamlitPage
 from duckbrain.config import load_config, project_config_path, recent_projects
 from duckbrain.core.bids_metadata import duckbrain_version
 from duckbrain.core.updates import update_available
-from duckbrain.gui.components import LAST_ERROR_KEY, PAGE_KEY, enter_project
+from duckbrain.gui.components import (
+    LAST_ERROR_KEY,
+    PAGE_KEY,
+    PIPELINE_PAGE,
+    SETUP_PAGE,
+    enter_project,
+)
 
 # resolve(): st.Page validates the path, and __file__ is only relative-safe while
 # the cwd happens to be the repo root. An absolute path makes nav independent of
@@ -42,50 +48,25 @@ _PAGES_DIR = Path(__file__).resolve().parent / "views"
 # <text>, which needs an emoji font, and Talapas compute nodes have none.
 _ICON = Path(__file__).resolve().parent / "icon.svg"
 
-# (filename, nav title). Pipeline leads: it is the home page, and every other page
-# is linked from the step of it that page works on. Deliberately no icons — the
-# top bar stays legible, and glyphs in chrome were exactly the thing that read as
-# noise. Guide sits here rather than last because the frontend renders every
-# ungrouped page *before* the collapsible groups regardless of dict order —
-# last-in-the-bar would cost Guide a one-item dropdown, which Ben declined
-# (2026-08-18).
+# (filename, title). The map is the navigation: there is no bar of pages, and every
+# page but Setup is opened from the step it does the work of. Setup is opened from
+# the project switcher.
 _PAGES = [
     ("0a_Pipeline.py", "Pipeline"),
-    ("0_Project_Status.py", "Status"),
     ("1_Project_Setup.py", "Setup"),
-    ("4_Preprocessing.py", "Preprocessing"),
-    ("6_Guide.py", "Guide"),
-]
-
-# BIDSification is a *group* the way QC already is: DICOMs in, a valid managed
-# BIDS tree out (the name is Ben's; "Data" was rejected as too vague).
-# Ingestion and Conversion do the work; Project manages what they produce
-# (metadata files, validation, the declared expectations). Groups, not tabs,
-# deliberately: tabs are the AppTest-blind primitive that keeps feeding #30 —
-# pages stay fully testable.
-_BIDS_PAGES = [
+    ("0_Project_Status.py", "Status"),
     ("2_Data_Ingestion.py", "Ingestion"),
     ("3_BIDS_Conversion.py", "Conversion"),
     ("3a_Project.py", "Project"),
-]
-
-# Passing st.navigation a dict makes each grouping one collapsible item at
-# position="top", which is what keeps the top bar short. The empty-string key
-# holds the ungrouped pages.
-_QC_PAGES = [
-    ("5_QC_Overview.py", "Overview"),
+    ("5_QC_Overview.py", "QC Overview"),
     ("5a_QC_Inspect.py", "Inspect a run"),
 ]
 
-
-# Stable URL per page (see the module docstring). Keyed by filename so the three
-# lists above stay (filename, title) pairs.
+# Stable URL per page (see the module docstring), keyed by filename.
 _URL_PATHS = {
-    "0_Project_Status.py": "status",
-    "1_Project_Setup.py": "setup",
     "0a_Pipeline.py": "pipeline",
-    "4_Preprocessing.py": "preprocessing",
-    "6_Guide.py": "guide",
+    "1_Project_Setup.py": "setup",
+    "0_Project_Status.py": "status",
     "2_Data_Ingestion.py": "ingestion",
     "3_BIDS_Conversion.py": "conversion",
     "3a_Project.py": "project",
@@ -200,18 +181,23 @@ def _report_popover(active: str) -> None:
 
 
 def _project_bar(page: str = "") -> None:
-    """One-line active-project indicator, version, report button + switcher.
+    """The way back to the map, the active project, version, report button + switcher.
 
     Rendered *before* ``nav.run()`` for two reasons: it appears above whichever
-    page is showing (replacing the sidebar indicator that top nav displaced), and
-    it settles the active project before the page body reads it.
+    page is showing, and it settles the active project before the page body reads it.
     """
     active = active_project()
     st.session_state[PAGE_KEY] = page
 
     others = [p for p in recent_projects() if p != active]
-    label, version, report, switcher = st.columns([4, 2, 2.4, 1], vertical_alignment="center")
+    away = page != "Pipeline" and _default_page() == "0a_Pipeline.py"
+    widths = [4.7, 1.9, 2.2, 1.2]
+    if away:
+        widths = [1.3, 3.4, *widths[1:]]
+    *back, label, version, report, switcher = st.columns(widths, vertical_alignment="center")
 
+    if away:
+        back[0].page_link(PIPELINE_PAGE, label="Pipeline", icon=":material/arrow_back:")
     with label:
         st.caption(f"Project: `{active}`" if active else "No project open — start in **Setup**.")
     with version:
@@ -220,15 +206,14 @@ def _project_bar(page: str = "") -> None:
             st.caption(note)
     with report:
         _report_popover(active)
-    with switcher:
-        if not others:
-            return
-        with st.popover("Switch", width="stretch"):
+    with switcher, st.popover("Projects", width="stretch"):
+        st.page_link(SETUP_PAGE, label="Open or create a project", icon=":material/add:")
+        if others:
             st.caption("Recent projects")
-            for path in others:
-                if st.button(_shorten(path), key=f"_recent_{path}", help=path, width="stretch"):
-                    activate_project(path)
-                    st.rerun()
+        for path in others:
+            if st.button(_shorten(path), key=f"_recent_{path}", help=path, width="stretch"):
+                activate_project(path)
+                st.rerun()
 
 
 def _default_page() -> str:
@@ -236,7 +221,7 @@ def _default_page() -> str:
 
     A folder named at launch that is not a project yet lands on Setup too, which
     is where it becomes one. Computed at nav time from the same source the pages
-    read, rather than reordering the bar for everyone.
+    read.
     """
     active = active_project()
     ready = bool(active) and os.path.exists(project_config_path(active))
@@ -267,14 +252,7 @@ def main() -> None:
     )
     st.html(_KEYBOARD_FOCUS_CSS)  # style-only, so it takes no space on the page
     default = _default_page()
-    nav = st.navigation(
-        {
-            "": [_page(f, t, default=(f == default)) for f, t in _PAGES],
-            "BIDSification": [_page(f, t) for f, t in _BIDS_PAGES],
-            "QC": [_page(f, t) for f, t in _QC_PAGES],
-        },
-        position="top",
-    )
+    nav = st.navigation([_page(f, t, default=(f == default)) for f, t in _PAGES], position="hidden")
     _project_bar(nav.title)
     nav.run()
 

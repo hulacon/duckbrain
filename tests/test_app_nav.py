@@ -1,8 +1,7 @@
-"""Entrypoint navigation — declarative top nav + the active-project bar.
+"""Entrypoint navigation — the map in place of a nav bar + the active-project bar.
 
-``gui/app.py`` moved off the filesystem ``pages/`` convention onto
-``st.navigation(position="top")`` so the nav sits along the top and leaves the
-left side free. These lock in the parts that would fail silently: that every
+``gui/app.py`` uses ``st.navigation(position="hidden")``: the pipeline map is how
+one gets to a page. These lock in the parts that would fail silently: that every
 declared page file actually exists, that the landing page is computed (Status
 with a project open, Setup without), and that the project bar (which replaced
 the sidebar indicator) renders and can switch.
@@ -12,17 +11,16 @@ import os
 from pathlib import Path
 
 import pytest
+from streamlit.delta_generator import DeltaGenerator
 from streamlit.testing.v1 import AppTest
 
 from conftest import REPO_ROOT, page_path
 from duckbrain.config import remember_project, save_project_config, scaffold_project
 from duckbrain.gui.app import (
-    _BIDS_PAGES,
     _ICON,
     _KEYBOARD_FOCUS_CSS,
     _PAGES,
     _PAGES_DIR,
-    _QC_PAGES,
     _URL_PATHS,
     _shorten,
 )
@@ -42,54 +40,56 @@ def _no_ambient_project(monkeypatch):
 
 def test_every_declared_page_file_exists():
     """A typo'd filename would only surface as a 404 in the browser."""
-    missing = [f for f, _ in [*_PAGES, *_BIDS_PAGES, *_QC_PAGES] if not (_PAGES_DIR / f).is_file()]
+    missing = [f for f, _ in _PAGES if not (_PAGES_DIR / f).is_file()]
     assert missing == []
 
 
-def test_the_bidsification_group_is_ingestion_conversion_project():
-    """DICOMs in, a valid managed BIDS tree out — the two pages that do the
-    work, then the one that manages what they produce. The deep
-    links on Status and Ingestion navigate into the group, so a page falling
-    out of it fails at click time on a page nobody tests by hand."""
-    assert [f for f, _ in _BIDS_PAGES] == [
-        "2_Data_Ingestion.py",
-        "3_BIDS_Conversion.py",
-        "3a_Project.py",
-    ]
-
+def test_every_page_a_link_names_is_served_and_every_served_page_is_linked():
+    """With no nav bar, a page nothing links to cannot be reached, and a link to a
+    page that is not served fails at click time, on a page nobody tests by hand."""
     import re
 
-    declared = {f for f, _ in [*_PAGES, *_BIDS_PAGES, *_QC_PAGES]}
-    for source_file in ("views/0_Project_Status.py", "views/2_Data_Ingestion.py"):
-        source = (Path(__file__).parent.parent / "src/duckbrain/gui" / source_file).read_text()
-        targeted = {Path(m).name for m in re.findall(r'"views/([^"]+\.py)"', source)}
-        assert targeted <= declared, f"navigated-to but not in the nav: {targeted - declared}"
+    declared = {f for f, _ in _PAGES}
+    gui = _PAGES_DIR.parent
+    linked = set()
+    for source in [*(_PAGES_DIR / f for f in declared), *gui.glob("*.py")]:
+        linked |= set(re.findall(r'"(?:views/)?(\d\w*\.py)"', _links_in(source)))
+    assert linked == declared
 
 
-def test_the_qc_group_is_exactly_overview_and_inspect():
-    """Two QC pages since the rework: the cohort worklist and the run inspector.
-
-    The domain taxonomy no longer maps to pages — it structures the inspector's
-    sections instead — so what must not drift now is the pair of navigation
-    targets the pages hand each other: ``st.switch_page``/``st.page_link`` to an
-    unregistered page fails at click time, on a page nobody tests by hand.
-    """
-    assert [f for f, _ in _QC_PAGES] == ["5_QC_Overview.py", "5a_QC_Inspect.py"]
-
-    import re
-
-    declared = {f for f, _ in _QC_PAGES}
-    source = (Path(__file__).parent.parent / "src/duckbrain/gui/qc_panels.py").read_text()
-    targeted = {Path(m).name for m in re.findall(r'"views/(5[^"]+\.py)"', source)}
-    assert targeted <= declared, f"navigated-to but not in the nav: {targeted - declared}"
+def _links_in(source: Path) -> str:
+    text = source.read_text()
+    if source.name == "app.py":  # its own list of pages is not a link to any
+        text = text[: text.index("_PAGES = [")] + text[text.index("def active_project") :]
+    return text
 
 
-def test_the_qc_group_leads_with_the_overview():
-    """It is the only QC page that shows the whole cohort, so it is the way in."""
-    assert _QC_PAGES[0][0] == "5_QC_Overview.py"
+def test_the_bar_links_back_to_the_map_and_to_setup(user_cfg, tmp_path, monkeypatch):
+    """Without a nav bar these are the only way back, and the only way to open a
+    project that is not in the recent list."""
+    from duckbrain.gui import app
+
+    proj = tmp_path / "proj"
+    monkeypatch.setenv("DUCKBRAIN_PROJECT_DIR", str(proj))
+
+    def links(page: str) -> list[str]:
+        seen: list[str] = []
+        # AppTest cannot switch pages under st.navigation, so the bar is drawn bare.
+        monkeypatch.setattr(app.st, "page_link", lambda path, **kwargs: seen.append(path))
+        monkeypatch.setattr(
+            DeltaGenerator, "page_link", lambda self, path, **kwargs: seen.append(path)
+        )
+        app._project_bar(page)
+        return seen
+
+    assert links("Setup") == [app.SETUP_PAGE]  # a folder that is no project has no map
+    scaffold_project(str(proj))
+    save_project_config(str(proj), {"project": {"name": "Mine"}})
+    assert links("Pipeline") == [app.SETUP_PAGE]
+    assert links("Status") == [app.PIPELINE_PAGE, app.SETUP_PAGE]
 
 
-def test_the_pipeline_leads_the_bar():
+def test_the_pipeline_leads():
     # The home page, even when a project-less session lands on Setup instead.
     assert _PAGES[0][0] == "0a_Pipeline.py"
 
@@ -197,7 +197,7 @@ def test_shorten_keeps_enough_to_disambiguate():
 def test_every_page_has_its_own_explicit_url():
     """Inferred url paths come from the filename with its numeric prefix
     stripped, which served ``3a_Project.py`` at ``/a_Project``."""
-    files = [f for f, _ in [*_PAGES, *_BIDS_PAGES, *_QC_PAGES]]
+    files = [f for f, _ in _PAGES]
     assert sorted(files) == sorted(_URL_PATHS)
     paths = list(_URL_PATHS.values())
     assert len(set(paths)) == len(paths)

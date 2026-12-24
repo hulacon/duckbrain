@@ -104,13 +104,11 @@ ABOUT = {
     "shared": "What several steps use, for everyone who works on this project.",
 }
 
-#: Where the work of each step is done. The rest are launched from Preprocessing.
+#: Where the work of each step is done. The rest are launched from Status.
 PAGES = {
     "ingested": ("2_Data_Ingestion.py", "Import scans"),
     "converted": ("3_BIDS_Conversion.py", "Convert scans"),
     "bids": ("3a_Project.py", "Manage the dataset"),
-    "gnc": ("0_Project_Status.py", "Run it from Status"),
-    "freesurfer": ("0_Project_Status.py", "Run it from Status"),
     "review": ("5_QC_Overview.py", "Review runs"),
 }
 
@@ -507,9 +505,7 @@ def show_step(selected: str) -> None:
     head, go = st.columns([3, 1], vertical_alignment="center")
     head.subheader(step.name)
     if selected != "shared":
-        page, label = PAGES.get(selected, ("4_Preprocessing.py", f"Run {step.name}"))
-        if len(stages) > 1:  # Preprocessing launches only the second pass
-            page, label = "0_Project_Status.py", "Run both passes from Status"
+        page, label = PAGES.get(selected, ("0_Project_Status.py", f"Run {step.name}"))
         with go:
             try:
                 st.page_link(f"views/{page}", label=label, icon=":material/arrow_forward:")

@@ -370,7 +370,7 @@ export default function ({ data, parentElement, setTriggerValue }) {
         f.append(folderIcon(s.filled), el('span', '', s.folder + '/'), el('i', '', s.tally));
         f.title = s.path;
         f.setAttribute('aria-label', `${s.name} writes to ${s.path}`
-          + (s.tally ? `, ${s.tally.replace('/', ' of ')} finished` : ''));
+          + (/^\\d+\\/\\d+$/.test(s.tally) ? `, ${s.tally.replace('/', ' of ')} finished` : ''));
         f.onclick = b.onclick;
         f.style.left = x + 'px'; f.style.top = y + H + 'px';
         map.append(f);

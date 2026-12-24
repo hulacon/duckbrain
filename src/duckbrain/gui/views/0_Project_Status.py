@@ -54,36 +54,6 @@ from duckbrain.gui.components import require_project
 require_project(config)
 paths = config.get("paths", {})
 
-project_name = config.get("project", {}).get("name", "")
-if project_name:
-    st.caption(f"Project: **{project_name}** — `{paths['bids_dir']}`")
-
-if config.get("nordic", {}).get("use_nordic", False):
-    st.caption(
-        ":material/ac_unit: **use_nordic** on — fMRIPrep reads NORDIC-denoised input and is "
-        "gated on the `nordic` stage."
-    )
-
-if config.get("gnc", {}).get("use_gnc", False):
-    st.caption(
-        ":material/grid_on: **use_gnc** on — fMRIPrep corrects gradient nonlinearity in its "
-        "own resampling and is gated on the `gnc` stage."
-    )
-
-if config.get("fmriprep", {}).get("subject_fit", False):
-    st.caption(
-        ":material/join_inner: **subject_fit** on — the fMRIPrep fit aligns all of a subject's "
-        "sessions in one job, and each session's fMRIPrep writes its data from it. Run the fit "
-        "again after adding a session."
-    )
-
-if config.get("freesurfer", {}).get("use_external", False):
-    st.caption(
-        ":material/neurology: **use_external** FreeSurfer on — fMRIPrep imports the external "
-        "recon (`--fs-no-resume`) and is gated on the `freesurfer` stage, "
-        "which runs once per subject."
-    )
-
 from duckbrain.core.checks import run_checks
 from duckbrain.core.consistency import check_consistency
 from duckbrain.core.pipeline import (
@@ -866,26 +836,6 @@ def _paginate(view: pd.DataFrame) -> pd.DataFrame:
     return shown
 
 
-def _deep_links() -> None:
-    st.caption("Need advanced params or per-session review? Open the full pages:")
-    # Every grouped page has a link here: a top-bar dropdown's items come last
-    # in the Tab order (streamlit/streamlit#17339), so for a keyboard user
-    # these are the short route, and for Ingestion the only in-page one.
-    for path, label, icon in [
-        ("views/2_Data_Ingestion.py", "Data Ingestion", ":material/move_to_inbox:"),
-        ("views/3_BIDS_Conversion.py", "BIDS Conversion", ":material/genetics:"),
-        ("views/4_Preprocessing.py", "Preprocessing", ":material/neurology:"),
-        (
-            "views/3a_Project.py",
-            "Project (metadata, validation, expectations)",
-            ":material/folder_open:",
-        ),
-        ("views/5_QC_Overview.py", "QC (review each run's quality)", ":material/search:"),
-        ("views/5a_QC_Inspect.py", "QC Inspect (one run in depth)", ":material/troubleshoot:"),
-    ]:
-        _link(path, label, icon)
-
-
 def _link(path: str, label: str, icon: str) -> None:
     """``st.page_link``, degrading to a caption in a standalone render.
 
@@ -1470,7 +1420,6 @@ def dashboard() -> None:
         )
 
     _all_jobs_section(jobs, config)
-    _deep_links()
     _submission_log(config)
 
 
