@@ -344,3 +344,30 @@ def test_recon_complete_requires_the_record_to_match_the_config(tmp_path):
     raw_t1 = {**asked, "freesurfer": {**asked["freesurfer"], "t1w_dir": ""}}
     assert not recon_complete(raw_t1, recon)
     assert "t1w_dir" in recon_inputs_mismatch(raw_t1, recon)
+
+
+def test_t1w_gaps_name_the_subjects_a_launch_would_refuse(tmp_path):
+    from duckbrain.core.freesurfer import t1w_source_gaps
+
+    def touch(*parts):
+        path = tmp_path.joinpath(*parts)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+
+    for sub in ("01", "02"):
+        for ses in ("1", "2"):
+            touch(f"sub-{sub}/ses-{ses}/anat/sub-{sub}_ses-{ses}_T1w.nii.gz")
+    (tmp_path / "sub-03/func").mkdir(parents=True)  # no T1w: not FreeSurfer's to wait for
+    copies = "derivatives/denoised"
+    touch(copies, "sub-01/ses-1/anat/sub-01_ses-1_desc-clean_T1w.nii.gz")
+    touch(copies, "sub-01/ses-2/anat/sub-01_ses-2_desc-clean_T1w.nii.gz")
+    touch(copies, "sub-02/ses-1/anat/sub-02_ses-1_desc-clean_T1w.nii.gz")
+    config = {
+        "paths": {"bids_dir": str(tmp_path), "derivatives_dir": str(tmp_path / "derivatives")},
+        "freesurfer": {"t1w_dir": "denoised"},
+    }
+    gaps = t1w_source_gaps(config)
+    assert (
+        gaps["01"] == "" and "sub-02_ses-2_T1w.nii.gz" in gaps["02"] and set(gaps) == {"01", "02"}
+    )
+    assert t1w_source_gaps({**config, "freesurfer": {}}) == {}

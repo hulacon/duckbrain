@@ -70,9 +70,7 @@ def _free_port() -> int:
 
 def _settle(page: Page) -> None:
     """Wait until Streamlit has drawn the app and finished running the page."""
-    page.wait_for_selector(
-        "[data-testid=stTopNavLink], [data-testid=stTopNavSection]", timeout=60_000
-    )
+    page.wait_for_selector("[data-testid=stMain] [data-testid=stHeading]", timeout=60_000)
     page.wait_for_timeout(400)
     page.wait_for_function(
         "() => !document.querySelector('[data-testid=stStatusWidget]')", timeout=60_000

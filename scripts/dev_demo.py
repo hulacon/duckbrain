@@ -284,7 +284,12 @@ def _board(root: Path, project: Path) -> None:
             project={"use_sessions": "true"},
             gnc={"use_gnc": True},
             fmriprep={"subject_fit": True},
-            freesurfer={"use_external": True},
+            freesurfer={
+                "use_external": True,
+                "seg_prior": "fastsurfer",
+                "fastsurfer_version": "2.6.0",
+                "t1w_dir": "denoised",
+            },
             holds={
                 "sub-005": "still collecting: two more sessions are booked",
                 "sub-003/ses-02": "aborted session, never convert",
@@ -297,6 +302,10 @@ def _board(root: Path, project: Path) -> None:
             _ingested(project, sub, ses)
             if i <= 60 and (sub, ses) != ("003", "02"):
                 _session(project, sub, ses)
+            if i <= 40:  # processed T1ws made outside duckbrain, not for everyone yet
+                name = f"sub-{sub}_ses-{ses}_desc-denoised_T1w.nii.gz"
+                _touch(project / f"derivatives/denoised/sub-{sub}/ses-{ses}/anat" / name)
+    _touch(root / "containers/fastsurfer-cpu-v2.6.0.sif")
     # One session whose BOLD runs are not what a converted run should be.
     func = project / "sub-002/ses-01/func"
     _nifti(func / "sub-002_ses-01_task-memory_run-1_bold.nii.gz", (2, 2, 2), 1007)

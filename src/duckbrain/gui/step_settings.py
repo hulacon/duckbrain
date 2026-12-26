@@ -48,8 +48,9 @@ class Field:
     parse: Callable[[str], Any] | None = None
     #: Where a ``folder`` picker opens when nothing is chosen yet.
     browse_from: str = ""
-    #: Shown only while this on/off setting is on.
+    #: Shown only while this setting is on, or has the value ``when_is``.
     when: Key = ()
+    when_is: str = ""
 
 
 def _resources(stage: str, when: Key = ()) -> list[Field]:
@@ -133,7 +134,28 @@ FIELDS: dict[str, list[Field]] = {
     "freesurfer": [
         Field(("freesurfer", "version"), "Version"),
         Field(("freesurfer", "install_root"), "Installed in"),
-        Field(("freesurfer", "seg_prior"), "Segmentation from", "choice", "", SEG_PRIORS),
+        Field(
+            ("freesurfer", "seg_prior"),
+            "Segmentation from",
+            "choice",
+            "What the surfaces start from. synthseg is FreeSurfer 8's own. With fastsurfer, "
+            "FastSurfer's replaces it partway through the job.",
+            SEG_PRIORS,
+        ),
+        Field(
+            ("freesurfer", "fastsurfer_version"),
+            "FastSurfer version",
+            help="Its image goes in the containers folder.",
+            when=("freesurfer", "seg_prior"),
+            when_is="fastsurfer",
+        ),
+        Field(
+            ("freesurfer", "t1w_dir"),
+            "Use processed T1w images from",
+            help="Empty builds surfaces from the T1w scans in your BIDS dataset. To use "
+            "processed copies instead, such as denoised ones, name their folder: one inside "
+            "derivatives/, or a full path. Every scan needs its copy there.",
+        ),
         *_resources("freesurfer"),
     ],
     "fmriprep": [
@@ -238,6 +260,13 @@ def _in_force(config: Config, key: Key) -> Any:
     for part in key:
         node = node.get(part, {}) if isinstance(node, dict) else {}
     return None if node == {} else node
+
+
+def _applies(config: Config, field: Field) -> bool:
+    if not field.when:
+        return True
+    value = _in_force(config, field.when)
+    return str(value) == field.when_is if field.when_is else bool(value)
 
 
 def unreadable_sessions(config: Config) -> str:
@@ -368,7 +397,7 @@ def settings_form(config: Config, name: str, attempt: int = 0) -> dict[Key, Any]
     Not an ``st.form``: the folder pickers hold buttons, which a form refuses, and
     without one the page can say that a change is not saved yet.
     """
-    fields = [f for f in FIELDS[name] if not f.when or _in_force(config, f.when)]
+    fields = [f for f in FIELDS[name] if _applies(config, f)]
     shown: dict[Key, Any] = {}
 
     def draw(field: Field) -> None:
@@ -436,7 +465,7 @@ def given(config: Config, name: str) -> tuple[str, str]:
 
     said = []
     for found in FIELDS[name]:
-        if (not found.when or _in_force(config, found.when)) and (value := shown(*found.key)):
+        if _applies(config, found) and (value := shown(*found.key)):
             said.append(f"{found.label}: {value}")
     line = ""
     if name == "converted" and shown("conversion", "require_reviewed_config"):

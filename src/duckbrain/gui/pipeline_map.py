@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any
 import streamlit as st
 
 from duckbrain.config import uses_tool
-from duckbrain.core.freesurfer import import_subjects_dir
+from duckbrain.core.freesurfer import import_subjects_dir, t1w_source_dir
 from duckbrain.core.gnc import GncError, gnc_bids_input_dir, gnc_dir
 from duckbrain.core.ingestion import build_dcm_source_path
 from duckbrain.core.nordic import nordic_bids_input_dir
@@ -62,6 +62,9 @@ STEPS: dict[str, Step] = {
     ),
     "nordic": Step("NORDIC", "Removes noise", 3, 1, "func", ("nordic", "use_nordic")),
     "gnc": Step("gradunwarp", "Undoes warping", 4, 1, "func", ("gnc", "use_gnc")),
+    # Drawn only when [freesurfer] t1w_dir names it: images duckbrain reads and does
+    # not make, so nothing else on the page would say they have to come first.
+    "t1w": Step("Processed T1w", "Made outside duckbrain", 3, 2, "folder"),
     "freesurfer": Step(
         "FreeSurfer 8",
         "Builds surfaces",
@@ -95,7 +98,7 @@ _REVIEWED = ("mriqc", "fmriprep", "qsiprep")
 
 
 #: Steps no job runs: places on the map, not stages.
-NOT_STAGES = ("ingested", "converted", "bids", "review", "shared")
+NOT_STAGES = ("ingested", "converted", "bids", "t1w", "review", "shared")
 
 
 def dicom_source(config: Config) -> str:
@@ -109,6 +112,8 @@ def dicom_source(config: Config) -> str:
 def is_on(config: Config, stage: str) -> bool:
     if stage in ("mriqc", "qsiprep"):
         return uses_tool(config, stage)
+    if stage == "t1w":
+        return is_on(config, "freesurfer") and t1w_source_dir(config) is not None
     switch = STEPS[stage].switch
     return switch is None or bool(config.get(switch[0], {}).get(switch[1], False))
 
@@ -167,6 +172,8 @@ def locations(config: Config) -> dict[str, tuple[list[Folder], list[Folder]]]:
     qsiprep = Folder("QSIPrep results", str(out / "qsiprep"))
     decisions = Folder("Your decisions", str(decisions_dir(config)), "*_decision.json", "run")
 
+    t1w = Folder("Processed T1w images", str(t1w_source_dir(config) or ""))
+
     source = denoised if is_on(config, "nordic") else bids
     try:
         unwarped = str(gnc_bids_input_dir(config))
@@ -190,7 +197,8 @@ def locations(config: Config) -> dict[str, tuple[list[Folder], list[Folder]]]:
         "mriqc": ([bids], [mriqc]),
         "nordic": ([bids], [denoised]),
         "gnc": ([source], [Folder("Warps and records", str(gnc_dir(config))), corrected]),
-        "freesurfer": ([bids], [recon]),
+        "t1w": ([], [t1w]),
+        "freesurfer": ([t1w, bids] if is_on(config, "t1w") else [bids], [recon]),
         "fmriprep": (functional, [fmriprep]),
         "qsiprep": ([bids], [qsiprep]),
         "review": (reviewed, [decisions]),
@@ -234,7 +242,9 @@ def map_data(
     in a large one; the map is drawn first and says it is still counting.
     """
     external = bool(config.get("project", {}).get("external_bids"))
-    hidden = ("ingested", "converted") if external else ()
+    hidden: tuple[str, ...] = ("ingested", "converted") if external else ()
+    if not is_on(config, "t1w"):
+        hidden += ("t1w",)  # not an optional step to offer: a setting of FreeSurfer's
     on = [s for s in STEPS if is_on(config, s) and s not in hidden]
     edges = [[s, "review"] for s in _REVIEWED if s in on]
     if not external:
@@ -247,6 +257,10 @@ def map_data(
         deps = effective_dependencies(config, passes(config, stage)[0])
         # Waiting for the conversion is reading the dataset it wrote.
         edges += [["bids" if d == "converted" else d, stage] for d in deps]
+    if "t1w" in on:
+        # By way of the processed images: a line from the dataset would run behind them.
+        edges.remove(["bids", "freesurfer"])
+        edges += [["bids", "t1w"], ["t1w", "freesurfer"]]
     where = locations(config)
     steps = []
     for key, step in STEPS.items():

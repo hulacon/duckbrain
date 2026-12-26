@@ -497,3 +497,38 @@ def test_a_mismatch_made_in_the_file_is_marked_and_can_be_fixed_either_way(proje
     save_project_config(str(project), {"containers": {"fmriprep_version": "99.0.0"}})
     _open("fmriprep").button(key="_start_new").click().run()
     assert (project / f"derivatives/fmriprep_{was}/sub-01").is_dir()
+
+
+# ---- surfaces from processed T1w images ----
+
+
+def test_processed_t1ws_say_who_still_waits_for_them(project, images):
+    for sub in ("01", "02"):
+        anat = project / f"sub-{sub}/anat"
+        anat.mkdir(parents=True)
+        (anat / f"sub-{sub}_T1w.nii.gz").write_text("x")
+    copy = project / "derivatives/denoised/sub-01/anat/sub-01_desc-clean_T1w.nii.gz"
+    copy.parent.mkdir(parents=True)
+    copy.write_text("x")
+    save_project_config(str(project), {"freesurfer": {"use_external": True, "t1w_dir": "denoised"}})
+    at = _open("t1w")
+    said = " ".join(m.value for m in at.markdown)
+    assert "2 subjects: 1 done, 1 missing" in said
+    assert any("can't run yet for sub-02." in c.value for c in at.caption)
+    assert not [b for b in at.button if b.label.startswith("Run")], "duckbrain doesn't make them"
+    assert _field(_open("freesurfer"), "Use processed T1w images from").value == "denoised"
+
+
+def test_the_fastsurfer_version_is_asked_for_when_it_is_used(project, images):
+    save_project_config(str(project), {"freesurfer": {"use_external": True}})
+    assert "FastSurfer version" not in {t.label for t in _open("freesurfer").text_input}
+    save_project_config(
+        str(project), {"freesurfer": {"use_external": True, "seg_prior": "fastsurfer"}}
+    )
+    at = _open("freesurfer")
+    assert "No FastSurfer version chosen" in _warnings(at)
+    _field(at, "FastSurfer version").set_value("2.6.0").run()
+    _save(at, "freesurfer")
+    assert "`fastsurfer-cpu-v2.6.0.sif` is not in the containers folder" in _warnings(at)
+    (images / "fastsurfer-cpu-v2.6.0.sif").touch()
+    assert "FastSurfer" not in _warnings(_open("freesurfer"))

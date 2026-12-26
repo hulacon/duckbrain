@@ -28,7 +28,8 @@ def _saved(project):
 
 
 def test_every_step_has_settings_and_no_setting_has_two_homes():
-    assert set(FIELDS) == set(STEPS)
+    # The processed T1ws are a setting of FreeSurfer's, drawn where they are read.
+    assert set(FIELDS) == set(STEPS) - {"t1w"}
     keys = [f.key for fields in FIELDS.values() for f in fields]
     assert len(keys) == len(set(keys))
 

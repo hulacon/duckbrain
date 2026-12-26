@@ -83,3 +83,16 @@ def test_the_jobs_under_a_box_fit_and_say_when_one_failed():
     assert steps["fmriprep"]["failed"] and not steps["mriqc"]["failed"]
     assert steps["qsiprep"]["counts"] == "n/a"
     assert (steps["mriqc"]["jobs"], steps["qsiprep"]["jobs"]) == ("2 running", "")
+
+
+def test_processed_t1ws_are_drawn_between_the_dataset_and_the_surfaces():
+    raw = {"freesurfer": {"use_external": True}}
+    assert ("bids", "freesurfer") in _edges(**raw)
+    assert "t1w" not in {s["key"] for s in map_data({"paths": PATHS, **raw}, "", {})["steps"]}
+    copies = {"freesurfer": {"use_external": True, "t1w_dir": "denoised"}}
+    edges = _edges(**copies)
+    assert {("bids", "t1w"), ("t1w", "freesurfer"), ("freesurfer", "fmriprep")} <= edges
+    assert ("bids", "freesurfer") not in edges
+    assert _reads("freesurfer", **copies) == ["/p/derivatives/denoised", "/p"]
+    off = {"freesurfer": {"use_external": False, "t1w_dir": "denoised"}}
+    assert not any("t1w" in edge for edge in _edges(**off))

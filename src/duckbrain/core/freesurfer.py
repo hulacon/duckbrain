@@ -377,6 +377,32 @@ def derived_t1ws(raw: list[Path], source_dir: str | Path, subject: str) -> list[
     return [by_key[_t1w_key(r)][0] for r in raw]
 
 
+def t1w_source_gaps(config: Config) -> dict[str, str]:
+    """``{subject: why its surfaces cannot be built from t1w_dir yet, or ""}``.
+
+    Every subject with a T1w in the dataset; empty when ``t1w_dir`` is not set. The
+    selection and the pairing are the launch's own, so this cannot call a subject
+    ready that a launch then refuses for its images.
+    """
+    from .anat import AnatSelectionError, select_t1ws
+
+    source = t1w_source_dir(config)
+    if source is None:
+        return {}
+    bids = Path(str(config["paths"]["bids_dir"]))
+    out: dict[str, str] = {}
+    for folder in sorted(bids.glob("sub-*/")):
+        subject = folder.name.removeprefix("sub-")
+        if not (raw := t1w_inputs(bids, subject)):
+            continue
+        try:
+            derived_t1ws(select_t1ws(config, raw, subject), source, subject)
+            out[subject] = ""
+        except (T1wSourceError, AnatSelectionError) as exc:
+            out[subject] = str(exc)
+    return out
+
+
 def expected_recon_inputs(config: Config) -> dict[str, str]:
     """What the config asks a recon to have been built from, as the record spells it."""
     src = t1w_source_dir(config)

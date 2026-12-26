@@ -27,6 +27,7 @@ from duckbrain.config import (
     unstated_settings,
     user_config_path,
 )
+from duckbrain.core.freesurfer import fastsurfer_container, seg_prior, t1w_source_gaps
 from duckbrain.core.gnc import GncError, coefficient_file, gradunwarp_path
 from duckbrain.core.pipeline import (
     STAGE_SPECS,
@@ -74,7 +75,7 @@ from duckbrain.gui.step_settings import (
     unreadable_sessions,
     with_changes,
 )
-from duckbrain.gui.tally import review_tally, tally
+from duckbrain.gui.tally import Tally, review_tally, tally
 from duckbrain.slurm import monitor
 
 st.set_page_config(page_title="Pipeline — duckbrain", layout="wide")
@@ -104,6 +105,9 @@ ABOUT = {
     "pipelines. It needs a coefficient file from your MR physicist.",
     "freesurfer": "Builds each brain's surfaces with FreeSurfer 8. Without it, fMRIPrep "
     "builds them itself, which suits most projects.",
+    "t1w": "Processed copies of your T1w scans, which FreeSurfer builds surfaces from instead of "
+    "the scans in your BIDS dataset. duckbrain reads them and does not make them: somebody has "
+    "to, before FreeSurfer can run. Which folder this is, is a setting of the FreeSurfer step.",
     "fmriprep": "Corrects motion and distortion, and puts every brain in a common space.",
     "qsiprep": "The same job for diffusion scans. It runs only for sessions that have them, "
     "so leaving it in costs a study without diffusion nothing.",
@@ -227,6 +231,12 @@ def find_issues() -> dict[str, list[str]]:
                 add("qsiprep", "Choose an output voxel size. QSIPrep has no default for it.")
         except QsiprepConfigError as exc:
             add("qsiprep", str(exc))
+    if is_on(config, "freesurfer") and seg_prior(config) == "fastsurfer":
+        image = fastsurfer_container(config)
+        if not config["freesurfer"].get("fastsurfer_version"):
+            add("freesurfer", "No FastSurfer version chosen, so it cannot run.")
+        elif containers and Path(containers).is_dir() and not image.exists():
+            add("freesurfer", f"`{image.name}` is not in the containers folder.")
     if is_on(config, "gnc"):
         try:
             coefficient_file(config)
@@ -371,6 +381,10 @@ def _survey() -> dict[str, Any]:
     """
     matrix, jobs = survey_live(config, with_jobs=True)
     tallies = {stage: tally(matrix, stage, config) for stage in STAGE_SPECS}
+    if is_on(config, "t1w"):
+        gaps = t1w_source_gaps(config)
+        ready = sum(not why for why in gaps.values())
+        tallies["t1w"] = Tally(done=ready, missing=len(gaps) - ready)
     return {
         "at": time.time(),
         "stamp": stamp,
@@ -556,6 +570,12 @@ def show_actions(selected: str, stages: tuple[str, ...]) -> None:
     for stage in stages:
         called = PASSES[stage].split(",")[0] if len(stages) > 1 else ""
         show_progress("converted" if stage == "bids" else stage, called)
+    if selected == "t1w":
+        short = [f"sub-{s}" for s, why in t1w_source_gaps(config).items() if why]
+        if short:
+            more = f" and {len(short) - 5} more" if len(short) > 5 else ""
+            st.caption(f"FreeSurfer can't run yet for {', '.join(short[:5])}{more}.")
+        return
     if selected in PAGES:
         page, label, about = PAGES[selected]
         st.caption(about)
@@ -630,6 +650,10 @@ def show_step(selected: str) -> None:
     if selected == "shared":  # nothing to start, and no subjects
         show_settings(selected)
         show_my_email()
+        return
+    if selected == "t1w":  # nothing of duckbrain's to set or to start
+        show_actions(selected, stages)
+        show_files(selected)
         return
     given_to, actions = st.columns([3, 2])
     with given_to.container(border=True, key="_panel_settings"):
