@@ -20,6 +20,7 @@ Usage (``dev.sh`` calls these)::
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import random
@@ -334,6 +335,75 @@ def _board(root: Path, project: Path) -> None:
     )
 
 
+def _own_steps(root: Path, project: Path) -> None:
+    """A project with two steps of its own: one before the surfaces, one after fMRIPrep."""
+    code = project / "code/lab-scripts"
+    scaffold_project(project)
+    _touch(
+        code / "denoise.sbatch",
+        "#!/bin/bash\n#SBATCH --partition=gpu\n#SBATCH --gres=gpu:1\n#SBATCH --time=02:00:00\n"
+        "#SBATCH --cpus-per-task=2\n#SBATCH --mem=16G\nset -e\n"
+        'echo "Denoising the T1w scans of sub-$SUBJECT"\n',
+    )
+    _touch(code / "first_level.sh", '#!/bin/bash\necho "GLM for sub-$SUBJECT ses-$SESSION"\n')
+    _touch(root / "models/denoiser.pth", "weights")
+    who = ["-c", "user.name=demo", "-c", "user.email=demo@example.edu"]
+    remote = ["remote", "add", "origin", "https://github.com/examplelab/lab-scripts.git"]
+    for args in (["init", "-q"], remote, ["add", "-A"], ["commit", "-qm", "Lab scripts"]):
+        subprocess.run(["git", *who, *args], cwd=code, check=True)
+    steps = {
+        "denoise": {
+            "label": "Denoise T1w",
+            "about": "Removes noise from each T1w scan before surfaces are built from it.",
+            "script": "code/lab-scripts/denoise.sbatch",
+            "unit": "subject",
+            "before": "freesurfer",
+            "inputs": "sub-{subject}/**/anat/*_T1w.nii.gz",
+            "outputs": "denoised/sub-{subject}/**/anat/*_desc-denoised_T1w.nii.gz",
+            "methods": "https://example.edu/lab/denoising",
+            "uses": {
+                "model": {
+                    "path": str(root / "models/denoiser.pth"),
+                    "sha256": hashlib.sha256(b"weights").hexdigest(),
+                    "doi": "10.5281/zenodo.0000000",
+                }
+            },
+        },
+        "glm": {
+            "label": "First-level GLM",
+            "about": "Fits the lab's task model to each run fMRIPrep has finished.",
+            "script": "code/lab-scripts/first_level.sh",
+            "after": "fmriprep",
+            "inputs": "sub-{subject}/func/*_bold.nii.gz",
+            "outputs": "glm/sub-{subject}/func/*_statmap.nii.gz",
+        },
+    }
+    save_project_config(
+        project,
+        _config(
+            root,
+            "Study with its own steps",
+            freesurfer={"use_external": True, "t1w_dir": "denoised"},
+            steps=steps,
+        ),
+    )
+    out = project / "derivatives"
+    for i in range(1, 7):
+        sub = f"{i:02d}"
+        _ingested(project, sub)
+        _session(project, sub)
+        if i <= 4:
+            _touch(out / f"denoised/sub-{sub}/anat/sub-{sub}_desc-denoised_T1w.nii.gz")
+        if i <= 2:
+            _touch(out / f"fmriprep/sub-{sub}/anat/sub-{sub}_desc-preproc_T1w.nii.gz")
+            func = out / f"fmriprep/sub-{sub}/func/sub-{sub}_task-rest"
+            _touch(func.with_name(func.name + "_desc-preproc_bold.nii.gz"))
+            _touch(func.with_name(func.name + "_desc-confounds_timeseries.tsv"))
+            _touch(out / f"fmriprep/sub-{sub}.html")
+        if i == 1:
+            _touch(out / f"glm/sub-{sub}/func/sub-{sub}_task-rest_stat-t_statmap.nii.gz")
+
+
 def _qc(root: Path, project: Path) -> None:
     """MRIQC measures for the QC pages: one real-shaped record, jittered."""
     scaffold_project(project)
@@ -393,6 +463,7 @@ SCENARIOS = {
     "problems": Scenario("every settings warning at once", _problems),
     "external": Scenario("an existing BIDS dataset, nothing to convert", _external),
     "board": Scenario("110 subjects in every state, two jobs queued", _board),
+    "own-steps": Scenario("a project with two steps of its own", _own_steps),
     "qc": Scenario("MRIQC measures for 12 subjects", _qc),
 }
 

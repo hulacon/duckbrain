@@ -53,6 +53,7 @@ TREES: dict[str, tuple[str, tuple[str, ...]]] = {
 #: What each part of a recipe is called when two differ.
 LABELS = {
     "version": "The version",
+    "script": "The script",
     "input": "The input",
     "surfaces": "The source of brain surfaces",
     "surface_inputs": "The way surfaces were built",
@@ -101,22 +102,19 @@ class Conflict:
 
     tree: str
     folder: Path
+    tool: str
     #: ``{part: (in the folder, in the config)}``.
     changed: dict[str, tuple[str, str]]
     mixed: dict[str, tuple[str, ...]]
-
-    @property
-    def tool(self) -> str:
-        return TREES[self.tree][0]
 
     def summary(self, *, saved: bool = True) -> str:
         """What differs, one part per sentence; *saved* is whether the project says it yet."""
         now_is = "is now" if saved else "would be"
         said = [
-            f"{LABELS[k]} differs between subjects ({', '.join(v)})" for k, v in self.mixed.items()
+            f"{_label(k)} differs between subjects ({', '.join(v)})" for k, v in self.mixed.items()
         ]
         said += [
-            f"{LABELS[k]} was {was or 'not set'} and {now_is} {now or 'not set'}"
+            f"{_label(k)} was {was or 'not set'} and {now_is} {now or 'not set'}"
             for k, (was, now) in self.changed.items()
         ]
         return " ".join(f"{s}." for s in said)
@@ -130,9 +128,23 @@ class Conflict:
         )
 
 
-def tree_for(stage: str) -> str | None:
+def trees(config: Config) -> dict[str, tuple[str, tuple[str, ...]]]:
+    """:data:`TREES`, and the folder of each step the project adds itself."""
+    from .project_steps import project_steps
+
+    own = {s.folder: (s.label, (s.name,)) for s in project_steps(config).values()}
+    return {**TREES, **own}
+
+
+def _label(part: str) -> str:
+    """What a part is called. A project step's are its files and what it uses."""
+    return LABELS.get(part, part)
+
+
+def tree_for(stage: str, config: Config | None = None) -> str | None:
     """The shared results folder *stage* writes into, if it has one."""
-    return next((t for t, (_, stages) in TREES.items() if stage in stages), None)
+    known = TREES if config is None else trees(config)
+    return next((t for t, (_, stages) in known.items() if stage in stages), None)
 
 
 def tree_dir(config: Config, tree: str) -> Path:
@@ -176,6 +188,11 @@ def recipe(config: Config, tree: str, params: Mapping[str, Any] | None = None) -
     from .qsiprep import output_resolution, parse_output_resolution
     from .subject_fit import SubjectFitError, subject_fit
 
+    if tree not in TREES:
+        from . import project_steps as own
+
+        step = next(s for s in own.parse_steps(config) if s.folder == tree)
+        return own.recipe(config, step)
     params = params or {}
     section = config.get(tree, {})
 
@@ -234,7 +251,7 @@ def _read_stamp(folder: Path) -> Recorded | None:
     try:
         data = json.loads((folder / RECIPE_FILE).read_text(encoding="utf-8"))
         return Recorded(
-            {str(k): str(v) for k, v in data["recipe"].items() if k in LABELS},
+            {str(k): str(v) for k, v in data["recipe"].items()},
             spaces=tuple(map(str, data.get("output_spaces", []))),
         )
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
@@ -264,6 +281,8 @@ def _logged_versions(config: Config, tree: str, folder: Path) -> tuple[str, ...]
     """
     from .pipeline import read_submissions
 
+    if tree not in TREES:
+        return ()
     rows = read_submissions(config)
     stages = [s for s in TREES[tree][1] if s != "freesurfer"]
     latest: dict[tuple[str, str], str] = {}
@@ -349,7 +368,7 @@ def conflict(
     config: Config, stage: str, params: Mapping[str, Any] | None = None
 ) -> Conflict | None:
     """What stops *stage* from adding to its results folder, or ``None``."""
-    tree = tree_for(stage)
+    tree = tree_for(stage, config)
     if tree is None or not config.get("paths", {}).get("derivatives_dir"):
         return None  # no project, so no folder
     folder = tree_dir(config, tree)
@@ -367,7 +386,9 @@ def conflict(
     mixed = {k: v for k, v in has.mixed.items() if k in wants}
     if tree == "mriqc" and not changed and not mixed and "version" not in has.recipe:
         changed = _mriqc_format(config, wants.get("version", ""))
-    return Conflict(tree, folder, changed, mixed) if changed or mixed else None
+    return (
+        Conflict(tree, folder, trees(config)[tree][0], changed, mixed) if changed or mixed else None
+    )
 
 
 def _mriqc_format(config: Config, version: str) -> dict[str, tuple[str, str]]:
@@ -399,7 +420,7 @@ def claim(
     that will write into the folder: with one queued under another recipe, an
     empty folder is already spoken for.
     """
-    tree = tree_for(stage)
+    tree = tree_for(stage, config)
     if tree is None or stage == "freesurfer":
         return
     folder = tree_dir(config, tree)
@@ -413,7 +434,7 @@ def claim(
             if not differs:
                 return
             if jobs := waiting():
-                parts = ", ".join(LABELS[k].removeprefix("The ") for k in differs)
+                parts = ", ".join(_label(k).removeprefix("The ") for k in differs)
                 raise RecipeError(
                     f"{', '.join(jobs)} will write into {folder} with another {parts}. Wait for "
                     "it to finish, or cancel it, first."

@@ -30,17 +30,25 @@ from duckbrain.config import (
 from duckbrain.core.freesurfer import fastsurfer_container, seg_prior, t1w_source_gaps
 from duckbrain.core.gnc import GncError, coefficient_file, gradunwarp_path
 from duckbrain.core.pipeline import (
-    STAGE_SPECS,
     PipelineError,
     container_command,
     preview_script,
     resolve_container,
+    stage_specs,
     start_new_folder,
     survey_live,
     tree_jobs,
 )
+from duckbrain.core.project_steps import (
+    StepError,
+    code_records,
+    parse_steps,
+    problems,
+    project_steps,
+    slurm_options,
+)
 from duckbrain.core.qsiprep import QsiprepConfigError, output_resolution
-from duckbrain.core.recipe import TREES, Conflict, conflict, recorded, subjects_in
+from duckbrain.core.recipe import TREES, Conflict, conflict, recorded, subjects_in, trees
 from duckbrain.core.subject_fit import flags_conflict, version_conflict
 from duckbrain.core.surveyor import discover_units
 from duckbrain.gui.components import (
@@ -62,6 +70,7 @@ from duckbrain.gui.pipeline_map import (
     locations,
     passes,
     pipeline_map,
+    steps_of,
 )
 from duckbrain.gui.run_panel import run_panel, sort_units
 from duckbrain.gui.step_settings import (
@@ -90,6 +99,9 @@ if not project or not project_config_path(project).exists():
 if not st.session_state.get("project_dir"):
     enter_project(project)  # named at launch: remember it like any other
 config = load_config(project_dir=project)
+#: The boxes of this project's map, its own steps included, and what each one launches.
+BOXES, SPECS, OWN = steps_of(config), stage_specs(config), project_steps(config)
+TREE_NAMES = {folder: tool for folder, (tool, _) in trees(config).items()}
 
 ABOUT = {
     "ingested": "The scanner's own export. duckbrain copies it into your project and never "
@@ -253,6 +265,13 @@ def find_issues() -> dict[str, list[str]]:
     for tree in TREES:
         if is_on(config, tree) and (found := conflict(config, tree)):
             add(tree, found.message())
+    for name, own in OWN.items():
+        for problem in problems(config, own):
+            add(name, problem)
+        if off := [d for d in own.after if d in STEPS and not is_on(config, d)]:
+            add(name, f"It waits for {STEPS[off[0]].name}, which this project does not run.")
+        if found := conflict(config, name):
+            add(name, found.message())
     license_file = paths.get("fs_license")
     if license_file and not Path(license_file).exists():
         add("shared", f"The FreeSurfer license `{license_file}` does not exist.")
@@ -307,7 +326,7 @@ def move_aside(trees: list[str]) -> bool:
         try:
             queue_toast(f"The old results are in {start_new_folder(config, tree).name}/")
         except (PipelineError, OSError) as exc:
-            st.error(f"{TREES[tree][0]}'s results were not moved: {exc}")
+            st.error(f"{TREE_NAMES[tree]}'s results were not moved: {exc}")
             return False
     return True
 
@@ -380,7 +399,7 @@ def _survey() -> dict[str, Any]:
     Reads every unit's outputs, seconds on a large project, and asks Slurm once.
     """
     matrix, jobs = survey_live(config, with_jobs=True)
-    tallies = {stage: tally(matrix, stage, config) for stage in STAGE_SPECS}
+    tallies = {stage: tally(matrix, stage, config) for stage in SPECS}
     if is_on(config, "t1w"):
         gaps = t1w_source_gaps(config)
         ready = sum(not why for why in gaps.values())
@@ -408,6 +427,13 @@ if counted:
 
 # ---- The page ------------------------------------------------------------
 
+try:
+    parse_steps(config)
+except StepError as exc:
+    st.error(
+        f"**This project's own steps can't be read, so nothing can be launched.** {exc} "
+        f"Fix it in `{project_config_path(project)}`."
+    )
 issues = find_issues()
 st.title(config.get("project", {}).get("name") or Path(project).name)
 line, refresh = st.columns([5, 1], vertical_alignment="center")
@@ -443,6 +469,8 @@ if offered:
             st.rerun()
 
 selected = st.session_state.get("_map_selected") or next(iter(issues), "fmriprep")
+if selected not in BOXES:  # a step taken out of the config since
+    selected = "fmriprep"
 picked, toggled = pipeline_map(
     config,
     selected,
@@ -481,7 +509,7 @@ def show_progress(stage: str, called: str = "") -> None:
     if n is None:
         return
     unit = "run" if stage == "review" else "subject"
-    if stage in STAGE_SPECS and STAGE_SPECS[stage].unit == "session":
+    if stage in SPECS and SPECS[stage].unit == "session":
         unit = "session" if counted["matrix"]["session"].astype(bool).any() else "subject"
     if not n.total:
         st.caption(f"No {unit} has anything for this step.")
@@ -520,7 +548,7 @@ def show_command(step: str) -> None:
             "Pass", stages, format_func=PASSES.__getitem__, horizontal=True, key="_map_pass"
         )
     units = discover_units(config["paths"])
-    if STAGE_SPECS[stage].unit == "subject":
+    if SPECS[stage].unit == "subject":
         units = list(dict.fromkeys((sub, "") for sub, _ in units))
     if not units:
         st.caption("There is no subject to write it for yet.")
@@ -581,7 +609,7 @@ def show_actions(selected: str, stages: tuple[str, ...]) -> None:
         st.caption(about)
         if st.button(label, icon=":material/arrow_forward:", key="_go_work", width="stretch"):
             go_to(f"views/{page}", label)
-    if selected in STAGE_SPECS and STAGE_SPECS[selected].is_slurm and counted:
+    if selected in SPECS and SPECS[selected].is_slurm and counted:
         if run_panel(config, stages, counted["matrix"], counted["queued"]):
             counted["at"] = 0  # the jobs just sent are not in it
             st.rerun()
@@ -611,6 +639,41 @@ def show_settings(selected: str) -> None:
         save({step.switch: False}, f"Removed {step.name}", "fmriprep")
 
 
+def show_own_step(selected: str) -> None:
+    """What the project's config says of its own step, and which versions that is now."""
+    step = OWN[selected]
+    try:
+        code = code_records(config, step)
+    except (StepError, OSError):
+        code = []  # said above, as what is stopping it
+    for i, file in enumerate((step.script, *step.helpers)):
+        record = code[i] if code else {}
+        if commit := record.get("commit"):
+            version = f"commit `{commit[:12]}`"
+            if not record["pushed"]:
+                version += ", **not pushed yet**: nobody else can find it later"
+        else:
+            version = f"no version: {step.unversioned}" if step.unversioned else ""
+        st.markdown(" · ".join(filter(None, ["**Script**" if i == 0 else "**Helper**", version])))
+        st.code(file, language=None, wrap_lines=True)
+    st.markdown("**Uses**" + ("" if step.uses else " · nothing stated"))
+    if step.uses:
+        st.markdown("\n".join(f"- {u.name} · {u.summary()}" for u in step.uses))
+    else:
+        st.caption(
+            "If the script runs any tool, model or container, list it with its version, so "
+            "that what made these results can be found later."
+        )
+    if step.methods:
+        st.markdown(f"**Methods** · {step.methods}")
+    try:
+        options = slurm_options(config, step)
+        st.caption("Job: " + ", ".join(f"{k} {v}".strip() for k, v in options.items()))
+    except (StepError, OSError):
+        pass
+    st.caption(f"One of this project's own steps, set up in `{project_config_path(project)}`.")
+
+
 def show_files(selected: str) -> None:
     reads, writes = locations(config)[selected]
     if reads:
@@ -627,10 +690,10 @@ def show_files(selected: str) -> None:
 
 
 def show_step(selected: str) -> None:
-    step, stages = STEPS[selected], passes(config, selected)
+    step, stages = BOXES[selected], passes(config, selected)
     st.subheader(step.name)
-    st.write(ABOUT[selected])
-    odds = conflict(config, selected) if selected in TREES else None
+    st.write(step.blurb if selected in OWN else ABOUT[selected])
+    odds = conflict(config, selected) if selected in (*TREES, *OWN) else None
     for issue in issues.get(selected, []):
         if not odds or issue != odds.message():
             st.warning(issue)
@@ -658,7 +721,10 @@ def show_step(selected: str) -> None:
     given_to, actions = st.columns([3, 2])
     with given_to.container(border=True, key="_panel_settings"):
         st.markdown("#### Settings and files")
-        show_settings(selected)
+        if selected in OWN:
+            show_own_step(selected)
+        else:
+            show_settings(selected)
         show_files(selected)
     with actions.container(border=True, key="_panel_actions"):
         st.markdown("#### Actions")

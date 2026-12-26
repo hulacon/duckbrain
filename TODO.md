@@ -17,6 +17,7 @@ row: a comment citing `#17.4` is answered by the `#17` ledger line, which covers
 **Open items, in priority order:**
 [`#49`](#49) — the 2026-12-02 code audit (59 findings); the audit's "immediate" tranche is fixed, plus F-07 and F-09 (12 findings); the rest of the cluster/pipeline tranche is next ·
 [`#51`](#51) — the pipeline map as the home page: what is left before it merges ·
+[`#52`](#52) — steps of a project's own: built, with four things left ·
 [`#43`](#43) — running duckbrain on mmmdata; an ordering over five
 existing capability items, not new work of its own. **Adopted for production
 conversion 2026-10-07**; `#43.4` is bridged, `#7.9` and `#10` are next ·
@@ -81,6 +82,24 @@ starts nothing. **No PR until the maintainer has vetted it.** Left before one:
 - `#51.4` Check in OnDemand, with a real submission from a step's panel.
 - `#51.5` fMRIPrep's settings panel is long, so **Subject-level details** needs a
   scroll. Folding away the folders and command is one way.
+
+---
+
+<a id="52"></a>
+## #52 — steps of a project's own
+
+Built on `project-steps`, on top of `pipeline-map-trimmed`; it merges after `#51`.
+`core/project_steps.py`, and `docs/project-steps.md` for users.
+
+- `#52.1` A step that edits the BIDS dataset in place (defacing, a post-conversion
+  check) has no outputs to count and no folder to keep its recipe in. It needs a file
+  that says it is done, per subject or session.
+- `#52.2` Only FreeSurfer can read what such a step makes (`t1w_dir`). A step before
+  fMRIPrep holds it back and feeds it nothing.
+- `#52.3` Adding and removing a step is done in the file. A form would need to check a
+  script while it is being chosen.
+- `#52.4` duckbrain's own stages record less than it asks of these: FreeSurfer's
+  FastSurfer image is recorded by name, with no checksum.
 
 ---
 

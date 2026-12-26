@@ -37,8 +37,8 @@ SCENARIOS = {
         "broken-preset",
         "ready",
     ],
-    "pipeline": ["ready", "board", "unstated", "problems", "external"],
-    "status": ["ready", "board", "external", "unstated"],
+    "pipeline": ["ready", "board", "own-steps", "unstated", "problems", "external"],
+    "status": ["ready", "board", "own-steps", "external", "unstated"],
     "qc-overview": ["qc"],
     "qc-inspect": ["qc"],
 }

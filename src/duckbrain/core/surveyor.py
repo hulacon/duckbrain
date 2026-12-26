@@ -46,6 +46,7 @@ from .mriqc import configured_format, iqm_file
 
 if TYPE_CHECKING:
     from ..config import Config
+    from .project_steps import ProjectStep
 
 STAGES = (
     "ingested",
@@ -485,7 +486,24 @@ def stage_columns(config: Config) -> tuple[str, ...]:
     **Anything laying out stage columns must call this, not** :data:`STAGES`, or
     the board surveys a variant and then declines to draw it.
     """
-    return _stage_columns(fmriprep_variants(config["paths"]))
+    return (*_stage_columns(fmriprep_variants(config["paths"])), *_own_steps(config))
+
+
+def _own_steps(config: Config) -> dict[str, ProjectStep]:
+    from .project_steps import project_steps
+
+    return project_steps(config)
+
+
+def unit_status(config: Config, stage: str, subject: str, session: str) -> Status:
+    """One cell of :func:`survey_project`, for a caller that needs no more."""
+    if step := _own_steps(config).get(stage):
+        from .project_steps import step_status
+
+        return step_status(config, subject, session, step=step)
+    if not _applies(config)[stage]:
+        return Status.NA
+    return _TRACKERS[stage](config, subject, session)
 
 
 def _fmriprep_func_keys(root: Path, subject: str, session: str) -> set[str]:
@@ -1225,45 +1243,15 @@ _TRACKERS = {
 # ---- public API -------------------------------------------------------------
 
 
-def survey_project(config: Config) -> pd.DataFrame:
-    """Build the pipeline status matrix for a project.
-
-    Rows are ``(subject, session)`` units; columns are the pipeline stages
-    holding a :class:`Status` value each — :data:`STAGES`, plus one per extra
-    fMRIPrep tree the project carries (:func:`stage_columns`). Presence is *not*
-    completion — see the module docstring.
-
-    Parameters
-    ----------
-    config : dict
-        A loaded duckbrain config with derived ``[paths]`` (``bids_dir``,
-        ``sourcedata_dir``, ``derivatives_dir``).
-
-    Returns
-    -------
-    pd.DataFrame
-        Columns: ``subject``, ``session``, then one per stage — see
-        :func:`stage_columns`, which callers should use to lay them out. Empty
-        (with the right columns) when the project has no subjects yet.
-    """
+def _applies(config: Config) -> dict[str, bool]:
+    """Which of :data:`STAGES` this project uses at all."""
     from ..config import external_bids, uses_tool
-
-    paths = config["paths"]
-    units = discover_units(paths)
-
-    # Extra fMRIPrep trees grade through the *same* tracker with a different
-    # derivative dir bound (`#5b` Case 2): one tracker, N trees, no second code
-    # path to keep in step with the first.
-    variants = fmriprep_variants(paths)
-    trackers = dict(_TRACKERS)
-    for variant in variants:
-        trackers[variant] = partial(_fmriprep_status, tree=variant)
 
     # Per-stage applicability. A stage that cannot apply to this project grades
     # NA — the enum member exists for exactly this — because graded MISSING it
     # presents permanent unfinished work: the rollup reads "0/N", the cockpit
     # offers a one-click "run all", and "every stage complete" is unreachable.
-    applies = dict.fromkeys(trackers, True)
+    applies = dict.fromkeys(_TRACKERS, True)
     # NORDIC is opt-in per project. Without use_nordic nothing consumes its
     # output — fMRIPrep reads the raw BIDS tree — so it doesn't apply (TODO
     # #17.4, the first instance of the failure mode above). Launching NORDIC
@@ -1294,6 +1282,47 @@ def survey_project(config: Config) -> pd.DataFrame:
     # data" is real information on a board whose rows may include hand-dropped
     # partial subjects.
     applies["ingested"] = not external_bids(config)
+    return applies
+
+
+def survey_project(config: Config) -> pd.DataFrame:
+    """Build the pipeline status matrix for a project.
+
+    Rows are ``(subject, session)`` units; columns are the pipeline stages
+    holding a :class:`Status` value each — :data:`STAGES`, plus one per extra
+    fMRIPrep tree the project carries (:func:`stage_columns`). Presence is *not*
+    completion — see the module docstring.
+
+    Parameters
+    ----------
+    config : dict
+        A loaded duckbrain config with derived ``[paths]`` (``bids_dir``,
+        ``sourcedata_dir``, ``derivatives_dir``).
+
+    Returns
+    -------
+    pd.DataFrame
+        Columns: ``subject``, ``session``, then one per stage — see
+        :func:`stage_columns`, which callers should use to lay them out. Empty
+        (with the right columns) when the project has no subjects yet.
+    """
+    paths = config["paths"]
+    units = discover_units(paths)
+
+    # Extra fMRIPrep trees grade through the *same* tracker with a different
+    # derivative dir bound (`#5b` Case 2): one tracker, N trees, no second code
+    # path to keep in step with the first.
+    variants = fmriprep_variants(paths)
+    trackers = dict(_TRACKERS)
+    for variant in variants:
+        trackers[variant] = partial(_fmriprep_status, tree=variant)
+    from .project_steps import step_status
+
+    own = _own_steps(config)
+    for name, step in own.items():
+        trackers[name] = partial(step_status, step=step)
+
+    applies = {**dict.fromkeys(trackers, True), **_applies(config)}
     # Variants are absent from `applies` overrides on purpose: a variant column
     # exists *because* its tree was found on disk, so it always applies. There is
     # no config toggle to disagree with — which is the point of reading the name
@@ -1311,7 +1340,7 @@ def survey_project(config: Config) -> pd.DataFrame:
     # `_stage_columns` reuses the `variants` read above rather than re-scanning:
     # a tree appearing mid-survey would otherwise give the frame a column no row
     # has a key for.
-    columns = ["subject", "session", *_stage_columns(variants)]
+    columns = ["subject", "session", *_stage_columns(variants), *own]
     if not rows:
         return pd.DataFrame(columns=columns)
     return pd.DataFrame(rows, columns=columns)
@@ -1355,6 +1384,11 @@ def run_progress(config: Config, stage: str, subject: str, session: str) -> tupl
         # drift from the status the same-named tracker produced.
         expected = _expected_bold_keys(_fmriprep_tree_input_dir(config, stage), subject, session)
         found = _fmriprep_func_keys(Path(paths["derivatives_dir"]) / stage, subject, session)
+    elif step := _own_steps(config).get(stage):
+        from .project_steps import coverage
+
+        done, owed, _ = coverage(config, step, subject, session)
+        return (done, owed) if owed else None
     elif stage == "mriqc":
         expected, found = _mriqc_expected_found(config, subject, session)
     elif stage == "qsiprep":

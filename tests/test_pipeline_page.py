@@ -532,3 +532,46 @@ def test_the_fastsurfer_version_is_asked_for_when_it_is_used(project, images):
     assert "`fastsurfer-cpu-v2.6.0.sif` is not in the containers folder" in _warnings(at)
     (images / "fastsurfer-cpu-v2.6.0.sif").touch()
     assert "FastSurfer" not in _warnings(_open("freesurfer"))
+
+
+# ---- a step of the project's own ----
+
+
+def _own_step(project, **more):
+    (project / "code/s.sh").write_text("#!/bin/bash\n#SBATCH --mem=9G\n")
+    step = {
+        "label": "Our step",
+        "about": "What it does.",
+        "script": "code/s.sh",
+        "outputs": "ours/sub-{subject}/x",
+        "unversioned": "a test",
+        **more,
+    }
+    save_project_config(str(project), {"steps": {"ours": step}})
+
+
+def test_an_own_step_has_a_panel_like_any_other(project, images):
+    (project / "sub-01/anat").mkdir(parents=True)
+    (project / "sub-01/anat/sub-01_T1w.nii.gz").write_text("x")
+    save_project_config(str(project), {"project": {"external_bids": True}})
+    _own_step(project)
+    at = _open("ours")
+    assert "Our step" in {s.value for s in at.subheader}
+    said = " ".join(m.value for m in at.markdown)
+    assert "What it does." in said and "no version: a test" in said
+    assert any("mem 9G" in c.value for c in at.caption)
+    assert at.button(key="_run_ours").label == "Run jobs"
+    at.toggle(key="_map_command_ours").set_value(True).run()
+    assert not at.exception
+    assert any("#SBATCH --job-name=ours_01" in c.value for c in at.code)
+
+
+def test_what_stops_an_own_step_is_said_on_it(project, images):
+    _own_step(project, script="code/gone.sh")
+    assert "gone.sh does not exist" in _warnings(_open("ours"))
+
+
+def test_a_mistake_in_the_steps_is_said_whatever_is_open(project, images):
+    _own_step(project, unit="run")
+    at = _open("ours")
+    assert "nothing can be launched" in at.error[0].value and "unit must be" in at.error[0].value

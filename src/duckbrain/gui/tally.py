@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from duckbrain.core.pipeline import STAGE_SPECS, project_holds
+from duckbrain.core.pipeline import project_holds, stage_specs
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -58,7 +58,8 @@ def tally(matrix: pd.DataFrame, stage: str, config: Config) -> Tally:
     """Count *stage* over ``survey_live``'s *matrix*, one per job it would take."""
     if stage not in matrix.columns:
         return Tally()
-    per_subject = stage in STAGE_SPECS and STAGE_SPECS[stage].unit == "subject"
+    spec = stage_specs(config).get(stage)
+    per_subject = spec is not None and spec.unit == "subject"
     rows = matrix.drop_duplicates(["subject"] if per_subject else ["subject", "session"])
     try:
         holds = project_holds(config)

@@ -55,15 +55,16 @@ paths = config.get("paths", {})
 from duckbrain.core.checks import run_checks
 from duckbrain.core.consistency import check_consistency
 from duckbrain.core.pipeline import (
-    SLURM_STAGES,
-    STAGE_SPECS,
     LaunchBlock,
     launch_block,
     read_submissions,
+    slurm_stages,
     stage_ready,
     stage_runnable,
+    stage_specs,
     survey_live,
 )
+from duckbrain.core.project_steps import project_steps
 from duckbrain.core.surveyor import Status, stage_columns, summarize
 from duckbrain.gui.components import PIPELINE_PAGE, flush_toasts, queue_toast, show_error
 from duckbrain.gui.run_panel import label as unit_name
@@ -128,6 +129,8 @@ _BLOCK_ICON = {
     "unreviewed": ":orange[:material/rate_review:] no reviewed config",
     "unset": ":orange[:material/tune:] no version set",
     "recipe": ":orange[:material/call_split:] settings changed",
+    "steps": ":orange[:material/error:] [steps] has a mistake",
+    "waiting": ":gray[:material/hourglass_empty:] waiting",
 }
 
 # Stage keys are lowercase identifiers; what a user reads is the tool's own
@@ -147,6 +150,8 @@ _STAGE_TITLES = {
 
 
 def _stage_title(stage: str) -> str:
+    if own := project_steps(config).get(stage):
+        return own.label
     if stage not in _STAGE_TITLES and stage.startswith("fmriprep"):
         return "fMRIPrep " + stage.removeprefix("fmriprep").lstrip("_-")  # another folder of it
     return _STAGE_TITLES.get(stage, stage.capitalize())
@@ -204,7 +209,7 @@ def _open_pipeline(stage: str, row: pd.Series, config: Config, key: str) -> None
         return
     unit = (
         str(row["subject"]),
-        str(row["session"]) if STAGE_SPECS[stage].unit == "session" else "",
+        str(row["session"]) if stage_specs(config)[stage].unit == "session" else "",
     )
     # What the Pipeline page's own widgets read.
     st.session_state.pop("_map_counted", None)  # its survey may predate this failure
@@ -275,7 +280,7 @@ def _job_popover(
     # A subject-level stage (FreeSurfer) is recorded under an empty session,
     # because advance_one drops it; looked up under the row's session it was
     # never found, so the cell had no job id, log or Cancel.
-    record_ses = "" if STAGE_SPECS[stage].unit == "subject" else ses
+    record_ses = "" if stage_specs(config)[stage].unit == "subject" else ses
     job_id = latest_jobs.get((sub, record_ses, stage), "")
     info = jobs_by_id.get(job_id) if job_id else None
     if not job_id:
@@ -415,7 +420,7 @@ def _render_cell(
     fs = row.get(stage, "")
     job = row.get(f"{stage}_job", "")
     icon = _cell(fs, job)
-    if stage not in SLURM_STAGES:
+    if stage not in slurm_stages(config):
         col.markdown(icon)
         return
     sub, ses = str(row["subject"]), str(row["session"])
@@ -446,7 +451,7 @@ def _blocked_cells(matrix: pd.DataFrame, config: Config) -> dict[tuple[str, str,
     out: dict[tuple[str, str, str], LaunchBlock] = {}
     for _, row in matrix.iterrows():
         sub, ses = str(row["subject"]), str(row["session"])
-        for stage in SLURM_STAGES:
+        for stage in slurm_stages(config):
             if stage not in matrix.columns or row[stage] in _DONE:
                 continue
             if row.get(f"{stage}_job", "") in ("running", "queued"):
@@ -757,7 +762,7 @@ def _has_live_jobs(matrix: pd.DataFrame) -> bool:
     """
     return any(
         matrix[col].isin(("running", "queued")).any()
-        for stage in SLURM_STAGES
+        for stage in slurm_stages(config)
         if (col := f"{stage}_job") in matrix.columns
     )
 

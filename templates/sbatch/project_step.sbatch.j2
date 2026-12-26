@@ -1,0 +1,62 @@
+#!/bin/bash
+#SBATCH --job-name={{ step_name }}_{{ subject }}{% if session %}_{{ session }}{% endif %}
+
+#SBATCH --comment={{ job_comment }}
+#SBATCH --output={{ paths.log_dir }}/{{ step_name }}_%j.out
+{# The script's own #SBATCH lines, under the step's slurm table: it runs below as a
+   command, where sbatch does not read them. #}
+{% for name, value in options.items() %}#SBATCH --{{ name }}{% if value %}={{ value }}{% endif %}
+
+{% endfor %}{% if slurm.email %}#SBATCH --mail-user={{ slurm.email }}
+#SBATCH --mail-type={{ slurm.mail_type }}
+{% endif %}{% if slurm.account %}#SBATCH --account={{ slurm.account }}
+{% endif %}
+{# Group-writable output: under the common umask 022, every file this job writes
+   is read-only to the project's other members. The first command, right after
+   the #SBATCH block (sbatch stops reading directives at the first command). #}
+umask 0002
+echo {{ ("=== " ~ step_label ~ ": sub-" ~ subject ~ (" ses-" ~ session if session else "") ~ " ===") | sh }}
+echo "Started: $(date)"
+echo "Node: $(hostname)"
+
+# ---- Is this still what was launched? ----
+# The project's script is read now, not when the job was submitted, and a shared
+# checkout can have moved in between.
+stop() { echo "ERROR: $*. Nothing was run."; exit 1; }
+sha() { sha256sum "$1" 2>/dev/null | cut -d' ' -f1; }
+{# Git refuses to read a checkout somebody else owns: see core/toolbox.py. #}
+git_at() { local d="$1"; shift; git -c 'safe.directory=*' -c core.fsmonitor=false -C "$d" "$@"; }
+{% for path, sum in code_files %}
+[ "$(sha {{ path | sh }})" = {{ sum | sh }} ] || stop {{ path | sh }} "changed after this job was launched"
+{%- endfor %}
+{% for name, path, commit in checkouts %}
+case "$(git_at {{ path | sh }} rev-parse HEAD)" in {{ commit }}*) ;; *) stop {{ name | sh }} "is no longer at commit" {{ commit }} ;; esac
+git_at {{ path | sh }} diff --quiet HEAD -- || stop {{ name | sh }} "has edits that are not committed"
+{%- endfor %}
+{% for name, path, sum in files %}
+[ "$(sha {{ path | sh }})" = {{ sum | sh }} ] || stop {{ name | sh }} "is not the file the project states (sha256)"
+{%- endfor %}
+
+# ---- The project's script ----
+mkdir -p {{ output_dir | sh }}
+export SUBJECT={{ subject | sh }} SESSION={{ session | sh }}
+{% for name, value in step_env.items() %}export {{ name }}={{ value | sh }}
+{% endfor %}
+{% if in_bash %}bash {% endif %}{{ script_path | sh }}{% for a in step_args %} {{ a | sh }}{% endfor %}
+
+EXIT_CODE=$?
+echo "Exit code: $EXIT_CODE"
+if [ "$EXIT_CODE" -ne 0 ]; then
+    echo "Finished: $(date)"
+    exit "$EXIT_CODE"
+fi
+
+# ---- What made these results, kept beside them ----
+RECORD={{ record_file | sh }}"_${SLURM_JOB_ID:-by-hand}.json"
+mkdir -p "$(dirname "$RECORD")"
+sed -e "s/@JOB@/${SLURM_JOB_ID:-}/" -e "s/@FINISHED@/$(date +%Y-%m-%dT%H:%M:%S)/" > "$RECORD" <<'DUCKBRAIN_RECORD'
+{{ record }}
+DUCKBRAIN_RECORD
+[ -s "$RECORD" ] || { echo "ERROR: could not write $RECORD"; exit 1; }
+echo "Recorded in $RECORD"
+echo "Finished: $(date)"

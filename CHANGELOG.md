@@ -80,6 +80,16 @@ actual checkout (e.g. `v0.1.0-3-gabc1234`), not the release number below — see
 
 ### Added
 
+- **Steps of your own.** A project can add its scripts to the pipeline in
+  `code/duckbrain.toml`: a denoiser before the surfaces, a GLM after fMRIPrep.
+  Each gets a box on the map, a Run button, a column on Status, holds and a log
+  entry. The script must be committed to git, and every model, container or
+  toolbox it uses named with an exact version or a stated reason there is none.
+  Both are checked at launch and again when the job starts, and a record is
+  kept beside the results. See
+  [docs/project-steps.md](docs/project-steps.md).
+- FreeSurfer's panel shows the FastSurfer version and the folder of processed
+  T1w images, and the map shows that folder with how many subjects are ready.
 - **Presets: a lab's or a course's starting point for new projects.** A preset is
   a file with the account, paths and versions a new project should start with.
   When one exists, Setup asks which to start from and copies it into the

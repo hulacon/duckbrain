@@ -96,3 +96,49 @@ def test_processed_t1ws_are_drawn_between_the_dataset_and_the_surfaces():
     assert _reads("freesurfer", **copies) == ["/p/derivatives/denoised", "/p"]
     off = {"freesurfer": {"use_external": False, "t1w_dir": "denoised"}}
     assert not any("t1w" in edge for edge in _edges(**off))
+
+
+# ---- a project's own steps ----
+
+
+def _own(**step):
+    return {"script": "code/s.sh", "outputs": "mine/sub-{subject}/x", **step}
+
+
+def _boxes(**config):
+    data = map_data({"paths": PATHS, **config}, "", {})
+    return {s["key"]: (s["col"], s["row"]) for s in data["steps"]}, data["rows"]
+
+
+def test_a_step_before_the_surfaces_takes_the_place_of_the_images_it_makes():
+    config = {
+        "freesurfer": {"use_external": True, "t1w_dir": "mine"},
+        "steps": {"clean": _own(before="freesurfer")},
+    }
+    boxes, _ = _boxes(**config)
+    assert boxes["clean"] == (3, 2) and "t1w" not in boxes
+    edges = _edges(**config)
+    assert {("bids", "clean"), ("clean", "freesurfer")} <= edges
+    assert ("bids", "freesurfer") not in edges, "it would run behind the step"
+    assert _reads("freesurfer", **config) == ["/p/derivatives/mine", "/p"]
+
+
+def test_every_step_has_a_place_of_its_own_right_of_what_it_waits_for():
+    steps = {
+        f"s{i}": {**_own(after="fmriprep"), "outputs": f"o{i}/sub-{{subject}}/x"}
+        for i in range(10, 16)
+    }
+    steps["first"] = {**_own(before="fmriprep"), "outputs": "first/sub-{subject}/x"}
+    boxes, rows = _boxes(steps=steps)
+    assert len(set(boxes.values())) == len(boxes)
+    assert all(boxes[s][0] > boxes["fmriprep"][0] for s in steps if s != "first")
+    assert boxes["bids"][0] < boxes["first"][0] < boxes["fmriprep"][0]
+    assert rows > 4, "more than fit beside duckbrain's own go below"
+    assert boxes["first"] == _boxes(steps=steps, nordic={"use_nordic": True})[0]["first"]
+
+
+def test_a_step_that_reads_results_says_so():
+    config = {
+        "steps": {"glm": _own(after="fmriprep", inputs="derivatives/fmriprep/sub-{subject}/x")}
+    }
+    assert _reads("glm", **config) == ["/p/derivatives/fmriprep"]

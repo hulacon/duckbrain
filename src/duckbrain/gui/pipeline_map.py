@@ -24,6 +24,7 @@ from duckbrain.core.gnc import GncError, gnc_bids_input_dir, gnc_dir
 from duckbrain.core.ingestion import build_dcm_source_path
 from duckbrain.core.nordic import nordic_bids_input_dir
 from duckbrain.core.pipeline import effective_dependencies
+from duckbrain.core.project_steps import ProjectStep, code_records, project_steps
 from duckbrain.core.qc import decisions_dir
 from duckbrain.gui.tally import Tally
 
@@ -93,6 +94,54 @@ STEPS: dict[str, Step] = {
     "review": Step("Your review", "Keep or drop", 6, 1, "human"),
 }
 
+#: Columns and rows of the map duckbrain's own steps are laid out on.
+_COLS, _ROWS = 7, 4
+
+
+def _place(step: ProjectStep, taken: dict[str, tuple[int, int]]) -> tuple[int, int]:
+    """A free place for a project's own step: right of what it waits for, left of what
+    waits for it, and as near as can be to the row of the one it serves.
+
+    Places of steps that are off count as taken, or adding NORDIC would move it.
+    """
+    after = [taken["bids" if d == "converted" else d] for d in step.after if d in taken]
+    after = after or [taken["bids"]]
+    before = [taken[b] for b in step.before if b in taken]
+    lo = max(col for col, _ in after) + 1
+    hi = min((col for col, _ in before), default=_COLS) - 1
+    cols = list(range(hi, lo - 1, -1)) if before else list(range(lo, _COLS))
+    cols = cols or [max(min(lo, _COLS - 1), 0)]
+    home = (before or after)[0][1]
+    rows = sorted(range(_ROWS), key=lambda r: (abs(r - home), -r))
+    used = set(taken.values())
+    for row in (*rows, *range(_ROWS, _ROWS + len(taken) + 1)):
+        for col in cols:
+            if (col, row) not in used:
+                return col, row
+    raise AssertionError("a new row always has room")
+
+
+def steps_of(config: Config) -> dict[str, Step]:
+    """Every box this project can have: :data:`STEPS`, then the project's own."""
+    out = dict(STEPS)
+    if _made_by_step(config):
+        del out["t1w"]  # its place is the step's that makes those images
+    taken = {name: (s.col, s.row) for name, s in out.items()}
+    for name, own in project_steps(config).items():
+        taken[name] = _place(own, taken)
+        out[name] = Step(own.label, own.about, *taken[name], "own")
+    return out
+
+
+def _made_by_step(config: Config) -> bool:
+    """Whether FreeSurfer's processed T1ws come from one of the project's own steps."""
+    source = t1w_source_dir(config)
+    if source is None or not config.get("paths", {}).get("derivatives_dir"):
+        return False
+    out = Path(config["paths"]["derivatives_dir"])
+    return source in {out / s.folder for s in project_steps(config).values()}
+
+
 #: What a reviewer looks at, so what leads to the last step.
 _REVIEWED = ("mriqc", "fmriprep", "qsiprep")
 
@@ -113,7 +162,10 @@ def is_on(config: Config, stage: str) -> bool:
     if stage in ("mriqc", "qsiprep"):
         return uses_tool(config, stage)
     if stage == "t1w":
-        return is_on(config, "freesurfer") and t1w_source_dir(config) is not None
+        reads = t1w_source_dir(config) is not None and not _made_by_step(config)
+        return is_on(config, "freesurfer") and reads
+    if stage not in STEPS:
+        return True  # the project's own; it has no switch
     switch = STEPS[stage].switch
     return switch is None or bool(config.get(switch[0], {}).get(switch[1], False))
 
@@ -170,6 +222,14 @@ def locations(config: Config) -> dict[str, tuple[list[Folder], list[Folder]]]:
     fmriprep = Folder("fMRIPrep results", str(out / "fmriprep"))
     mriqc = Folder("Quality measures", str(out / "mriqc"))
     qsiprep = Folder("QSIPrep results", str(out / "qsiprep"))
+    own = {}
+    for name, step in project_steps(config).items():
+        reads = [bids] if any(not p.startswith("derivatives/") for p in step.inputs) else []
+        for folder in dict.fromkeys(
+            Path(p).parts[1] for p in step.inputs if p.startswith("derivatives/")
+        ):
+            reads.append(Folder("Results of an earlier step", str(out / folder)))
+        own[name] = (reads, [Folder("Results", str(out / step.folder))])
     decisions = Folder("Your decisions", str(decisions_dir(config)), "*_decision.json", "run")
 
     t1w = Folder("Processed T1w images", str(t1w_source_dir(config) or ""))
@@ -198,11 +258,12 @@ def locations(config: Config) -> dict[str, tuple[list[Folder], list[Folder]]]:
         "nordic": ([bids], [denoised]),
         "gnc": ([source], [Folder("Warps and records", str(gnc_dir(config))), corrected]),
         "t1w": ([], [t1w]),
-        "freesurfer": ([t1w, bids] if is_on(config, "t1w") else [bids], [recon]),
+        "freesurfer": ([t1w, bids] if t1w.path else [bids], [recon]),
         "fmriprep": (functional, [fmriprep]),
         "qsiprep": ([bids], [qsiprep]),
         "review": (reviewed, [decisions]),
         "shared": ([], []),
+        **own,
     }
 
 
@@ -229,6 +290,15 @@ def _counts(config: Config, step: str, tallies: Tallies) -> dict[str, Any]:
     }
 
 
+def own_version(config: Config, name: str) -> str:
+    """The commit a project's own step runs, short."""
+    try:
+        script = code_records(config, project_steps(config)[name])[0]
+    except (ValueError, OSError):
+        return ""  # its panel says what is wrong
+    return str(script["commit"])[:7] if "commit" in script else "no version"
+
+
 def map_data(
     config: Config,
     selected: str,
@@ -245,7 +315,8 @@ def map_data(
     hidden: tuple[str, ...] = ("ingested", "converted") if external else ()
     if not is_on(config, "t1w"):
         hidden += ("t1w",)  # not an optional step to offer: a setting of FreeSurfer's
-    on = [s for s in STEPS if is_on(config, s) and s not in hidden]
+    boxes = steps_of(config)
+    on = [s for s in boxes if is_on(config, s) and s not in hidden]
     edges = [[s, "review"] for s in _REVIEWED if s in on]
     if not external:
         edges += [["ingested", "converted"], ["converted", "bids"]]
@@ -261,14 +332,21 @@ def map_data(
         # By way of the processed images: a line from the dataset would run behind them.
         edges.remove(["bids", "freesurfer"])
         edges += [["bids", "t1w"], ["t1w", "freesurfer"]]
+    # Likewise a line that a step of the project's own stands in the middle of.
+    for name in project_steps(config):
+        into = [a for a, b in edges if b == name]
+        out_of = [b for a, b in edges if a == name]
+        edges = [[a, b] for a, b in edges if not (a in into and b in out_of)]
     where = locations(config)
     steps = []
-    for key, step in STEPS.items():
+    for key, step in boxes.items():
         if key in hidden:
             continue
         version = ""
         if step.version:
             version = str(config.get(step.version[0], {}).get(step.version[1], ""))
+        if step.kind == "own":
+            version = own_version(config, key)
         if len(passes(config, key)) > 1:
             version = " · ".join(filter(None, [version, "2 passes"]))
         places = where[key][0 if key == "ingested" else 1]
@@ -303,12 +381,13 @@ def map_data(
                 "issue": issues.get(key, ""),
             }
         )
-    return {"steps": steps, "edges": edges, "selected": selected}
+    rows = max(_ROWS, *(boxes[str(s["key"])].row + 1 for s in steps))
+    return {"steps": steps, "edges": edges, "selected": selected, "rows": rows}
 
 
 _CSS = """
 .wrap{overflow-x:auto;font-family:var(--st-font)}
-.map{position:relative;width:1120px;height:552px}
+.map{position:relative;width:1120px}
 svg{position:absolute;inset:0;pointer-events:none}
 path{fill:none;stroke:#9aa1ad;stroke-width:3;stroke-linecap:round}
 button{font:inherit;color:#16171d;cursor:pointer;text-align:left}
@@ -331,6 +410,7 @@ border-radius:0 0 10px 10px;display:flex;align-items:center;gap:5px;font-size:13
 .out.none{background:#f0f2f6;color:#5a5c63}
 .has{border-radius:14px 14px 0 0}
 .prep{background:#fff0b8}.func{background:#ffd9cc}.check{background:#cfeee3}.dwi{background:#dcd9f7}.shared{background:#f8d7e8}
+.own{background:#e9e4da}
 .human{background:#16171d;color:#fff}
 .issue::after{content:"!";position:absolute;top:-10px;right:-8px;width:24px;height:24px;
 border-radius:50%;background:#c62828;color:#fff;font-weight:700;display:grid;place-items:center}
@@ -368,7 +448,9 @@ export default function ({ data, parentElement, setTriggerValue }) {
   const by = Object.fromEntries(data.steps.map(s => [s.key, s]));
   const NS = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(NS, 'svg');
-  svg.setAttribute('width', 1120); svg.setAttribute('height', 552);
+  const height = Y0 + data.rows * CY - 8;
+  map.style.height = height + 'px';
+  svg.setAttribute('width', 1120); svg.setAttribute('height', height);
   svg.setAttribute('aria-hidden', 'true');
   for (const [a, b] of data.edges) {
     const [ax, ay] = at(by[a]), [bx, by_] = at(by[b]);

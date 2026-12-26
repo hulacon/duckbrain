@@ -27,6 +27,7 @@ from collections.abc import Callable
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypedDict
 
@@ -36,7 +37,7 @@ from ..slurm.monitor import JobInfo, current_user, job_history, list_jobs
 from ..slurm.submit import archived_script_path, export_script, submit_job
 from ..slurm.templates import build_context, render_sbatch
 from .holds import Hold, HoldsError, parse_holds
-from .surveyor import STAGES, Status, survey_project
+from .surveyor import Status, discover_units, survey_project, unit_status
 
 if TYPE_CHECKING:
     from ..config import Config
@@ -1233,8 +1234,42 @@ STAGE_SPECS: dict[str, StageSpec] = {
     "qsiprep": StageSpec("qsiprep", "qsiprep", "converted", build=_build_qsiprep),
 }
 
-# SLURM-launchable stages, in pipeline order (cockpit iterates these).
+# SLURM-launchable stages of duckbrain's own, in pipeline order.
 SLURM_STAGES = tuple(s for s, spec in STAGE_SPECS.items() if spec.is_slurm)
+
+
+def _build_project_step(
+    config: Config, subject: str, session: str, log_dir: str, params: JobParams, *, name: str
+) -> tuple[str, TemplateContext]:
+    from .project_steps import StepError, job_context, project_steps
+
+    try:
+        ctx = job_context(config, project_steps(config)[name], subject, session)
+    except (StepError, OSError, UnicodeDecodeError) as exc:
+        raise PipelineError(str(exc)) from exc
+    return "project_step", build_context(config, name, subject=subject, session=session, **ctx)
+
+
+def stage_specs(config: Config) -> dict[str, StageSpec]:
+    """duckbrain's stages, then the project's own (``core/project_steps.py``)."""
+    from .project_steps import project_steps
+
+    own = {
+        name: StageSpec(
+            name,
+            name,
+            step.after[0],
+            build=partial(_build_project_step, name=name),
+            unit=step.unit,
+        )
+        for name, step in project_steps(config).items()
+    }
+    return {**STAGE_SPECS, **own}
+
+
+def slurm_stages(config: Config) -> tuple[str, ...]:
+    """Every stage this project can launch: what the boards iterate."""
+    return tuple(s for s, spec in stage_specs(config).items() if spec.is_slurm)
 
 
 def _use_nordic(config: Config) -> bool:
@@ -1295,20 +1330,29 @@ def effective_dependencies(config: Config, stage: str) -> tuple[str, ...]:
     then describe two different images — is stated by ``qc_report``'s footnote,
     not fixed here.
     """
+    from .project_steps import project_steps
+
+    steps = project_steps(config)
+    if stage in steps:
+        extra = [n for n, s in steps.items() if stage in s.before]
+        return tuple(dict.fromkeys([*steps[stage].after, *extra]))
     spec = STAGE_SPECS.get(stage)
     if spec is None:
         return ()
+    # The first of fMRIPrep's two passes reads everything the second does.
+    reader = "fmriprep" if stage == "fmriprep_fit" else stage
+    first = tuple(n for n, s in steps.items() if reader in s.before)
     source = "nordic" if _use_nordic(config) else "converted"
     if stage == "gnc":
-        return (source,)
+        return (source, *first)
     if stage in ("fmriprep", "fmriprep_fit"):
         deps = ["gnc" if _use_gnc(config) else source]
         if _use_external_fs(config):
             deps.append("freesurfer")
         if stage == "fmriprep" and _use_subject_fit(config):
             deps.append("fmriprep_fit")
-        return tuple(deps)
-    return (spec.depends_on,) if spec.depends_on else ()
+        return (*deps, *first)
+    return (*((spec.depends_on,) if spec.depends_on else ()), *first)
 
 
 # ---- public API -------------------------------------------------------------
@@ -1407,8 +1451,10 @@ def _refuse_if_already_active(
 class LaunchBlock:
     """Why the project does not allow a launch that is otherwise possible.
 
-    ``kind`` is ``"held"``, ``"unset"`` (no version stated), ``"unreviewed"`` or
-    ``"recipe"`` (its results folder holds results made another way);
+    ``kind`` is ``"held"``, ``"unset"`` (no version stated), ``"unreviewed"``,
+    ``"recipe"`` (its results folder holds results made another way), ``"steps"``
+    (``[steps]`` cannot be read) or ``"waiting"`` (a step of the project's own comes
+    first, or it is one and another of the subject's sessions is not ready);
     ``reason`` is a sentence for the operator.
     """
 
@@ -1421,9 +1467,58 @@ def project_holds(config: Config) -> list[Hold]:
 
     Raises :class:`~duckbrain.core.holds.HoldsError` when the section is wrong.
     """
-    return parse_holds(
-        config, SLURM_STAGES, [s for s in SLURM_STAGES if STAGE_SPECS[s].unit == "subject"]
+    specs = stage_specs(config)
+    stages = slurm_stages(config)
+    return parse_holds(config, stages, [s for s in stages if specs[s].unit == "subject"])
+
+
+def _without_scans(config: Config, subject: str, session: str) -> bool:
+    """A session that has a folder and never had a scan, such as a test on a computer.
+
+    No step will ever finish for it, so nothing may wait for one.
+    """
+    return (
+        unit_status(config, "ingested", subject, session) is Status.MISSING
+        and unit_status(config, "converted", subject, session) is not Status.COMPLETE
     )
+
+
+def _own_step_gate(
+    config: Config, stage: str, subject: str, session: str, holds: list[Hold]
+) -> LaunchBlock | None:
+    """What a step of the project's own still waits for, or is waited for by.
+
+    Asked at the launch and not only of the board's row, for two reasons. No
+    builder knows that the project put a step before it. And a step that runs once
+    per subject reads all of the sessions, where a row shows one.
+    """
+    from .project_steps import project_steps
+
+    steps = project_steps(config)
+    if not steps:
+        return None
+    deps = [d for d in effective_dependencies(config, stage) if stage in steps or d in steps]
+    if not deps:
+        return None
+    specs = stage_specs(config)
+    sessions = [session]
+    if specs[stage].unit == "subject":
+        # A session set aside must not keep the others waiting. Holding the whole
+        # subject is another matter: then what comes first is simply not done.
+        sessions = [
+            ses
+            for sub, ses in discover_units(config["paths"])
+            if sub == subject
+            and not any(h.session and h.covers(d, sub, ses) for h in holds for d in deps)
+            and not _without_scans(config, sub, ses)
+        ]
+    for dep in deps:
+        for ses in sessions:
+            if unit_status(config, dep, subject, ses) not in (Status.COMPLETE, Status.NA):
+                where = f" ses-{ses}" if ses and specs[dep].unit == "session" else ""
+                name = steps[dep].label if dep in steps else dep
+                return LaunchBlock("waiting", f"{name} is not finished for sub-{subject}{where}.")
+    return None
 
 
 def launch_block(config: Config, stage: str, subject: str, session: str) -> LaunchBlock | None:
@@ -1436,7 +1531,13 @@ def launch_block(config: Config, stage: str, subject: str, session: str) -> Laun
     A session's hold does not reach a stage that runs once per subject, which
     has no session to match. Hold the subject for that.
     """
-    if STAGE_SPECS[stage].unit == "subject":
+    from .project_steps import StepError, parse_steps
+
+    try:
+        parse_steps(config)
+    except StepError as exc:
+        return LaunchBlock("steps", f"{exc} Nothing launches until this is fixed.")
+    if stage_specs(config)[stage].unit == "subject":
         session = ""
     try:
         holds = project_holds(config)
@@ -1458,7 +1559,7 @@ def launch_block(config: Config, stage: str, subject: str, session: str) -> Laun
 
     if found := conflict(config, stage):
         return LaunchBlock("recipe", found.message())
-    return None
+    return _own_step_gate(config, stage, subject, session, holds)
 
 
 def tree_jobs(config: Config, tree: str) -> list[str]:
@@ -1469,13 +1570,13 @@ def tree_jobs(config: Config, tree: str) -> list[str]:
     """
     from ..config import project_job_comment
     from ..slurm.monitor import known_partitions
-    from .recipe import TREES
+    from .recipe import trees
 
     account = _slurm_account(config)
     jobs = list_jobs(account=account or None)
     if not jobs and shutil.which("squeue") and not known_partitions():
         raise PipelineError("Slurm did not answer, so its jobs could not be checked. Try again.")
-    prefixes = tuple(f"{STAGE_SPECS[s].job_prefix}_" for s in TREES[tree][1])
+    prefixes = tuple(f"{stage_specs(config)[s].job_prefix}_" for s in trees(config)[tree][1])
     tag, me = project_job_comment(config), current_user()
     ledger = _ledger_job_ids(config) if account else set()
     return sorted(
@@ -1575,7 +1676,7 @@ def advance_one(
         (:func:`launch_block`), or a stage precondition failed (missing license,
         no BOLD runs, etc.).
     """
-    spec = STAGE_SPECS.get(stage)
+    spec = stage_specs(config).get(stage)
     if spec is None:
         raise PipelineError(f"Unknown stage {stage!r}.")
     if not spec.is_slurm or spec.build is None:
@@ -1618,7 +1719,7 @@ def advance_one(
 
     # An export too: nothing of duckbrain's runs when somebody submits it by hand.
     try:
-        claim(config, stage, params, lambda: tree_jobs(config, tree_for(stage) or ""))
+        claim(config, stage, params, lambda: tree_jobs(config, tree_for(stage, config) or ""))
     except RecipeError as exc:
         raise PipelineError(str(exc)) from exc
     if export_only:
@@ -1664,7 +1765,7 @@ def preview_script(config: Config, stage: str, subject: str, session: str = "") 
     """
     import tempfile
 
-    spec = STAGE_SPECS.get(stage)
+    spec = stage_specs(config).get(stage)
     if spec is None or spec.build is None or stage == "converted":
         raise PipelineError(f"Stage {stage!r} has no command to preview.")
     if spec.unit == "subject":
@@ -1806,6 +1907,23 @@ def run_provenance(config: Config, stage: str) -> dict[str, str]:
     tree, else ``raw``. Every field degrades to ``""`` off the resolvable path —
     provenance should never block a submission.
     """
+    from .project_steps import StepError, code_records, project_steps
+
+    if step := project_steps(config).get(stage):
+        ref = version = ""
+        try:
+            script = code_records(config, step)[0]
+            version = str(script.get("commit") or f"unversioned {script['sha256']}")[:12]
+            ref = f"{script.get('repository') or step.script}@{version}"
+        except (StepError, OSError):
+            pass
+        return {
+            "tool": step.name,
+            "tool_version": version,
+            "runtime": Path(step.script).name,
+            "code_source": ref,
+            "input_variant": "",
+        }
     tool, version_key = _STAGE_TOOL.get(stage, ("", None))
     containers = config.get("containers", {})
     tool_version = containers.get(version_key, "") if version_key else ""
@@ -2324,11 +2442,12 @@ def survey_live(
     matrix = survey_project(config)
     active, latest, active_jobs, hist = _job_state_maps(config)
 
-    overlay_stages = [s for s in STAGES if STAGE_SPECS.get(s) and STAGE_SPECS[s].is_slurm]
+    specs = stage_specs(config)
+    overlay_stages = [s for s, spec in specs.items() if spec.is_slurm]
     for stage in overlay_stages:
         if stage not in matrix.columns:  # defensive: stage w/o a surveyor column
             continue
-        spec = STAGE_SPECS[stage]
+        spec = specs[stage]
         vals = []
         for _, row in matrix.iterrows():
             name = f"{spec.job_prefix}_{spec.job_tag(row['subject'], row['session'])}"
@@ -2386,7 +2505,7 @@ def stage_ready(
     ``freesurfer`` too. Omitting *config* keeps the static ``STAGE_SPECS``
     dependency (back-compat for existing callers).
     """
-    spec = STAGE_SPECS.get(stage)
+    spec = (stage_specs(config) if config is not None else STAGE_SPECS).get(stage)
     if spec is None or not spec.is_slurm or stage not in row:
         return False
     if row.get(f"{stage}_job", "") in ("running", "queued"):
@@ -2408,7 +2527,8 @@ def stage_ready(
         # so nothing to wait for. Other n/a dependencies are not satisfied:
         # `ingested` n/a means an external-BIDS project, where conversion must
         # never be offered.
-        if dep in _NA_SATISFIES and row.get(dep) == Status.NA.value:
+        # A step of the project's own is n/a where there is no scan of its kind.
+        if (dep in _NA_SATISFIES or dep not in STAGE_SPECS) and row.get(dep) == Status.NA.value:
             continue
         return False
     return True

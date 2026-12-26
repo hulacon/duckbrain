@@ -17,6 +17,7 @@ from duckbrain.core.pipeline import (
     advance_one,
     launch_block,
     stage_ready,
+    stage_specs,
 )
 from duckbrain.gui.components import queue_toast
 from duckbrain.gui.step_settings import PASSES
@@ -71,8 +72,9 @@ def sort_units(matrix: pd.DataFrame, stage: str, config: Config, *, again: bool 
     if stage not in matrix.columns:
         return out
     seen: set[Unit] = set()
+    per_session = stage_specs(config)[stage].unit == "session"
     for _, row in matrix.iterrows():
-        session = str(row["session"]) if STAGE_SPECS[stage].unit == "session" else ""
+        session = str(row["session"]) if per_session else ""
         unit = (str(row["subject"]), session)
         if unit in seen or row[stage] == "n/a":
             continue
@@ -89,7 +91,10 @@ def sort_units(matrix: pd.DataFrame, stage: str, config: Config, *, again: bool 
         if not stage_ready(row, stage, config, again=again):
             out.waiting.append(unit)
         elif block := launch_block(config, stage, *unit):
-            out.blocked.setdefault(block.reason, []).append(unit)
+            if block.kind == "waiting":
+                out.waiting.append(unit)
+            else:
+                out.blocked.setdefault(block.reason, []).append(unit)
         else:
             (out.finished if done else out.ready).append(unit)
     return out
@@ -205,7 +210,7 @@ def run_panel(config: Config, stages: tuple[str, ...], matrix: pd.DataFrame, que
     stage = stages[0]
     if len(stages) > 1:
         stage = st.radio("Pass", stages, format_func=PASSES.__getitem__, key="_run_pass")
-    what = STAGE_SPECS[stage].unit
+    what = stage_specs(config)[stage].unit
     if what == "session" and not matrix["session"].astype(bool).any():
         what = "subject"
     again = False
@@ -213,7 +218,9 @@ def run_panel(config: Config, stages: tuple[str, ...], matrix: pd.DataFrame, que
         again = st.checkbox(
             f"Also offer finished {what}s, to run them again",
             key=f"_run_again_{stage}",
-            help="A new run writes over the old results.",
+            help="A new run writes over the old results."
+            if stage in STAGE_SPECS
+            else "Whether a new run writes over the old results is up to this step's script.",
         )
     units = sort_units(matrix, stage, config, again=again)
     offered = {label(u): u for u in [*units.ready, *units.finished]}
@@ -248,7 +255,8 @@ def run_panel(config: Config, stages: tuple[str, ...], matrix: pd.DataFrame, que
     params = _options(stage, config, again)
     if redo := [u for u in chosen if u in units.finished]:
         st.warning(
-            f"This writes over the results of {len(redo)} finished "
+            f"This {'writes' if stage in STAGE_SPECS else 'may write'} over the results of "
+            f"{len(redo)} finished "
             f"{what}{'' if len(redo) == 1 else 's'}."
         )
     n = len(chosen)

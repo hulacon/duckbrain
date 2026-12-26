@@ -31,6 +31,7 @@ st.markdown(
       runs, in order, and how far along it is. Click a step to run it or export
       its job scripts, change its settings, or see its folders and the exact
       command. Drag optional steps in or out.
+      A script of your lab's can be a step too: see `docs/project-steps.md`.
     - **Status** — every subject and session, one row each: what is done,
       running, failed or left. Open a job's log, cancel it, and read warnings
       about the project.
