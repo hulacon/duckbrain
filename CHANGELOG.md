@@ -190,6 +190,11 @@ actual checkout (e.g. `v0.1.0-3-gabc1234`), not the release number below — see
 
 ### Fixed
 
+- **The version of duckbrain that ran is recorded for everyone.** Git refuses to
+  read a checkout another person owns. On a shared copy of duckbrain, jobs
+  launched by anyone but its owner were therefore recorded with the bare release
+  number, and NORDIC runs with no toolbox version. Records already written stay
+  as they are.
 - **The SSH tunnel command names a login host that exists**,
   `login.talapas.uoregon.edu`. The one `launch.sh` printed did not resolve.
 - From a run on the QC Inspect page, one press of the browser's Back button
