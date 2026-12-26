@@ -148,3 +148,14 @@ def test_code_url_has_none_for_a_local_path_remote(tmp_path, remote):
     """audit 261202 F-46.5: the host defaulted to github.com, so a local
     remote became https://github.com/srv/git/lab/nordic/tree/<sha>."""
     assert T.code_url(_repo(tmp_path / "r", remote=remote)) == ""
+
+
+def test_a_checkout_somebody_else_owns_is_still_named(tmp_path, monkeypatch):
+    """The ordinary case on a shared project: one person cloned, everyone launches."""
+    repo = _repo(tmp_path / "tb", remote="https://github.com/Owner/Repo.git")
+    sha = _sha(repo)
+    monkeypatch.setenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")  # git's own switch for this
+    refused = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True)
+    assert refused.returncode != 0, "git no longer refuses, so this test shows nothing"
+    assert T.describe(repo) == sha
+    assert T.source_ref(repo) == f"Owner/Repo@{sha}"

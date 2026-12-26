@@ -36,6 +36,13 @@ from pathlib import Path
 
 _GIT_TIMEOUT_S = 15
 
+#: Git refuses to read a repository somebody else owns, which on a shared checkout
+#: is everyone but the person who cloned it: their jobs recorded duckbrain's bare
+#: release number, and no NORDIC version at all. The refusal protects against
+#: commands a repository's own config can start, and the code in these is run
+#: anyway. For this one command; nobody's git config is changed.
+_ANY_OWNER = ("-c", "safe.directory=*", "-c", "core.fsmonitor=false")
+
 
 def _is_checkout(repo: str | Path) -> bool:
     """True only for a real, configured directory path.
@@ -58,7 +65,7 @@ def _git(repo: str | Path, *args: str) -> str:
         return ""
     try:
         proc = subprocess.run(
-            [exe, "-C", str(repo), *args],
+            [exe, *_ANY_OWNER, "-C", str(repo), *args],
             capture_output=True,
             text=True,
             timeout=_GIT_TIMEOUT_S,
