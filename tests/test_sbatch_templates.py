@@ -32,6 +32,23 @@ _CHECK = dict(
 
 # A minimal valid context per template, for tests that vary one toggle at a time.
 _TEMPLATE_DEFAULTS = {
+    "project_step": dict(
+        subject="01",
+        session="1",
+        step_name="clean",
+        step_label="Clean",
+        options={"partition": "gpu", "requeue": ""},
+        script_path="/data/my study/code/clean.sh",
+        in_bash=True,
+        step_args=["sub-01"],
+        step_env={"WORD": "a b"},
+        code_files=[("/data/my study/code/clean.sh", "0" * 64)],
+        checkouts=[("tool", "/shared/a tool", "0" * 40)],
+        files=[("model", "/shared/a model.pth", "0" * 64)],
+        record="{}",
+        record_file="/data/my study/derivatives/clean/provenance/sub-01",
+        output_dir="/data/my study/derivatives/clean",
+    ),
     "dcm2bids": dict(
         subject="04",
         session="01",

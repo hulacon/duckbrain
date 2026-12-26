@@ -463,7 +463,9 @@ SCENARIOS = {
     "problems": Scenario("every settings warning at once", _problems),
     "external": Scenario("an existing BIDS dataset, nothing to convert", _external),
     "board": Scenario("110 subjects in every state, two jobs queued", _board),
-    "own-steps": Scenario("a project with two steps of its own", _own_steps),
+    "own-steps": Scenario(
+        "a project with two steps of its own", _own_steps, recents=("ready", "board")
+    ),
     "qc": Scenario("MRIQC measures for 12 subjects", _qc),
 }
 
