@@ -123,6 +123,18 @@ def test_a_step_before_the_surfaces_takes_the_place_of_the_images_it_makes():
     assert _reads("freesurfer", **config) == ["/p/derivatives/mine", "/p"]
 
 
+def test_yado_takes_the_place_of_the_images_it_makes():
+    on = {"freesurfer": {"use_external": True}, "yado": {"use_yado": True}}
+    boxes, _ = _boxes(**on)
+    assert boxes["yado"] == (3, 2) and "t1w" not in boxes
+    edges = _edges(**on)
+    assert {("bids", "yado"), ("yado", "freesurfer")} <= edges
+    assert ("bids", "freesurfer") not in edges
+    assert _reads("freesurfer", **on) == ["/p/derivatives/yado", "/p"]
+    both, _ = _boxes(**on, steps={"clean": _own(before="freesurfer")})
+    assert len(set(both.values())) == len(both), "a step of the project's own goes elsewhere"
+
+
 def test_every_step_has_a_place_of_its_own_right_of_what_it_waits_for():
     steps = {
         f"s{i}": {**_own(after="fmriprep"), "outputs": f"o{i}/sub-{{subject}}/x"}

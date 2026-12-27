@@ -27,6 +27,7 @@ from duckbrain.core.freesurfer import SEG_PRIORS
 from duckbrain.core.ingestion import USE_SESSIONS_CHOICES, normalize_use_sessions
 from duckbrain.core.pipeline import resolve_container
 from duckbrain.core.qsiprep import parse_output_resolution
+from duckbrain.core.yado import VOXEL_MM
 from duckbrain.gui.components import directory_picker
 from duckbrain.gui.pipeline_map import dicom_source
 
@@ -51,6 +52,8 @@ class Field:
     #: Shown only while this setting is on, or has the value ``when_is``.
     when: Key = ()
     when_is: str = ""
+    #: Not shown while this setting is on.
+    unless: Key = ()
 
 
 def _resources(stage: str, when: Key = ()) -> list[Field]:
@@ -131,6 +134,21 @@ FIELDS: dict[str, list[Field]] = {
         Field(("gnc", "gradunwarp"), "gradient_unwarp.py"),
         *_resources("gnc"),
     ],
+    "yado": [
+        Field(
+            ("yado", "dir"),
+            "YADO's files",
+            help="The folder with repo/, weights/ and dagobah.sif. Empty means yado/ in the "
+            "containers folder.",
+        ),
+        Field(
+            ("yado", "gpu"),
+            "GPU type",
+            help="One type for every subject, by its Slurm name: another can change some "
+            "voxels slightly. Empty takes whichever is free.",
+        ),
+        *_resources("yado"),
+    ],
     "freesurfer": [
         Field(("freesurfer", "version"), "Version"),
         Field(("freesurfer", "install_root"), "Installed in"),
@@ -155,6 +173,7 @@ FIELDS: dict[str, list[Field]] = {
             help="Empty builds surfaces from the T1w scans in your BIDS dataset. To use "
             "processed copies instead, such as denoised ones, name their folder: one inside "
             "derivatives/, or a full path. Every scan needs its copy there.",
+            unless=("yado", "use_yado"),
         ),
         *_resources("freesurfer"),
     ],
@@ -263,6 +282,8 @@ def _in_force(config: Config, key: Key) -> Any:
 
 
 def _applies(config: Config, field: Field) -> bool:
+    if field.unless and _in_force(config, field.unless):
+        return False
     if not field.when:
         return True
     value = _in_force(config, field.when)
@@ -477,6 +498,8 @@ def given(config: Config, name: str) -> tuple[str, str]:
         line = shown("nordic", "matlab_module")
     elif name == "gnc":
         line = Path(shown("gnc", "coefficients")).name
+    elif name == "yado":
+        line = f"{VOXEL_MM:g} mm model"
     elif name == "freesurfer":
         line = shown("freesurfer", "seg_prior")
     elif name == "fmriprep":

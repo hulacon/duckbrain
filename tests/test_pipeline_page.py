@@ -534,6 +534,20 @@ def test_the_fastsurfer_version_is_asked_for_when_it_is_used(project, images):
     assert "FastSurfer" not in _warnings(_open("freesurfer"))
 
 
+def test_yado_says_what_it_runs_and_is_what_freesurfer_reads(project, images):
+    on = {"freesurfer": {"use_external": True}, "yado": {"use_yado": True}}
+    save_project_config(str(project), on)
+    at = _open("yado")
+    assert "YADO is not installed" in _warnings(at)
+    said = " ".join(m.value for m in at.markdown)
+    assert "github.com/Deep-MI/YADO" in said and "docs/yado.md" in said
+    _field(at, "GPU type").set_value("other").run()
+    _save(at, "yado")
+    assert load_config(project_dir=str(project))["yado"]["gpu"] == "other"
+    labels = {t.label for t in _open("freesurfer").text_input}
+    assert "Use processed T1w images from" not in labels
+
+
 # ---- a step of the project's own ----
 
 

@@ -62,6 +62,10 @@ LABELS = {
     "arguments": "The set of extra arguments",
     "voxel_size": "The output voxel size",
     "grouping": "The distortion grouping",
+    "yado": "The version of YADO",
+    "yado_method": "The way duckbrain runs YADO",
+    "yado_mask": "The source of the brain mask",
+    "gpu": "The type of GPU",
 }
 
 #: The part of fMRIPrep's recipe a FreeSurfer recon decides.

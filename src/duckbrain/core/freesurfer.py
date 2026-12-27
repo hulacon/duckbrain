@@ -326,12 +326,16 @@ def fastsurfer_container(config: Config) -> Path:
 
 
 def t1w_source_dir(config: Config) -> Path | None:
-    """``[freesurfer] t1w_dir`` resolved, or ``None`` for the raw BIDS T1ws.
+    """The tree recon-all's T1ws come from, or ``None`` for the raw BIDS ones.
+
+    YADO's, if the project runs it; else ``[freesurfer] t1w_dir``.
 
     A relative value is taken under ``[paths] derivatives_dir`` (``"denoised"`` is
     ``<derivatives>/denoised``), so the setting moves with the project.
     """
-    raw = str(fs_config(config).get("t1w_dir", "") or "").strip()
+    from .yado import FOLDER, use_yado
+
+    raw = FOLDER if use_yado(config) else str(fs_config(config).get("t1w_dir", "") or "").strip()
     if not raw:
         return None
     p = Path(raw)

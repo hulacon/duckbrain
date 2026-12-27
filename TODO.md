@@ -100,6 +100,9 @@ Built on `project-steps`, on top of `pipeline-map-trimmed`; it merges after `#51
   script while it is being chosen.
 - `#52.4` duckbrain's own stages record less than it asks of these: FreeSurfer's
   FastSurfer image is recorded by name, with no checksum.
+- `#52.5` YADO (`core/yado.py`) runs one model: 1 mm T1w, no guidance. The 0.8 mm one
+  needs its checksum and a look at a real result. A T2w-guided one also needs each T2w
+  registered to its T1w.
 
 ---
 

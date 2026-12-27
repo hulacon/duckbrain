@@ -1919,7 +1919,8 @@ def run_provenance(config: Config, stage: str) -> dict[str, str]:
             pass
         return {
             "tool": step.name,
-            "tool_version": version,
+            # A step duckbrain ships runs a tool of its own; the code source is duckbrain.
+            "tool_version": step.uses[0].version[:12] if step.recipe else version,
             "runtime": Path(step.script).name,
             "code_source": ref,
             "input_variant": "",

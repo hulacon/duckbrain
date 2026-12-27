@@ -26,6 +26,9 @@ came from, or a module's version. Where there is none to give, ``unversioned`` s
 why, and the reason goes into the record. All of it is checked at the launch and
 again when the job starts, since a shared checkout can move while a job waits.
 
+**duckbrain ships a step built the same way**, YADO (``core/yado.py``). It is in the
+lists here when the project turns it on, and carries its own ``recipe``.
+
 **A mistake in the section blocks every launch**, as in ``core/holds.py``: a step
 that could not be read is one that nothing would wait for.
 """
@@ -54,6 +57,7 @@ BEFORE = ("nordic", "gnc", "freesurfer", "fmriprep", "mriqc", "qsiprep")
 #: Names that already mean something: stages, their folders and places on the map.
 _TAKEN = frozenset(
     {*AFTER, "ingested", "ingest", "dcm2bids", "bids", "t1w", "review", "shared", "decisions"}
+    | {"yado"}
 )
 _NAME = re.compile(r"[a-z][a-z0-9]{1,19}")
 _KEYS = {
@@ -115,6 +119,9 @@ class ProjectStep:
     methods: str = ""
     #: Why the script itself is not in git.
     unversioned: str = ""
+    #: Only on a step duckbrain ships: what its folder's results are compared on, in
+    #: place of its files, which change with duckbrain and mostly not in what they do.
+    recipe: Mapping[str, str] = field(default_factory=dict)
 
     @property
     def folder(self) -> str:
@@ -232,11 +239,18 @@ def _parse_step(name: str, value: Any) -> ProjectStep:
 
 
 def parse_steps(config: Config) -> list[ProjectStep]:
-    """The project's steps. Raises :class:`StepError` on anything unreadable."""
+    """The project's steps, after YADO if it is on. Raises :class:`StepError` on
+    anything unreadable."""
+    from . import yado
+
     section = config.get("steps", {})
     if not isinstance(section, dict):
         raise StepError("[steps] must hold one section per step, such as [steps.denoise].")
     steps = [_parse_step(str(name), value) for name, value in section.items()]
+    if yado.use_yado(config):
+        if problem := yado.clash(config):
+            raise StepError(problem)
+        steps.insert(0, yado.step(config))
     names = [s.name for s in steps]
     for step in steps:
         for key, known in (("after", AFTER), ("before", BEFORE)):
@@ -397,6 +411,11 @@ def use_problem(use: Use) -> str:
 
 def problems(config: Config, step: ProjectStep) -> list[str]:
     """What would stop the step for every subject, in plain words."""
+    if step.recipe:
+        from .yado import unready
+
+        if problem := unready(config):
+            return [problem]
     out = []
     try:
         code_records(config, step)
@@ -408,6 +427,8 @@ def problems(config: Config, step: ProjectStep) -> list[str]:
 
 def recipe(config: Config, step: ProjectStep) -> dict[str, str]:
     """Everything that changes what the step writes: ``core.recipe`` compares it."""
+    if step.recipe:
+        return dict(step.recipe)
     out = {}
     for given in (step.script, *step.helpers):
         path = _in_project(config, given)
@@ -485,6 +506,11 @@ def job_context(config: Config, step: ProjectStep, subject: str, session: str) -
     """
     from .bids_metadata import duckbrain_version
 
+    if step.recipe:
+        from .yado import unready
+
+        if problem := unready(config, subject):
+            raise StepError(problem)
     code = code_records(config, step)
     if found := next(filter(None, map(use_problem, step.uses)), ""):
         raise StepError(found)
@@ -497,6 +523,8 @@ def job_context(config: Config, step: ProjectStep, subject: str, session: str) -
             f"{script} must be a bash script, or start with #! and be executable (chmod +x)."
         )
     env = {k: fill(v, subject, session) for k, v in step.env.items()}
+    if step.recipe:
+        env["DUCKBRAIN_VERSION"] = duckbrain_version()
     args = [fill(a, subject, session) for a in step.args]
     folder = Path(str(config["paths"]["derivatives_dir"])) / step.folder
     record = {

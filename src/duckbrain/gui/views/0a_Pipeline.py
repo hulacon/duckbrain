@@ -17,6 +17,7 @@ import streamlit as st
 from streamlit.errors import StreamlitAPIException
 
 from duckbrain.config import (
+    Config,
     _load_toml,
     flat_settings,
     load_config,
@@ -40,6 +41,7 @@ from duckbrain.core.pipeline import (
     tree_jobs,
 )
 from duckbrain.core.project_steps import (
+    ProjectStep,
     StepError,
     code_records,
     parse_steps,
@@ -115,6 +117,9 @@ ABOUT = {
     "gnc": "Corrects distortion from the scanner's gradients, for images the scanner saved "
     "uncorrected. gradunwarp works out the correction and FSL applies it, as in the HCP "
     "pipelines. It needs a coefficient file from your MR physicist.",
+    "yado": "Denoises each T1w scan, and FreeSurfer builds its surfaces from the result. "
+    "fMRIPrep still reads the scans in your BIDS dataset. Add it only if your lab has "
+    "decided to.",
     "freesurfer": "Builds each brain's surfaces with FreeSurfer 8. Without it, fMRIPrep "
     "builds them itself, which suits most projects.",
     "t1w": "Processed copies of your T1w scans, which FreeSurfer builds surfaces from instead of "
@@ -294,6 +299,11 @@ def find_issues() -> dict[str, list[str]]:
     return out
 
 
+def at_odds(cfg: Config) -> list[Conflict]:
+    """The results folders *cfg* would add to that hold results made another way."""
+    return [c for t in trees(cfg) if is_on(cfg, t) and (c := conflict(cfg, t))]
+
+
 def save(changes: dict[Key, object], said: str, then: str) -> None:
     """Save *changes* and show step *then*, or first ask, if results already exist.
 
@@ -301,7 +311,7 @@ def save(changes: dict[Key, object], said: str, then: str) -> None:
     that already was is marked on the map, and saving must be able to fix it.
     """
     new = load_config(project_dir=project, project_config=with_changes(project, changes))
-    if any(is_on(new, t) and conflict(new, t) and not conflict(config, t) for t in TREES):
+    if any(not (c.tree in TREE_NAMES and conflict(config, c.tree)) for c in at_odds(new)):
         st.session_state["_map_pending"] = {
             "project": project,
             "changes": changes,
@@ -320,13 +330,14 @@ def save(changes: dict[Key, object], said: str, then: str) -> None:
 # ---- One folder holds results made one way -------------------------------
 
 
-def move_aside(trees: list[str]) -> bool:
-    """Rename each folder; whether all of them could be."""
-    for tree in trees:
+def move_aside(found: list[Conflict], cfg: Config) -> bool:
+    """Rename each folder; whether all of them could be. *cfg* is the one they are at
+    odds with: a step it has just added is in no other."""
+    for c in found:
         try:
-            queue_toast(f"The old results are in {start_new_folder(config, tree).name}/")
+            queue_toast(f"The old results are in {start_new_folder(cfg, c.tree).name}/")
         except (PipelineError, OSError) as exc:
-            st.error(f"{TREE_NAMES[tree]}'s results were not moved: {exc}")
+            st.error(f"{c.tool}'s results were not moved: {exc}")
             return False
     return True
 
@@ -366,7 +377,7 @@ def explain_new_folder(found: list[Conflict], *, saved: bool = True) -> list[str
 def ask_first(pending: dict[str, Any]) -> None:
     """The change waiting to be saved, and what to do about the results it is at odds with."""
     new = load_config(project_dir=project, project_config=with_changes(project, pending["changes"]))
-    found = [c for t in TREES if is_on(new, t) and (c := conflict(new, t))]
+    found = at_odds(new)
     st.subheader("Not saved yet: you already have results made another way")
     blocked = explain_new_folder(found, saved=False)
     keep, start, _ = st.columns([2, 2, 3])
@@ -383,7 +394,7 @@ def ask_first(pending: dict[str, Any]) -> None:
             del st.session_state["_map_pending"]
             st.session_state["_map_selected"] = pending["then"]
             queue_toast(pending["said"])
-            if move_aside([c.tree for c in found]):
+            if move_aside(found, new):
                 st.rerun()
 
 
@@ -483,7 +494,10 @@ if toggled:
     if switch:
         turn_on = not is_on(config, toggled)
         said = f"{'Added' if turn_on else 'Removed'} {STEPS[toggled].name}"
-        save({switch: turn_on}, said, toggled if turn_on else "fmriprep")
+        changes: dict[Key, object] = {switch: turn_on}
+        if toggled == "yado" and turn_on:
+            changes["freesurfer", "t1w_dir"] = None  # FreeSurfer reads YADO's instead
+        save(changes, said, toggled if turn_on else "fmriprep")
 if picked and picked != selected:
     st.session_state.pop("_map_pending", None)  # clicked away from the question
     st.session_state["_map_selected"] = picked
@@ -674,6 +688,13 @@ def show_own_step(selected: str) -> None:
     st.caption(f"One of this project's own steps, set up in `{project_config_path(project)}`.")
 
 
+def show_what_runs(step: ProjectStep) -> None:
+    """The versions of a step duckbrain ships, which are not settings."""
+    st.markdown("**Runs**")
+    st.markdown("\n".join(f"- {u.name} · {u.summary()}" for u in step.uses))
+    st.markdown(f"**Methods** · {step.methods}")
+
+
 def show_files(selected: str) -> None:
     reads, writes = locations(config)[selected]
     if reads:
@@ -692,7 +713,7 @@ def show_files(selected: str) -> None:
 def show_step(selected: str) -> None:
     step, stages = BOXES[selected], passes(config, selected)
     st.subheader(step.name)
-    st.write(step.blurb if selected in OWN else ABOUT[selected])
+    st.write(ABOUT.get(selected, step.blurb))
     odds = conflict(config, selected) if selected in (*TREES, *OWN) else None
     for issue in issues.get(selected, []):
         if not odds or issue != odds.message():
@@ -704,7 +725,7 @@ def show_step(selected: str) -> None:
             if not odds.mixed:
                 st.caption("Or set them back below.")
             if st.button("Start a new folder", key="_start_new", disabled=bool(blocked)):
-                if move_aside([odds.tree]):
+                if move_aside([odds], config):
                     st.rerun()
     if selected == "fmriprep":
         show_new_spaces()
@@ -721,10 +742,12 @@ def show_step(selected: str) -> None:
     given_to, actions = st.columns([3, 2])
     with given_to.container(border=True, key="_panel_settings"):
         st.markdown("#### Settings and files")
-        if selected in OWN:
+        if selected in OWN and selected not in STEPS:
             show_own_step(selected)
         else:
             show_settings(selected)
+        if selected in OWN and selected in STEPS:
+            show_what_runs(OWN[selected])
         show_files(selected)
     with actions.container(border=True, key="_panel_actions"):
         st.markdown("#### Actions")

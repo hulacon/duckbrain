@@ -32,6 +32,7 @@ LCNI DICOMs ──► Ingest ──► BIDS Conversion ──► Preprocessing �
 | **fMRIPrep** | [fMRIPrep](https://fmriprep.org/) | Anatomical + functional preprocessing with session isolation, split anat/func pipelines, BIDS filter support |
 | **NORDIC** | [NIFTI_NORDIC](https://github.com/SteenMoeller/NORDIC_Raw) | Thermal noise removal via MATLAB, then builds a BIDS-compatible input tree (hardlinked, no disk duplication) for fMRIPrep |
 | **Gradient correction** | [gradunwarp](https://github.com/Washington-University/gradunwarp) + FSL, as the [HCP pipelines](https://github.com/Washington-University/HCPpipelines) | Optional (`[gnc] use_gnc`). Unwarps EPIs the scanner saved uncorrected; fMRIPrep fits on them and, through a small patch, resamples the original series once with the warp folded in. See [docs/gradient-correction.md](docs/gradient-correction.md) |
+| **YADO** | The authors' container, on a GPU | Optional (`[yado] use_yado`). Denoises each T1w before FreeSurfer 8 builds surfaces from it. See [docs/yado.md](docs/yado.md) |
 | **Your own steps** | Any script you would `sbatch` | Optional (`[steps]`). Runs beside the steps above, with the exact version of everything it uses on record. See [docs/project-steps.md](docs/project-steps.md) |
 | **MRIQC** | [MRIQC](https://mriqc.readthedocs.io/) | Image quality metrics for anatomical and functional data |
 | **QC** | Built-in | IQR-based outlier detection, motion summaries, per-run keep/exclude/investigate decisions with audit history |

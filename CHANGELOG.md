@@ -80,6 +80,11 @@ actual checkout (e.g. `v0.1.0-3-gabc1234`), not the release number below — see
 
 ### Added
 
+- **YADO, a denoiser for T1w scans, as an optional step before FreeSurfer 8.** It runs the
+  authors' release, with its code, weights and container pinned and checked. duckbrain
+  makes the brain mask it is given, and puts its result back into the whole head.
+  For 1 mm scans only, and off by default. [docs/yado.md](docs/yado.md) says how to
+  get it, and what is YADO's default and what is not.
 - **Steps of your own.** A project can add its scripts to the pipeline in
   `code/duckbrain.toml`: a denoiser before the surfaces, a GLM after fMRIPrep.
   Each gets a box on the map, a Run button, a column on Status, holds and a log

@@ -67,6 +67,8 @@ that can *read* what a step of yours makes. The others can only wait for it.
 A step must write to a folder of its own. One that changes the BIDS dataset in place, such
 as defacing, can't be a project step yet.
 
+To denoise T1w scans, look at [YADO](yado.md) first: duckbrain comes with it.
+
 ## Which code ran
 
 A year from now somebody will ask what made these files. So duckbrain does not launch a

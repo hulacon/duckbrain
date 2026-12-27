@@ -303,6 +303,19 @@ fastsurfer_version = ""
 # T1w template still comes from the raw BIDS T1ws; only the surfaces change.
 t1w_dir = ""
 
+[yado]
+# YADO (docs/yado.md) denoises every T1w before FreeSurfer builds surfaces from it. One
+# job per subject, on a GPU. Needs [freesurfer] use_external: nothing else reads its
+# images. Its commit, weights and container are pinned in core/yado.py and are not
+# settings. Do not set [freesurfer] t1w_dir as well.
+use_yado = false
+# The folder holding repo/, weights/ and dagobah.sif. Empty: yado/ in containers_dir.
+dir = ""
+# The kind of GPU, as sbatch's --gres names it. One kind for every subject: the same
+# code on another moves some voxels by a grey level. Empty takes whichever is free.
+# This one is Talapas's 40 GB slice of an A100 (sinfo -o %G lists a cluster's own).
+gpu = "nvidia_a100_80gb_pcie_3g.40gb"
+
 [qc]
 # Quality-control thresholds. core/qc_guidance.py carries, per measure, why it
 # is on the dashboard and what the literature does — and mostly does not —
@@ -403,6 +416,14 @@ time = "36:00:00"
 memory = "48G"
 cpus = "4"
 long = true
+
+[slurm.overrides.yado]
+# Measured on a subject with four 1 mm T1ws: 5 minutes and 6 GB. preempt is safe: a
+# job that was stopped picks up where it was.
+partition = "gpu,preempt"
+time = "02:00:00"
+memory = "16G"
+cpus = "2"
 
 [slurm.overrides.qsiprep]
 # UNMEASURED starting points, unlike the mriqc and freesurfer blocks above —

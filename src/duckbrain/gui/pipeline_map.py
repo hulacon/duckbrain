@@ -66,6 +66,8 @@ STEPS: dict[str, Step] = {
     # Drawn only when [freesurfer] t1w_dir names it: images duckbrain reads and does
     # not make, so nothing else on the page would say they have to come first.
     "t1w": Step("Processed T1w", "Made outside duckbrain", 3, 2, "folder"),
+    # In the same place: with YADO on, those images are its own.
+    "yado": Step("YADO", "Denoises T1w", 3, 2, "func", ("yado", "use_yado")),
     "freesurfer": Step(
         "FreeSurfer 8",
         "Builds surfaces",
@@ -126,15 +128,20 @@ def steps_of(config: Config) -> dict[str, Step]:
     out = dict(STEPS)
     if _made_by_step(config):
         del out["t1w"]  # its place is the step's that makes those images
-    taken = {name: (s.col, s.row) for name, s in out.items()}
-    for name, own in project_steps(config).items():
+    taken = {name: (s.col, s.row) for name, s in out.items() if name != "yado"}
+    steps = project_steps(config)
+    if "yado" in steps:
+        taken["yado"] = (STEPS["yado"].col, STEPS["yado"].row)
+    for name, own in steps.items():
+        if name in STEPS:
+            continue
         taken[name] = _place(own, taken)
         out[name] = Step(own.label, own.about, *taken[name], "own")
     return out
 
 
 def _made_by_step(config: Config) -> bool:
-    """Whether FreeSurfer's processed T1ws come from one of the project's own steps."""
+    """Whether FreeSurfer's processed T1ws come from a step on the map."""
     source = t1w_source_dir(config)
     if source is None or not config.get("paths", {}).get("derivatives_dir"):
         return False
@@ -263,6 +270,7 @@ def locations(config: Config) -> dict[str, tuple[list[Folder], list[Folder]]]:
         "qsiprep": ([bids], [qsiprep]),
         "review": (reviewed, [decisions]),
         "shared": ([], []),
+        "yado": ([bids], [Folder("Denoised T1w images", str(out / "yado"))]),
         **own,
     }
 
