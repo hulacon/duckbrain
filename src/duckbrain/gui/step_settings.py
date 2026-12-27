@@ -137,8 +137,8 @@ FIELDS: dict[str, list[Field]] = {
     "yado": [
         Field(
             ("yado", "dir"),
-            "YADO's files",
-            help="The folder with repo/, weights/ and dagobah.sif. Empty means yado/ in the "
+            "YADO folder",
+            help="It holds repo/, weights/ and dagobah.sif. Empty means yado/ in the "
             "containers folder.",
         ),
         Field(

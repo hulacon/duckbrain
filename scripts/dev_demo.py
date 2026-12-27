@@ -335,6 +335,21 @@ def _board(root: Path, project: Path) -> None:
     )
 
 
+def _yado(root: Path, project: Path) -> None:
+    """YADO on the map, half done, in a containers folder that no longer has its files.
+
+    That is as far as a made-up project gets: its versions are pinned to the real ones.
+    """
+    _ready(root, project)
+    shutil.rmtree(project / "derivatives/fmriprep")  # made with fMRIPrep's own surfaces
+    on = {"freesurfer": {"use_external": True}, "yado": {"use_yado": True}}
+    save_project_config(project, on)
+    for sub in ("01", "02", "03"):
+        stem = f"derivatives/yado/sub-{sub}/anat/sub-{sub}_desc-yado_T1w"
+        _touch(project / f"{stem}.nii.gz")
+        _touch(project / f"{stem}.json", "{}")
+
+
 def _own_steps(root: Path, project: Path) -> None:
     """A project with two steps of its own: one before the surfaces, one after fMRIPrep."""
     code = project / "code/lab-scripts"
@@ -463,6 +478,7 @@ SCENARIOS = {
     "problems": Scenario("every settings warning at once", _problems),
     "external": Scenario("an existing BIDS dataset, nothing to convert", _external),
     "board": Scenario("110 subjects in every state, two jobs queued", _board),
+    "yado": Scenario("YADO in the pipeline, and its files missing", _yado),
     "own-steps": Scenario(
         "a project with two steps of its own", _own_steps, recents=("ready", "board")
     ),
