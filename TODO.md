@@ -105,10 +105,18 @@ Built on `project-steps`, on top of `pipeline-map-trimmed`; it merges after `#51
 <a id="53"></a>
 ## #53 — a page with the exact code of a finished pipeline
 
-Asked for by the maintainer, 2026-12-29: one page with the code run end to end, with
-placeholders for the subject and session, and links to the files it refers to. Every
-submitted script is already archived beside the logs, so the page can show what ran
-and not only what the present settings would run. Not designed yet.
+Asked for by the maintainer, 2026-12-29, and the design agreed the same day. Its own
+PR, after `#51` and `#52` merge.
+
+- **What ran, not what would run.** Every submitted script is archived beside the logs
+  (`slurm.submit.archived_script_path`), with a request record (`pipeline.record_request`).
+- One section per step, in order: its script with `sub-##` / `ses-##` in place of the
+  unit, the tool version and container, and links to the files it refers to.
+- A line on whether every job ran the same script once the placeholders are in. Any
+  that differ are listed and compared.
+- A step not run yet shows the script it would run (`pipeline.preview_script`), and
+  says so. dcm2bids has no preview: its builder writes files.
+- One HTML file that stands on its own, to share or to put in a supplement.
 
 ---
 
