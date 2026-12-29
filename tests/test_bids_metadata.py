@@ -500,3 +500,13 @@ def test_an_unset_sourcedata_dir_is_not_the_working_directory(tmp_path, monkeypa
     (tmp_path / "sub-01" / "dcm2bids_config.json").write_text("{}")
     monkeypatch.chdir(tmp_path)
     assert not _duckbrain_converted({"paths": {"sourcedata_dir": ""}})
+
+
+def test_a_row_is_not_added_onto_the_end_of_an_unfinished_line(tmp_path):
+    """A file saved by hand may lack the last newline. The next person was joined to it."""
+    (tmp_path / "participants.tsv").write_text("participant_id\tage\nsub-01\t22")
+    write_participants_tsv(tmp_path, [{"participant_id": "sub-02", "age": 30}])
+    assert [(r["participant_id"], r["age"]) for r in _rows(tmp_path / "participants.tsv")] == [
+        ("sub-01", "22"),
+        ("sub-02", "30"),
+    ]

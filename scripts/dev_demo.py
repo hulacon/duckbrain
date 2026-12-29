@@ -107,9 +107,27 @@ def _build_shared(root: Path) -> None:
     # Before fMRIPrep's first job, duckbrain asks its image which surface templates it
     # carries. The answer is the one file `_ready` puts in the project.
     listing = json.dumps({space: ["LICENSE"] for space in TEMPLATES})
+    # The BIDS validator is a container too. A report to look at, saying it is made up.
+    report = json.dumps(
+        {
+            "issues": {
+                "errors": [],
+                "warnings": [
+                    {
+                        "key": "README_FILE_MISSING",
+                        "reason": "Made up for this demo. A real check runs in your dcm2bids "
+                        "container.",
+                        "files": [{"file": {"relativePath": "/README"}}],
+                    }
+                ],
+            },
+            "summary": {"totalFiles": 12, "subjects": ["01", "02", "03", "04"]},
+        }
+    )
     _stub(
         root / "bin/singularity",
-        f'case "$*" in "exec "*"json.dumps(out)"*) echo {shlex.quote(listing)}; exit 0;; esac\n'
+        f'case "$*" in "exec "*"json.dumps(out)"*) echo {shlex.quote(listing)}; exit 0;;\n'
+        f'  "exec "*"bids-validator"*"--json"*) echo {shlex.quote(report)}; exit 0;; esac\n'
         + refuse.format("singularity"),
     )
     _stub(
@@ -208,6 +226,14 @@ def _ready(root: Path, project: Path) -> None:
             _touch(fmriprep / f"sub-{sub}/func/{stem}_desc-confounds_timeseries.tsv")
             if i == 1:
                 _touch(fmriprep / f"sub-{sub}.html")
+    # Two people are not listed yet, and somebody has added a column and a field by hand.
+    _touch(
+        project / "participants.tsv",
+        "participant_id\tsex\tage\thandedness\n"
+        "sub-01\tF\t21\tright\nsub-02\tM\t24\tleft\nsub-03\tF\t19\tright\nsub-04\tn/a\tn/a\tright\n",
+    )
+    described = {"Name": "Example study", "BIDSVersion": "1.9.0", "License": "CC0"}
+    _touch(project / "dataset_description.json", json.dumps(described, indent=2) + "\n")
     for space in TEMPLATES:
         _touch(project / "derivatives/fmriprep/sourcedata/freesurfer" / space / "LICENSE")
     # What a first launch leaves in a results folder, so that changing a version or

@@ -235,7 +235,12 @@ def test_every_step_has_settings_actions_and_details(project, step):
         "#### Settings and files",
         "#### Actions",
     ]
-    assert at.button(key="_go_details").label == "Subject-level details"
+    where = (
+        "run-level details in QC Overview"
+        if step == "review"
+        else "subject-level details in Status"
+    )
+    assert at.button(key="_go_details").label == f"See {where}"
     red = [b.key for b in at.button if b.proto.type == "primary"]
     assert red in ([], [f"_run_{step}"])
 
@@ -394,3 +399,21 @@ def test_a_log_folder_not_made_yet_is_no_problem(project):
     config = load_config(project_dir=str(project))
     Path(config["paths"]["log_dir"]).rmdir()
     assert run_panel.log_folder_problem(config) == ""
+
+
+# ---- the project folder ----
+
+
+def test_the_dataset_panel_lists_the_folder_when_asked(project):
+    at = _open("bids")
+    assert not [c for c in at.code if "sub-01/" in c.value], "it reads every subject"
+    at.toggle(key="_show_tree").set_value(True).run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert any("sub-01/  func 1" in c.value for c in at.code)
+    next(b for b in at.selectbox if b.label == "List every file in").select("sub-02").run()
+    assert any("sub-02_task-rest_bold.nii.gz" in c.value for c in at.code)
+
+
+@pytest.mark.parametrize("step", ["bids", "fmriprep", "shared"])
+def test_every_settings_form_says_which_file_it_saves(project, step):
+    assert any("saved in `code/duckbrain.toml`" in c.value for c in _open(step).caption)

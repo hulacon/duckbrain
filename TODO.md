@@ -102,6 +102,16 @@ Built on `project-steps`, on top of `pipeline-map-trimmed`; it merges after `#51
 
 ---
 
+<a id="53"></a>
+## #53 — a page with the exact code of a finished pipeline
+
+Asked for by the maintainer, 2026-12-29: one page with the code run end to end, with
+placeholders for the subject and session, and links to the files it refers to. Every
+submitted script is already archived beside the logs, so the page can show what ran
+and not only what the present settings would run. Not designed yet.
+
+---
+
 <a id="49"></a>
 ## #49 — the 2026-12-02 code audit
 

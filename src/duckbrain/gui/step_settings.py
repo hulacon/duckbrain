@@ -483,13 +483,13 @@ def settings_form(config: Config, name: str, attempt: int = 0) -> dict[Key, Any]
     changed = [f for f in fields if shown[f.key] != current(config, f)]
     if name == "bids" and unreadable_sessions(config):
         changed += [f for f in fields if f.kind == "sessions" and f not in changed]
-    button, note = st.columns([1, 7], vertical_alignment="center")
+    button, note = st.columns([1, 3], vertical_alignment="center")
     if changed:
         note.caption("Not saved yet: " + ", ".join(f.label for f in changed))
     # Never disabled: leaving a text box and pressing the button are one action to
     # the person, and a button that was disabled when they pressed ignores it.
     # Not a red button: on this page red starts something.
-    if not button.button("Save", key=f"_save_{name}", width="stretch"):
+    if not button.button("Save settings", key=f"_save_{name}", width="stretch"):
         return None
     changes = {}
     for field in changed:

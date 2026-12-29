@@ -17,16 +17,13 @@ shortfall is read.
 
 from pathlib import Path
 
-import pandas as pd
 import streamlit as st
-
-from duckbrain.gui.components import show_error
 
 st.set_page_config(page_title="Project — duckbrain", layout="wide")
 st.title("Project")
 st.caption(
-    "Manage the open project as a dataset: the BIDS root's metadata files, "
-    "standard validation, and what a session of this study should contain."
+    "Your BIDS dataset: the files that describe it, a check against the BIDS standard, "
+    "and what each session of this study should contain."
 )
 
 # ---- Load config ----
@@ -44,7 +41,6 @@ from duckbrain.gui.components import require_project
 require_project(config)
 paths = config.get("paths", {})
 bids_dir = paths.get("bids_dir", "")
-sourcedata_dir = paths.get("sourcedata_dir", "")
 
 from duckbrain.gui.components import flush_toasts, queue_toast, reported_save
 
@@ -57,91 +53,14 @@ def _unit_label(subject: str, session: str) -> str:
     return f"sub-{subject}" + (f" / ses-{session}" if session else "")
 
 
-# ---- BIDS metadata files ----
-from duckbrain.config import external_bids
+# ---- The dataset's own files ----
+from duckbrain.gui import dataset_files
 
-_external = external_bids(config)
-
-st.header("BIDS metadata")
-st.markdown(
-    "Generate `participants.tsv` and `dataset_description.json` "
-    + (
-        "from the BIDS tree (this project adopted an existing BIDS dataset)."
-        if _external
-        else "from DICOM demographics."
-    )
-)
-
-col1, col2 = st.columns(2)
-with col1:
-    if st.button("Generate participants.tsv"):
-        tsv_path: Path | None = None
-        try:
-            if _external:
-                # No sourcedata to mine — roster the sub-* dirs of the tree
-                # itself, demographics left at n/a rather than invented.
-                from duckbrain.core.bids_metadata import generate_participants_from_bids
-
-                tsv_path = generate_participants_from_bids(bids_dir)
-                _empty_msg = (
-                    f"No `sub-*` directories under `{bids_dir}` — nothing to "
-                    f"roster. Wrote a header-only `{tsv_path}`."
-                )
-            # Presence of the sourcedata dir is not the guard: scaffold_project
-            # creates it empty in every project, so test for ingested subjects.
-            elif not sourcedata_dir or not any(Path(sourcedata_dir).glob("sub-*")):
-                st.error(
-                    "No ingested subjects in sourcedata — ingest sessions on "
-                    "**Ingestion** first (or, if this dataset was converted "
-                    "outside duckbrain, declare it an existing BIDS dataset on "
-                    "the **Pipeline** page, under BIDS dataset)."
-                )
-            else:
-                from duckbrain.core.bids_metadata import generate_participants_from_sourcedata
-
-                tsv_path = generate_participants_from_sourcedata(sourcedata_dir, bids_dir)
-                _empty_msg = (
-                    f"No ingested subjects found under `{sourcedata_dir}` — "
-                    "ingest sessions on the Ingestion page first. Wrote a "
-                    f"header-only `{tsv_path}`."
-                )
-            if tsv_path is not None:
-                participants_df = pd.read_csv(tsv_path, sep="\t")
-                if participants_df.empty:
-                    st.warning(_empty_msg)
-                else:
-                    st.success(f"Written: `{tsv_path}` ({len(participants_df)} subjects)")
-                    st.dataframe(participants_df, width="stretch", hide_index=True)
-        except Exception as e:
-            show_error("Error", e)
-
-with col2:
-    if st.button("Generate dataset_description.json"):
-        from duckbrain.core.bids_metadata import (
-            converter_generated_by,
-            dataset_extra_fields,
-            write_dataset_description,
-        )
-
-        project_name = config.get("project", {}).get("name", "")
-        try:
-            # Record the converter too, not just duckbrain — dcm2bids' version
-            # is what determines the BIDS this root contains. This button
-            # *refreshes* on demand (after a rename, or new Authors); the
-            # conversion choke point only *ensures presence*. Safe to press
-            # repeatedly and on an imported BIDS tree: the write preserves
-            # fields duckbrain doesn't own, GeneratedBy entries merge by Name
-            # rather than replacing the list, and the dcm2bids entry is only
-            # claimed when sourcedata shows duckbrain actually converted.
-            desc_path = write_dataset_description(
-                bids_dir,
-                name=project_name,
-                extra_fields=dataset_extra_fields(config),
-                generated_by=converter_generated_by(config),
-            )
-            st.success(f"Written: `{desc_path}`")
-        except Exception as e:
-            show_error("Error", e)
+left, right = st.columns(2)
+with left.container(border=True):
+    dataset_files.participants(config)
+with right.container(border=True):
+    dataset_files.description(config)
 
 #: Where the panel parks its last result. Not `st.cache_data`: a cache keyed on
 #: the dataset path would serve a stale "clean" after a bad conversion, which is
@@ -178,7 +97,11 @@ def _bids_validation_section() -> None:
         result = None  # a different project's answer is not this project's
     state = result.headline() if result is not None else "not run this session"
 
-    with st.expander(f":material/fact_check: BIDS validation — {state}"):
+    # Open once there is a result: the label is the expander's identity, so the new
+    # one is drawn closed, and pressing the button looked as if it had done nothing.
+    with st.expander(
+        f":material/fact_check: BIDS validation — {state}", expanded=result is not None
+    ):
         st.caption(
             "Checks that the dataset is well **formed** — structure, naming, required "
             "files. It does not check that the data means what you intended: run "
@@ -328,6 +251,10 @@ def _expectations_section() -> None:
                 "It's what catches a subject scanned but never ingested.",
             )
 
+        st.caption(
+            "Saved in duckbrain's settings for this project, `code/duckbrain.toml`, and not in "
+            "the dataset's own files."
+        )
         c_save, c_clear = st.columns(2)
         project_dir = resolve_project_dir(session_project() or None) or bids_dir
         with c_save:

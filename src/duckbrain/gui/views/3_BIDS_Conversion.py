@@ -1540,8 +1540,14 @@ st.divider()
 
 col1, col2, col3 = st.columns(3)
 
+# Read from wherever the review actually is; save to where we can write.
+# These differ only when [paths] dcm2bids_config_dir is set and a legacy config
+# still sits beside the DICOMs, in which case saving migrates it.
+config_json_path = dcm2bids_config_write_path(paths, subject, session)
+
 with col1:
     save_config_btn = st.button("Save Config JSON")
+    st.caption(f"This session's dcm2bids config, saved as `{config_json_path}`.")
 with col2:
     convert_btn = st.button("Submit Conversion Job", type="primary")
 with col3:
@@ -1560,10 +1566,6 @@ if parsed_config is None and (save_config_btn or convert_btn or export_btn):
     st.stop()
 
 # Save config (same file the "already reviewed" notice above reports on).
-# Read from wherever the review actually is; save to where we can write.
-# These differ only when [paths] dcm2bids_config_dir is set and a legacy config
-# still sits beside the DICOMs, in which case saving migrates it.
-config_json_path = dcm2bids_config_write_path(paths, subject, session)
 
 if save_config_btn and parsed_config:
     from duckbrain.core.conversion import save_dcm2bids_config

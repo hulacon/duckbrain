@@ -36,6 +36,16 @@ actual checkout (e.g. `v0.1.0-3-gabc1234`), not the release number below — see
   - CPUs, output spaces and extra arguments are project settings only.
   - Pipeline says when you can't write to the project's log folder, before you try
     to launch.
+- **`participants.tsv` and `dataset_description.json` are shown before they are changed.**
+  The Project page shows each file as it is, and what an update would add. Updating
+  keeps everything already there. **Start over** writes the file again from nothing,
+  and keeps the old one in `code/replaced/`.
+- **The BIDS dataset's panel can list the project folder**: each subject's scans
+  counted by kind, each results folder, and every file in one you choose.
+- Each step's panel quotes the tool's own description and links to it, then says what
+  the step reads here. The advice on whether to use a step is gone.
+- Every settings form names the file it saves to, and the button that goes to Status
+  says so.
 - **One results folder holds results made one way.** fMRIPrep, MRIQC and QSIPrep
   each write every subject into one folder. Changing the version partway used to
   leave a folder with both, where every subject counted as finished and the
@@ -250,6 +260,10 @@ actual checkout (e.g. `v0.1.0-3-gabc1234`), not the release number below — see
 
 ### Fixed
 
+- **Validate now** closed its panel when it finished, so the result was hidden.
+- **Adding people to a `participants.tsv` saved without a final newline** put the first
+  new person on the end of the last row, which lost them and spoiled that row's last
+  value. Check a file you edited by hand and then generated again.
 - **The version of duckbrain that ran is recorded for everyone.** Git refuses to
   read a checkout another person owns. On a shared copy of duckbrain, jobs
   launched by anyone but its owner were therefore recorded with the bare release

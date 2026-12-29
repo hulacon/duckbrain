@@ -28,6 +28,7 @@ from duckbrain.config import (
     unstated_settings,
     user_config_path,
 )
+from duckbrain.core import dataset_tree
 from duckbrain.core.freesurfer import fastsurfer_container, seg_prior, t1w_source_gaps
 from duckbrain.core.gnc import GncError, coefficient_file, gradunwarp_path
 from duckbrain.core.pipeline import (
@@ -106,32 +107,71 @@ config = load_config(project_dir=project)
 BOXES, SPECS, OWN = steps_of(config), stage_specs(config), project_steps(config)
 TREE_NAMES = {folder: tool for folder, (tool, _) in trees(config).items()}
 
+#: What each tool's own project says it is, word for word, and where.
+OFFICIAL = {
+    "bids": (
+        "The Brain Imaging Data Structure (BIDS) is a simple and intuitive way to organize and "
+        "describe data.",
+        "https://bids-specification.readthedocs.io/en/stable/",
+    ),
+    "converted": (
+        "dcm2bids reorganises NIfTI files using dcm2niix into the Brain Imaging Data Structure "
+        "(BIDS).",
+        "https://unfmontreal.github.io/Dcm2Bids/latest/",
+    ),
+    "mriqc": (
+        "Automated Quality Control and visual reports for Quality Assessment of structural "
+        "(T1w, T2w) and functional MRI of the brain",
+        "https://github.com/nipreps/mriqc",
+    ),
+    "nordic": (
+        "Matlab code for performing image reconstruction in MRI and performing the NORDIC "
+        "denoising",
+        "https://github.com/SteenMoeller/NORDIC_Raw",
+    ),
+    "gnc": (
+        "gradunwarp is a Python/Numpy package used to unwarp the distorted volumes (due to the "
+        "gradient field inhomogenities).",
+        "https://github.com/Washington-University/gradunwarp",
+    ),
+    "freesurfer": (
+        "An open source neuroimaging toolkit for processing, analyzing, and visualizing human "
+        "brain MR images",
+        "https://surfer.nmr.mgh.harvard.edu/",
+    ),
+    "fmriprep": (
+        "fMRIPrep is a robust and easy-to-use pipeline for preprocessing of diverse fMRI data.",
+        "https://github.com/nipreps/fmriprep",
+    ),
+    "qsiprep": (
+        "QSIPrep configures pipelines for processing diffusion-weighted MRI (dMRI) data.",
+        "https://qsiprep.readthedocs.io/en/latest/",
+    ),
+}
+
+#: What the step does in this pipeline: what it reads, and what reads it. Not advice.
 ABOUT = {
     "ingested": "The scanner's own export. duckbrain copies it into your project and never "
     "changes the original.",
-    "bids": "Your scans in the standard BIDS layout, at the top of the project folder. "
-    "Every later step reads from here, and nothing after dcm2bids changes the images.",
-    "converted": "Turns scanner files into BIDS, the folder layout every later step reads.",
-    "mriqc": "Measures image quality on the raw scans, so you can spot bad runs before "
-    "spending hours on fMRIPrep. Nothing waits for it.",
-    "nordic": "Removes thermal noise before fMRIPrep. Add it only if your lab has decided to.",
-    "gnc": "Corrects distortion from the scanner's gradients, for images the scanner saved "
-    "uncorrected. gradunwarp works out the correction and FSL applies it, as in the HCP "
-    "pipelines. It needs a coefficient file from your MR physicist.",
-    "yado": "Denoises each T1w scan, and FreeSurfer builds its surfaces from the result. "
-    "fMRIPrep still reads the scans in your BIDS dataset. Add it only if your lab has "
-    "decided to.",
-    "freesurfer": "Builds each brain's surfaces with FreeSurfer 8. Without it, fMRIPrep "
-    "builds them itself, which suits most projects.",
+    "bids": "Your dataset, at the top of the project folder. Every later step reads from here.",
+    "converted": "Reads your copy of the scanner files and writes the BIDS dataset.",
+    "mriqc": "Reads the raw scans in the BIDS dataset. No other step waits for it.",
+    "nordic": "Runs before fMRIPrep, which then reads the denoised scans.",
+    "gnc": "Runs before fMRIPrep, on images the scanner saved without its own correction. "
+    "gradunwarp works out the correction and FSL applies it. It needs your scanner's "
+    "coefficient file.",
+    "yado": "Denoises each T1w scan. FreeSurfer builds its surfaces from the result, and "
+    "fMRIPrep still reads the scans in the BIDS dataset.",
+    "freesurfer": "Builds each brain's surfaces with FreeSurfer 8's recon-all. fMRIPrep uses "
+    "them in place of building its own.",
     "t1w": "Processed copies of your T1w scans, which FreeSurfer builds surfaces from instead of "
-    "the scans in your BIDS dataset. duckbrain reads them and does not make them: somebody has "
-    "to, before FreeSurfer can run. Which folder this is, is a setting of the FreeSurfer step.",
-    "fmriprep": "Corrects motion and distortion, and puts every brain in a common space.",
-    "qsiprep": "The same job for diffusion scans. It runs only for sessions that have them, "
-    "so leaving it in costs a study without diffusion nothing.",
-    "review": "You look at each run and decide whether to keep it. The measures come from "
-    "MRIQC, and the pictures from fMRIPrep and QSIPrep. No job waits for this, so MRIQC "
-    "results are worth a look before you spend hours on fMRIPrep.",
+    "the scans in the BIDS dataset. duckbrain reads them and does not make them. The folder is "
+    "a setting of the FreeSurfer step.",
+    "fmriprep": "Reads the BIDS dataset, or the corrected or denoised scans if a step before it "
+    "makes them.",
+    "qsiprep": "Runs only for sessions with diffusion scans.",
+    "review": "You look at each run and record whether to keep it. The measures come from "
+    "MRIQC, and the pictures from fMRIPrep and QSIPrep. No job waits for this.",
     "shared": "What several steps use, for everyone who works on this project.",
 }
 
@@ -150,8 +190,8 @@ PAGES = {
     "bids": (
         "3a_Project.py",
         "Manage the dataset",
-        "Write the participants list and dataset description, check the dataset against the "
-        "BIDS standard, and say what every session should contain.",
+        "See and update participants.tsv and dataset_description.json, check the dataset "
+        "against the BIDS standard, and say what every session should contain.",
     ),
     "review": (
         "5a_QC_Inspect.py",
@@ -541,7 +581,7 @@ def show_progress(stage: str, called: str = "") -> None:
     if n.failed:
         failed = [f"sub-{s}" + (f" ses-{e}" if e else "") for s, e in failures(stage)]
         more = f" and {len(failed) - 5} more" if len(failed) > 5 else ""
-        st.caption(f"Failed: {', '.join(failed[:5])}{more}. The logs are in the details below.")
+        st.caption(f"Failed: {', '.join(failed[:5])}{more}. The logs are in Status.")
 
 
 def show_new_spaces() -> None:
@@ -592,6 +632,7 @@ def show_my_email() -> None:
     """The one setting that is a person's and not the project's."""
     st.divider()
     st.markdown("**Only you**")
+    st.caption(f"Your own setting, saved in `{user_config_path()}` and not in the project.")
     mine = str(_load_toml(user_config_path()).get("slurm", {}).get("email", ""))
     email = st.text_input("Email me about my jobs", mine, key="_map_email", width=420).strip()
     projects = str(config.get("slurm", {}).get("email", ""))
@@ -637,7 +678,12 @@ def show_actions(selected: str, stages: tuple[str, ...]) -> None:
 def show_details_button(selected: str, stages: tuple[str, ...]) -> None:
     """Always the same thing: this step, one subject (for a review, one run) per row."""
     if not st.button(
-        "Subject-level details", icon=":material/table_rows:", key="_go_details", width="stretch"
+        "See run-level details in QC Overview"
+        if selected == "review"
+        else "See subject-level details in Status",
+        icon=":material/arrow_forward:",
+        key="_go_details",
+        width="stretch",
     ):
         return
     if selected == "review":
@@ -651,6 +697,14 @@ def show_details_button(selected: str, stages: tuple[str, ...]) -> None:
 
 def show_settings(selected: str) -> None:
     step = STEPS[selected]
+    where = project_config_path(project).relative_to(project)
+    note = f"duckbrain's settings for this project, saved in `{where}` in the project folder."
+    if selected == "bids":
+        note += (
+            " They don't change your dataset. The name and authors reach its "
+            "`dataset_description.json` when you update that file, under **Manage the dataset**."
+        )
+    st.caption(note)
     changes = settings_form(config, selected, st.session_state.get("_map_attempt", 0))
     if changes is not None:
         save(changes, f"Saved {step.name}", selected)
@@ -715,9 +769,36 @@ def show_files(selected: str) -> None:
         show_command(selected)
 
 
+def show_listing(text: str) -> None:
+    st.code(text, language=None, height=420 if text.count("\n") > 16 else "content")
+
+
+def show_project_folder() -> None:
+    """What is on disk, to hold against what you expect. Asked for: it reads every subject."""
+    if not st.toggle("Show what is in the project folder", key="_show_tree"):
+        return
+    st.caption(
+        "Read from disk just now. Numbers are images (`.nii`, `.nii.gz`) in each kind of folder, "
+        "over all of a subject's sessions."
+    )
+    root = Path(config["paths"]["bids_dir"])
+    show_listing(dataset_tree.overview(root))
+    inside = st.selectbox(
+        "List every file in", dataset_tree.folders(root), index=None, placeholder="Choose a folder"
+    )
+    if inside:
+        listing, cut = dataset_tree.tree(root / inside)
+        if cut:
+            st.caption(f"The first {dataset_tree.LIMIT} entries. The folder holds more.")
+        show_listing(listing)
+
+
 def show_step(selected: str) -> None:
     step, stages = BOXES[selected], passes(config, selected)
     st.subheader(step.name)
+    if selected in OFFICIAL:
+        words, link = OFFICIAL[selected]
+        st.markdown(f"“{words}” [Source]({link})")
     st.write(ABOUT.get(selected, step.blurb))
     odds = conflict(config, selected) if selected in (*TREES, *OWN) else None
     for issue in issues.get(selected, []):
@@ -757,6 +838,8 @@ def show_step(selected: str) -> None:
     with actions.container(border=True, key="_panel_actions"):
         st.markdown("#### Actions")
         show_actions(selected, stages)
+    if selected == "bids":
+        show_project_folder()
     show_details_button(selected, stages)
 
 

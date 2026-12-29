@@ -1148,6 +1148,7 @@ def verdict_panel(scope: Scope, reviewer: str) -> None:
         queue_toast(f"{run_key}: {verdict}")
         return True
 
+    st.caption(f"Your decision is saved in `{scope.decisions_dir}`.")
     col1, col2, col3 = st.columns(3)
     for col, verdict, label in (
         (col1, "keep", "Keep"),

@@ -6,11 +6,16 @@ Inspired by mrpyconvert (Jolinda Smith, LCNI/UO).
 from __future__ import annotations
 
 import csv
+import io
 import json
+import shutil
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pydicom
+
+from .fileio import atomic_write_text
 
 if TYPE_CHECKING:
     from ..config import Config
@@ -125,17 +130,28 @@ def write_participants_tsv(
     # row was written a second time beneath the old ones.
     write_header = not append or not tsv_path.exists()
     if write_header or new_participants:
-        with open(tsv_path, "a" if append else "w", newline="") as f:
-            writer = csv.DictWriter(
-                f, fields, dialect="excel-tab", extrasaction="ignore", restval="n/a"
-            )
-            if write_header:
-                writer.writeheader()
-            for p in new_participants:
-                # restval covers only a missing key. A key that is present but
-                # empty (sex "" or age None when the DICOM carries neither) was
-                # written as an empty cell, which BIDS does not allow.
-                writer.writerow({k: "n/a" if v is None or v == "" else v for k, v in p.items()})
+        before = "" if write_header else tsv_path.read_text(encoding="utf-8")
+        # A file saved by hand may not end its last row. The first new row was then
+        # written onto the end of it: one participant lost, and another's age wrong.
+        if before and not before.endswith("\n"):
+            before += "\n"
+        rows = io.StringIO(newline="")
+        writer = csv.DictWriter(
+            rows,
+            fields,
+            dialect="excel-tab",
+            extrasaction="ignore",
+            restval="n/a",
+            lineterminator="\n",
+        )
+        if write_header:
+            writer.writeheader()
+        for p in new_participants:
+            # restval covers only a missing key. A key that is present but
+            # empty (sex "" or age None when the DICOM carries neither) was
+            # written as an empty cell, which BIDS does not allow.
+            writer.writerow({k: "n/a" if v is None or v == "" else v for k, v in p.items()})
+        atomic_write_text(tsv_path, before + rows.getvalue())
 
     # The sidecar only when absent: it describes the two columns *this function*
     # writes, but an existing participants.json can define columns duckbrain
@@ -263,11 +279,37 @@ def converter_generated_by(config: Config, *, converting: bool = False) -> list[
     return entries
 
 
+def dataset_description(
+    bids_dir: str | Path,
+    name: str = "",
+    extra_fields: dict[str, Any] | None = None,
+    generated_by: list[dict[str, Any]] | None = None,
+    *,
+    fresh: bool = False,
+) -> dict[str, Any]:
+    """What :func:`write_dataset_description` would write, without writing it."""
+    description = {} if fresh else _read_json(Path(bids_dir) / "dataset_description.json")
+    description["BIDSVersion"] = "1.9.0"
+    if name or "Name" not in description:
+        description["Name"] = name or Path(bids_dir).name
+    if generated_by:
+        description["GeneratedBy"] = _merge_generated_by(
+            description.get("GeneratedBy"), generated_by
+        )
+    elif "GeneratedBy" not in description:
+        description["GeneratedBy"] = [_duckbrain_generated_by()]
+    if extra_fields:
+        description.update(extra_fields)
+    return description
+
+
 def write_dataset_description(
     bids_dir: str | Path,
     name: str = "",
     extra_fields: dict[str, Any] | None = None,
     generated_by: list[dict[str, Any]] | None = None,
+    *,
+    fresh: bool = False,
 ) -> Path:
     """Write dataset_description.json to the BIDS root, preserving what it didn't write.
 
@@ -309,6 +351,8 @@ def write_dataset_description(
         ``GeneratedBy`` entries, merged by ``Name`` into any existing list (see
         above). Defaults to duckbrain's own entry when the file is being created
         from scratch. Pass e.g. a dcm2bids entry to record the converter.
+    fresh : bool
+        Start from nothing instead of from the file that is there.
 
     Returns
     -------
@@ -319,25 +363,35 @@ def write_dataset_description(
     bids_dir.mkdir(parents=True, exist_ok=True)
     desc_path = bids_dir / "dataset_description.json"
 
-    description = _read_json(desc_path)
-
-    description["BIDSVersion"] = "1.9.0"
-    if name or "Name" not in description:
-        description["Name"] = name or bids_dir.name
-    if generated_by:
-        description["GeneratedBy"] = _merge_generated_by(
-            description.get("GeneratedBy"), generated_by
-        )
-    elif "GeneratedBy" not in description:
-        description["GeneratedBy"] = [_duckbrain_generated_by()]
-
-    if extra_fields:
-        description.update(extra_fields)
-
-    with open(desc_path, "w") as f:
-        json.dump(description, f, indent=2)
-
+    description = dataset_description(bids_dir, name, extra_fields, generated_by, fresh=fresh)
+    atomic_write_text(desc_path, json.dumps(description, indent=2) + "\n")
     return desc_path
+
+
+def set_aside(path: str | Path) -> Path | None:
+    """Copy a root file to ``code/replaced/`` before it is written afresh.
+
+    Returns the copy, or ``None`` when there is no file to keep. Not beside the
+    original: the BIDS validator reports a file it doesn't know at the root.
+    """
+    path = Path(path)
+    if not path.exists():
+        return None
+    folder = path.parent / "code" / "replaced"
+    folder.mkdir(parents=True, exist_ok=True)
+    stamp = f"{datetime.now():%Y%m%d-%H%M%S-%f}"
+    return Path(shutil.copy2(path, folder / f"{path.stem}_{stamp}{path.suffix}"))
+
+
+def unlisted_participants(bids_dir: str | Path, source: str | Path) -> list[str]:
+    """``sub-*`` folders in *source* that ``participants.tsv`` has no row for."""
+    listed = set()
+    tsv = Path(bids_dir) / "participants.tsv"
+    if tsv.exists():
+        with open(tsv, encoding="utf-8") as f:
+            rows = csv.DictReader(f, dialect="excel-tab")
+            listed = {row.get("participant_id") for row in rows}
+    return sorted(d.name for d in Path(source).glob("sub-*") if d.is_dir() and d.name not in listed)
 
 
 def _merge_generated_by(existing: Any, new: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -545,6 +599,8 @@ def write_derivative_description(
 def generate_participants_from_sourcedata(
     sourcedata_dir: str | Path,
     bids_dir: str | Path,
+    *,
+    append: bool = True,
 ) -> Path:
     """Scan sourcedata DICOM directories and generate participants.tsv.
 
@@ -557,6 +613,8 @@ def generate_participants_from_sourcedata(
         Sourcedata directory with sub-XX/ses-YY/dicom/ structure.
     bids_dir : path
         Root BIDS directory where participants.tsv will be written.
+    append : bool
+        As in :func:`write_participants_tsv`.
 
     Returns
     -------
@@ -597,10 +655,10 @@ def generate_participants_from_sourcedata(
             }
         )
 
-    return write_participants_tsv(bids_dir, participants)
+    return write_participants_tsv(bids_dir, participants, append=append)
 
 
-def generate_participants_from_bids(bids_dir: str | Path) -> Path:
+def generate_participants_from_bids(bids_dir: str | Path, *, append: bool = True) -> Path:
     """Roster participants.tsv from the BIDS tree itself — no DICOMs read.
 
     For a project that adopted an externally converted BIDS dataset (TODO
@@ -614,4 +672,4 @@ def generate_participants_from_bids(bids_dir: str | Path) -> Path:
     participants = [
         {"participant_id": d.name} for d in sorted(bids_dir.glob("sub-*")) if d.is_dir()
     ]
-    return write_participants_tsv(bids_dir, participants)
+    return write_participants_tsv(bids_dir, participants, append=append)

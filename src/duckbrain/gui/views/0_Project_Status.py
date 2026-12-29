@@ -808,7 +808,7 @@ def dashboard() -> None:
         and not (f"{s}_job" in matrix.columns and matrix[f"{s}_job"].astype(bool).any())
     ]
     stages = tuple(s for s in stages if s not in unused)
-    # Set by a step's "Subject-level details" on the Pipeline page.
+    # Set by a step's "See subject-level details" on the Pipeline page.
     shown = _filter_choice(
         "Steps shown",
         list(stages),

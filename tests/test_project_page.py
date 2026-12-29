@@ -61,52 +61,97 @@ def test_page_renders_all_three_sections(project):
 # ---- BIDS metadata files ----
 
 
-def test_generate_participants_writes_the_tsv(project):
+PARTICIPANTS = "participant_id\thandedness\nsub-01\tright"  # no newline: saved by hand
+
+
+def _open():
     at = AppTest.from_file(PAGE, default_timeout=60).run()
-    participants_btn = next(b for b in at.button if "participants.tsv" in b.label)
-    participants_btn.click().run()
-    assert not at.exception
-    tsv = project / "participants.tsv"
-    assert tsv.exists()
-    assert "sub-01" in tsv.read_text()
+    assert not at.exception, [e.value for e in at.exception]
+    return at
 
 
-def test_generate_dataset_description_writes_the_json(project):
+def _said(at):
+    return " ".join(e.value for kind in (at.markdown, at.info, at.warning) for e in kind)
+
+
+def test_a_missing_file_can_be_created(project):
     import json
 
-    at = AppTest.from_file(PAGE, default_timeout=60).run()
-    desc_btn = next(b for b in at.button if "dataset_description.json" in b.label)
-    desc_btn.click().run()
+    at = _open()
+    at.button(key="create_participants.tsv").click().run()
+    at.button(key="create_dataset_description.json").click().run()
     assert not at.exception
-    desc = json.loads((project / "dataset_description.json").read_text())
-    assert desc["Name"] == "test"
+    assert "sub-01" in (project / "participants.tsv").read_text()
+    assert json.loads((project / "dataset_description.json").read_text())["Name"] == "test"
 
 
-def test_generate_participants_external_project_rosters_the_bids_tree(project):
-    """#41.3: a declared-external project has no sourcedata DICOMs — the roster
-    comes from the tree's own sub-* dirs, demographics at n/a, not from an
-    error telling the user to ingest something that will never exist."""
+def test_participants_are_shown_and_updating_adds_only_who_is_missing(project):
+    _touch(project / "sourcedata/sub-02/dicom/0001.dcm")
+    _touch(project / "participants.tsv", PARTICIPANTS)
+    at = _open()
+    assert list(at.dataframe[0].value["handedness"]) == ["right"]
+    assert "Updating adds 1: sub-02" in _said(at)
+    at.button(key="update_participants.tsv").click().run()
+    assert (project / "participants.tsv").read_text() == PARTICIPANTS + "\nsub-02\tn/a\n"
+    assert "Everybody is listed" in _said(at)
+    assert at.button(key="update_participants.tsv").disabled
+
+
+def test_starting_over_keeps_the_old_file(project):
+    _touch(project / "participants.tsv", PARTICIPANTS)
+    at = _open()
+    at.button(key="replace_participants.tsv").click().run()
+    assert not at.exception
+    assert "handedness" not in (project / "participants.tsv").read_text()
+    (kept,) = (project / "code/replaced").iterdir()
+    assert kept.read_text() == PARTICIPANTS
+
+
+def test_an_update_of_the_description_says_what_it_changes_and_keeps_the_rest(project):
+    import json
+
+    path = project / "dataset_description.json"
+    _touch(path, json.dumps({"Name": "old", "License": "CC0"}))
+    at = _open()
+    assert "Updating changes `Name`" in _said(at)
+    assert json.loads(path.read_text())["Name"] == "old", "looking writes nothing"
+    at.button(key="update_dataset_description.json").click().run()
+    now = json.loads(path.read_text())
+    assert (now["Name"], now["License"]) == ("test", "CC0")
+    assert "It matches the project's settings" in _said(at)
+
+
+@pytest.mark.parametrize(
+    "name,text",
+    [("dataset_description.json", '{"Name": "half'), ("participants.tsv", "who\nsub-01\n")],
+)
+def test_a_file_that_cannot_be_read_is_not_updated_over(project, name, text):
+    """Updating keeps what is there, and what cannot be read cannot be kept."""
+    _touch(project / name, text)
+    at = _open()
+    assert "can't be updated" in _said(at)
+    assert at.button(key=f"update_{name}").disabled
+    at.button(key=f"replace_{name}").click().run()
+    assert (next((project / "code/replaced").iterdir())).read_text() == text
+
+
+def test_an_adopted_dataset_lists_the_people_in_it(project):
+    """#41.3: it has no DICOMs to read, so sex and age are n/a and not an error."""
     save_project_config(str(project), {"project": {"external_bids": True}})
-    at = AppTest.from_file(PAGE, default_timeout=60).run()
-    next(b for b in at.button if "participants.tsv" in b.label).click().run()
-    assert not at.exception
+    at = _open()
+    at.button(key="create_participants.tsv").click().run()
     assert not at.error
-    text = (project / "participants.tsv").read_text()
-    assert "sub-01" in text
-    assert "n/a" in text
+    assert "sub-01\tn/a\tn/a" in (project / "participants.tsv").read_text()
 
 
-def test_generate_participants_guard_tests_for_subjects_not_the_dir(project):
-    """scaffold_project creates sourcedata/ empty in every project, so its mere
-    existence must not pass the guard — that defeated it, and the button ran
-    against nothing while reporting a benign warning."""
+def test_with_nobody_imported_there_is_nobody_to_list(project):
+    """scaffold_project makes an empty sourcedata/, so its existence proves nothing."""
     import shutil
 
-    shutil.rmtree(project / "sourcedata" / "sub-01")
-    at = AppTest.from_file(PAGE, default_timeout=60).run()
-    next(b for b in at.button if "participants.tsv" in b.label).click().run()
-    assert not at.exception
-    assert any("No ingested subjects" in e.value for e in at.error)
+    shutil.rmtree(project / "sourcedata/sub-01")
+    at = _open()
+    assert "No scans have been imported yet" in _said(at)
+    assert at.button(key="create_participants.tsv").disabled
 
 
 # ---- Declared expectations ----
@@ -236,6 +281,8 @@ def test_a_result_carries_the_time_it_was_measured(validator_ready, monkeypatch)
     at.button(key="validate_bids_btn").click().run()
     assert not at.exception
 
+    panel = next(e for e in at.expander if "BIDS validation" in e.label)
+    assert panel.proto.expanded, "the answer is hidden behind a closed panel"
     captions = [c.value for c in at.caption]
     assert any("measured" in c for c in captions)
     # And the findings themselves reach the panel.
