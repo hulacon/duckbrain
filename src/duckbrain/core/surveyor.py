@@ -519,7 +519,7 @@ def _fmriprep_func_keys(root: Path, subject: str, session: str) -> set[str]:
 
     **The false positive this knowingly accepts.** ``--level minimal`` and
     ``--level resampling`` write no confounds, and either can reach fMRIPrep
-    through the Preprocessing page's free-text flags box. The request record
+    through fMRIPrep's extra arguments. The request record
     (``pipeline.record_request``) captures those flags now, but the grade
     deliberately does not read it: an externally-run fMRIPrep has no record, so
     a record-dependent grade would make identical trees read differently in two
@@ -1254,9 +1254,7 @@ def _applies(config: Config) -> dict[str, bool]:
     applies = dict.fromkeys(_TRACKERS, True)
     # NORDIC is opt-in per project. Without use_nordic nothing consumes its
     # output — fMRIPrep reads the raw BIDS tree — so it doesn't apply (TODO
-    # #17.4, the first instance of the failure mode above). Launching NORDIC
-    # deliberately in such a project is still possible from the Preprocessing
-    # page's NORDIC tab.
+    # #17.4, the first instance of the failure mode above).
     applies["nordic"] = bool(config.get("nordic", {}).get("use_nordic", False))
     # Opt-in too: without use_gnc fMRIPrep never reads the corrected images. A
     # malformed toggle applies, so the board offers the launch that explains it.

@@ -17,7 +17,6 @@ PAGES = [
     "2_Data_Ingestion.py",
     "3_BIDS_Conversion.py",
     "3a_Project.py",
-    "4_Preprocessing.py",
     "5_QC_Overview.py",
     "5a_QC_Inspect.py",
 ]

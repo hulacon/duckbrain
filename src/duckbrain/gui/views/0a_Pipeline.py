@@ -83,6 +83,7 @@ from duckbrain.gui.step_settings import (
     image_path,
     save_changes,
     settings_form,
+    unreadable_resources,
     unreadable_sessions,
     with_changes,
 )
@@ -267,6 +268,10 @@ def find_issues() -> dict[str, list[str]]:
         elif _private(toolbox):
             add("nordic", f"`{toolbox}` is in your home directory, which others cannot read.")
 
+    for name in STEPS:
+        if is_on(config, name):
+            for problem in unreadable_resources(config, name):
+                add(name, problem)
     for tree in TREES:
         if is_on(config, tree) and (found := conflict(config, tree)):
             add(tree, found.message())

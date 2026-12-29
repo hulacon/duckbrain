@@ -7,20 +7,23 @@ A widget-free core, so that what may be launched is testable without a page.
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import streamlit as st
 
 from duckbrain.core.pipeline import (
     STAGE_SPECS,
+    _resolve_log_dir,
     advance_one,
     launch_block,
     stage_ready,
     stage_specs,
 )
 from duckbrain.gui.components import queue_toast
-from duckbrain.gui.step_settings import PASSES
+from duckbrain.gui.step_settings import PASSES, current, memory_field, with_memory
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -41,6 +44,7 @@ NO_RERUN = {
 }
 
 _RESULT = "_run_result"
+_LAUNCHES = "_run_launches"
 
 
 @dataclass
@@ -126,6 +130,21 @@ def queue_headroom(config: Config, n: int, queued: int) -> str:
     )
 
 
+def log_folder_problem(config: Config) -> str:
+    """Why no job can be started here: its script and log have nowhere to go. Else empty."""
+    folder = Path(_resolve_log_dir(config))
+    # A launch makes the folder, so what counts is the nearest one that is there.
+    # ``os.path``, as ``Path.exists`` raises where a parent may not be entered.
+    there = next(p for p in (folder, *folder.parents) if os.path.exists(p))
+    if there.is_dir() and os.access(there, os.W_OK | os.X_OK):
+        return ""
+    return (
+        f"You can't write to this project's log folder, `{folder}`, so no job can be started "
+        "or exported. Ask whoever owns it for write access, or name another folder as "
+        "`log_dir` under `[paths]` in the project's `code/duckbrain.toml`."
+    )
+
+
 def launch(
     config: Config, stage: str, units: list[Unit], params: dict[str, Any], *, export: bool
 ) -> tuple[list[str], list[str]]:
@@ -205,9 +224,30 @@ def _options(stage: str, config: Config, again: bool) -> dict[str, Any]:
     }
 
 
+def _memory(stage: str, config: Config) -> int | None:
+    """Memory for this launch alone, or ``None`` for the project's setting."""
+    setting = memory_field(stage)
+    if setting is None:
+        return None
+    usual = current(config, setting)
+    # The count is part of the key, so the box is empty again after a launch.
+    sent = st.session_state.get(_LAUNCHES, 0)
+    return st.number_input(
+        "Memory for this launch (GB)",
+        min_value=1,
+        value=None,
+        placeholder=f"{usual}, from the settings" if usual else "From the settings",
+        key=f"_run_memory_{stage}_{sent}",
+        help="Only for the jobs you start or export now, such as a subject whose job ran out "
+        "of memory. The project's setting stays as it is.",
+    )
+
+
 def run_panel(config: Config, stages: tuple[str, ...], matrix: pd.DataFrame, queued: int) -> bool:
     """Draw it. True when jobs were submitted, so what is running has changed."""
     stage = stages[0]
+    if problem := log_folder_problem(config):
+        st.warning(problem)
     if len(stages) > 1:
         stage = st.radio("Pass", stages, format_func=PASSES.__getitem__, key="_run_pass")
     what = stage_specs(config)[stage].unit
@@ -253,6 +293,7 @@ def run_panel(config: Config, stages: tuple[str, ...], matrix: pd.DataFrame, que
     )
     chosen = list(offered.values()) if everyone else [offered[p] for p in picked if p in offered]
     params = _options(stage, config, again)
+    memory = _memory(stage, config)
     if redo := [u for u in chosen if u in units.finished]:
         st.warning(
             f"This {'writes' if stage in STAGE_SPECS else 'may write'} over the results of "
@@ -283,7 +324,8 @@ def run_panel(config: Config, stages: tuple[str, ...], matrix: pd.DataFrame, que
         width="stretch",
     )
     if go or save:
-        made, problems = launch(config, stage, chosen, params, export=save)
+        given = with_memory(config, stage, memory) if memory else config
+        made, problems = launch(given, stage, chosen, params, export=save)
         st.session_state[_RESULT] = {
             "stage": stage,
             "export": save,
@@ -291,6 +333,7 @@ def run_panel(config: Config, stages: tuple[str, ...], matrix: pd.DataFrame, que
             "problems": problems,
         }
         if go and made:
+            st.session_state[_LAUNCHES] = st.session_state.get(_LAUNCHES, 0) + 1
             queue_toast(f"Submitted {len(made)} job{'' if len(made) == 1 else 's'}")
             return True
     _show_result(stage)

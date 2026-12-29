@@ -29,6 +29,13 @@ actual checkout (e.g. `v0.1.0-3-gabc1234`), not the release number below — see
   - Some settings that needed a text editor are on the page now: each step's CPUs,
     memory and time limit, fMRIPrep's output spaces, extra arguments, and the
     QC flagging thresholds.
+- **The Preprocessing page is gone.** Every step runs from its own panel on **Pipeline**.
+  - **Memory for this launch**, under a step's Actions, gives more (or less) memory to
+    the jobs you start now, such as a subject whose job ran out. The project's
+    setting stays as it is. Every step duckbrain ships has it; it used to be three.
+  - CPUs, output spaces and extra arguments are project settings only.
+  - Pipeline says when you can't write to the project's log folder, before you try
+    to launch.
 - **One results folder holds results made one way.** fMRIPrep, MRIQC and QSIPrep
   each write every subject into one folder. Changing the version partway used to
   leave a folder with both, where every subject counted as finished and the

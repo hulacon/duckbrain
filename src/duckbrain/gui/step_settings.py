@@ -7,6 +7,7 @@ value has two places to be edited.
 
 from __future__ import annotations
 
+import copy
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -305,9 +306,15 @@ def current(config: Config, field: Field) -> Any:
     """The value in force, in the form its widget shows."""
     if field.key[:2] == ("slurm", "overrides"):
         value = get_slurm_resources(config, field.key[2])[field.key[3]]
-        if field.kind == "cpus":
-            return int(value)
-        return parse_mem_gb(value) if field.kind == "memory" else str(value)
+        if field.kind not in ("cpus", "memory"):
+            return str(value)
+        # One nobody can read, or under 1, leaves its box empty: a number box raises
+        # on a value below its minimum. ``unreadable_resources`` says so.
+        try:
+            number = int(value) if field.kind == "cpus" else parse_mem_gb(value)
+        except (TypeError, ValueError):
+            return None
+        return number if number >= 1 else None
     value = _in_force(config, field.key)
     if field.key == ("dcm_source", "dir"):
         return dicom_source(config)
@@ -321,6 +328,37 @@ def current(config: Config, field: Field) -> Any:
         items = [value] if isinstance(value, str) else value or []
         return ("\n" if field.kind == "lines" else " ").join(map(str, items))
     return "" if value is None else str(value)
+
+
+def unreadable_resources(config: Config, name: str) -> list[str]:
+    """Step *name*'s CPU and memory settings that are not usable numbers, in plain words."""
+    return [
+        f"The {'CPU' if f.kind == 'cpus' else 'memory'} setting "
+        f"`{get_slurm_resources(config, f.key[2])[f.key[3]]}` can't be used. "
+        "Type a whole number, 1 or more, under Settings and save."
+        for f in FIELDS.get(name, [])
+        if f.kind in ("cpus", "memory") and _applies(config, f) and current(config, f) is None
+    ]
+
+
+def memory_field(stage: str) -> Field | None:
+    """The memory setting *stage*'s jobs read. A project's own step has none here."""
+    job = "dcm2bids" if stage == "converted" else stage
+    every = (f for fields in FIELDS.values() for f in fields)
+    return next((f for f in every if f.kind == "memory" and f.key[2] == job), None)
+
+
+def with_memory(config: Config, stage: str, gb: int) -> Config:
+    """A copy of *config* whose *stage* jobs get *gb*. Nothing is saved."""
+    field = memory_field(stage)
+    if field is None:
+        raise ValueError(f"{stage} has no memory setting.")
+    out = copy.deepcopy(config)
+    node: Any = out
+    for part in field.key[:-1]:
+        node = node.setdefault(part, {})
+    node[field.key[-1]] = stored(field, gb)
+    return out
 
 
 def stored(field: Field, shown: Any) -> Any:
@@ -476,9 +514,8 @@ def given(config: Config, name: str) -> tuple[str, str]:
 
     def shown(*key: str) -> str:
         found = next(f for f in FIELDS[name] if f.key == key)
-        try:
-            value = current(config, found)
-        except ValueError:  # a value nobody can read; the step's panel says so
+        value = current(config, found)
+        if value is None:  # a value nobody can read; the step's panel says so
             return ""
         if found.kind == "toggle":
             return "yes" if value else ""

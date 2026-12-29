@@ -1365,7 +1365,7 @@ def _fsaverage_preflight(config: Config, stage: str, params: JobParams) -> None:
     precondition, not a per-unit one: it is the same directory for every subject,
     and it has to be settled before the *first* job starts, not alongside each.
     ``advance_one`` is the one chokepoint every launcher goes through — the
-    Preprocessing page, the cockpit, and anything added later — so putting it
+    Pipeline page and anything added later — so putting it
     here means no caller can forget it. ``core.fsaverage`` memoises per process,
     so submitting 37 subjects launches the container once.
 

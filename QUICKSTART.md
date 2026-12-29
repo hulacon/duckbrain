@@ -349,7 +349,8 @@ Once the GUI is open, the intended flow is:
 4. **BIDSification → Project** — generate `participants.tsv` /
    `dataset_description.json`, validate the BIDS tree, and (once a session has
    converted correctly) freeze the study's declared expectations.
-5. **Preprocessing** — run fMRIPrep, NORDIC, and/or MRIQC.
+5. **Pipeline** again — click a step, such as MRIQC or fMRIPrep, choose who to run
+   under **Actions**, and run or export the jobs.
 6. **QC** — review MRIQC metrics and record keep/exclude decisions.
 …but **Status** is where you will spend most of your time. It is the cockpit: a per-`(subject, session) × stage` matrix that grades
 completion from real outputs and fuses in live SLURM state. The cells *are* the

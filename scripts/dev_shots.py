@@ -43,9 +43,7 @@ SCENARIOS = {
     "qc-inspect": ["qc"],
 }
 DEFAULT = ["ready"]
-PAGES = (
-    "pipeline setup status ingestion conversion project preprocessing qc-overview qc-inspect guide"
-).split()
+PAGES = ("pipeline setup status ingestion conversion project qc-overview qc-inspect guide").split()
 
 STYLE = """
 :root{color-scheme:light dark;--bg:light-dark(#fff,#1a1a19);--ink:light-dark(#16171d,#ededea);

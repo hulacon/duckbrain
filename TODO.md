@@ -74,11 +74,7 @@ starts nothing. **No PR until the maintainer has vetted it.** Left before one:
 - `#51.1` README, `QUICKSTART.md`, `CHANGELOG.md` and several `docs/`
   pages (`grep "Project Status"`) still describe the old page bar, and launching
   from Status.
-- `#51.2` Fold the trial branch into `pipeline-map`. Then delete what it stopped
-  serving: `4_Preprocessing.py`, `preproc_panels.py` and their tests.
-- `#51.3` Status's per-job CPUs, memory and extra-arguments boxes are gone. They
-  are project settings in each step's panel, so more memory for one subject
-  means changing it for the project and back. Add per-launch boxes if missed.
+- `#51.2` Fold the branches: one PR from `project-steps`, which holds all of them.
 - `#51.4` Check in OnDemand, with a real submission from a step's panel.
 - `#51.5` fMRIPrep's settings panel is long, so **Subject-level details** needs a
   scroll. Folding away the folders and command is one way.
@@ -2265,8 +2261,8 @@ for. The `missing`/`extra` arms beside it are covered.
 decoration. Lines 244–355 (the *Ingest Selected Sessions* body: symlink vs.
 copy, collision reporting, error reporting) and 395–419 (the *Sort DICOMs*
 body) are the page's only two write actions, and neither is exercised.
-`gui/views/4_Preprocessing.py` is the pattern: it declares, and its logic lives
-in `gui/preproc_panels.py`, where a test can reach it. Ingestion holds its logic
+`gui/views/0a_Pipeline.py` is the pattern: it declares, and its logic lives
+in `gui/run_panel.py`, where a test can reach it. Ingestion holds its logic
 inline. The fix is to lift the two button bodies into `gui/` helpers; testing
 them in place is not really available.
 

@@ -14,9 +14,8 @@ Apptainer containers, and neither exists on a laptop.
 | Page | Off the cluster |
 |---|---|
 | **Setup** | Works. |
-| **Pipeline** | Works. It marks the steps whose DICOM folder or containers folder doesn't exist. On a laptop that's expected. |
+| **Pipeline** | Works. It marks the steps whose DICOM folder or containers folder doesn't exist. On a laptop that's expected. Under a step's **Actions**, **Export** writes the SLURM scripts duckbrain would submit, so you can read them. **Run** fails for each subject with `No such file or directory: 'sbatch'`, also expected. |
 | **Status** | Works. The completion grid reads the demo dataset: *converted* and *MRIQC* complete, *fMRIPrep* partial, because the demo leaves out fMRIPrep's preprocessed images. The SLURM job panel is always empty. |
-| **Preprocessing** | The forms all work. **Export Scripts** writes the SLURM scripts duckbrain would submit, so you can read them. **Submit** fails for each subject with `No such file or directory: 'sbatch'`. That is expected. |
 | **QC Overview**, **QC Inspect** | Work fully. The demo carries MRIQC measures for all 26 subjects, plus MRIQC and fMRIPrep reports and figures for subjects 01–03. Keep/exclude decisions save to `derivatives/duckbrain/` in the demo folder. |
 | **Project** | Works, except BIDS validation, which runs inside duckbrain's dcm2bids container and so reports that it can't run. |
 | **Ingestion**, **BIDS Conversion** | They open and then stop at their first step. Both start from LCNI's DICOM export, and there's no public stand-in for that. |
